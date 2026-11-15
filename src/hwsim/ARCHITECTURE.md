@@ -216,6 +216,13 @@ the two cross-board services that already work and should simply be part
 of the bus handle a board is handed, since djdma and multio already share
 the console through them (djdma.c:1013, multio.c:1009).
 
+The processor clock is a machine parameter, not a constant: `CPU_HZ`
+(hwsim.c:889) converts simulated microseconds to T-states and is to
+become a runtime value (`cpu.hz` / `-C <hz>`, default 4 MHz).  The
+clock-scaling build — a fast CPU with the S-100 bus at 6 MHz — and
+what does and does not scale is specified in `hw/fpga-sbc-v2.md`
+section 8.4.
+
 One latent contract to fix while in there.  `set_vi()` computes the new
 line state but never stores it; it relies on the `vi_change` callback to
 store the value it is handed (s100.c:85, and the three installers all do -

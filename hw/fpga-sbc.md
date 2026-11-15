@@ -1183,6 +1183,8 @@ Open items before layout:
 - S100Computers FPGA Z80 SBC page and its Quartus project
   (`Z80_FPGA.bdf`, `Components/Z80/T80*.vhd`); V1.6 adds EXT_A20–A23.
 - IEEE-696 S-100 bus standard.
+- `hw/fpga-sbc-v2.md` — the study of the S100Computers FPGA Board V2
+  with a 1 MB shield RAM that disk-controller DMA can write.
 - `hw/esp32-nic.md` — document style and table conventions.
 
 ## 11. Change log
