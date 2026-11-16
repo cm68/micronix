@@ -16,21 +16,23 @@ module v11_top (
     input  wire        CLK_50,
     input  wire        F_BOARD_RESET_n,
 
-    output wire [23:0] F_A,
-    output wire [7:0]  F_DO,
-    input  wire [7:0]  F_DI,
+    inout  wire [23:0] F_A,
+    inout  wire [7:0]  F_DO,
+    inout  wire [7:0]  F_DI,
 
-    output wire        F_pSYNC,
-    output wire        F_pSTVAL_n,
-    output wire        F_pWR_n,
-    output wire        F_pDBIN,
-    output wire        F_sMEMR,
-    output wire        F_sWO_n,
-    output wire        F_sINP,
-    output wire        F_sOUT,
-    output wire        F_sM1,
-    output wire        F_sHLTA,
-    output wire        F_MWRT,
+    inout  wire        F_pSYNC,
+    inout  wire        F_pSTVAL_n,
+    inout  wire        F_pWR_n,
+    inout  wire        F_pDBIN,
+    inout  wire        F_sMEMR,
+    inout  wire        F_sWO_n,
+    inout  wire        F_sINP,
+    inout  wire        F_sOUT,
+    inout  wire        F_sM1,
+    inout  wire        F_sHLTA,
+    inout  wire        F_MWRT,
+
+    output wire        PHLDA_n,
 
     input  wire        F_XRDY,
     input  wire        F_RDY,
@@ -40,6 +42,7 @@ module v11_top (
     input  wire        F_S100_PHI,
     input  wire        F_TMAx,
     input  wire        F_SIXTN_n,
+    input  wire        F_DIRECTION,
 
     output wire        F_ADD_OE_n,
     output wire        F_BUS_CTL_OE_n,
@@ -120,6 +123,8 @@ module v11_top (
     wire [7:0]  im0_read_byte, im0_write_byte;
     wire [7:0]  int_byte, vec_low, vec_high;
     wire        s100_cycle, ready, timeout;
+    wire        dma_mode, dma_rd, dma_wr, dma_sel, dir_ok;
+    wire [7:0]  sram_dma_q;
     reg  [3:0]  wcnt;
     reg         psync_done;
 
@@ -273,8 +278,8 @@ module v11_top (
         .mem_sel(mem_sel), .addr(phys_addr[19:0]),
         .read(bus_read), .write(bus_write),
         .din(cpu_do), .dout(sram_q),
-        .dma_sel(1'b0), .dma_addr(20'h0), .dma_read(1'b0),
-        .dma_write(1'b0), .dma_din(8'h00), .dma_dout(),
+        .dma_sel(dma_sel), .dma_addr(F_A[19:0]), .dma_read(dma_rd),
+        .dma_write(dma_wr), .dma_din(F_DO), .dma_dout(sram_dma_q),
         .sram_a({P11_HA, P16, P15}),
         .sram_oe_n(P11_OE_n), .sram_we_n(P5_WE_n),
         .sram_ce0_n(P5_CE0_n), .sram_ce1_n(P5_CE1_n),
@@ -315,29 +320,54 @@ module v11_top (
             psync_done <= 1'b1;
     end
 
-    assign F_pSYNC    = s100_cycle && !psync_done;
-    assign F_pSTVAL_n = !s100_cycle;
-    assign F_pDBIN    = bus_read;
-    assign F_pWR_n    = !bus_write;
-    assign F_sMEMR    = s100_cycle && !mreq_n && !rd_n && !bus_inta;
-    assign F_sWO_n    = !(s100_cycle && !mreq_n && !wr_n);
-    assign F_sINP     = s100_cycle && !iorq_n && !rd_n && !bus_inta;
-    assign F_sOUT     = s100_cycle && !iorq_n && !wr_n;
-    assign F_sM1      = bus_m1;
-    assign F_sHLTA    = !halt_n;
-    assign F_MWRT     = 1'b0;
+    // ---------------------------------------------------------------
+    // HOLD/HLDA and the DMA slave
+    // ---------------------------------------------------------------
+    // The T80 grants BUSAK (busak_n low) after F_HOLD_n is pulled low by
+    // a DMA card.  The FPGA then drives pHLDA* and the board's
+    // /DIRECTION to slave (P21 2-4), tri-states its master signals, and
+    // serves the card's memory cycles from the local SRAM.  Everything
+    // follows busak_n, so the grant and the direction change together.
+    assign PHLDA_n      = busak_n;
+    assign F_DIRECTION_SET = busak_n;          // 1 master, 0 slave
+    assign dma_mode     = (busak_n == 1'b0);
+    assign dir_ok       = (F_DIRECTION == F_DIRECTION_SET);
 
-    assign F_A        = phys_addr;
-    assign F_DO       = bus_do;
+    wire dma_rd_i = (F_pDBIN == 1'b1) && (F_pWR_n == 1'b1);
+    wire dma_wr_i = (F_pWR_n == 1'b0);
+    assign dma_rd = dma_mode && dir_ok && dma_rd_i && (F_A[23:20] == 4'h0);
+    assign dma_wr = dma_mode && dir_ok && dma_wr_i && (F_A[23:20] == 4'h0);
+    assign dma_sel = dma_rd || dma_wr;
 
-    assign F_ADD_OE_n        = !s100_cycle;
-    assign F_BUS_CTL_OE_n    = !s100_cycle;
-    assign F_BUS_STATUS_OE_n = !s100_cycle;
-    assign F_DATA_HIGH_OE_n  = !(s100_cycle && (bus_read || bus_inta));
-    assign F_DATA_HIGH_DIR   = 1'b0;
-    assign F_DATA_LOW_OE_n   = !(s100_cycle && bus_write);
-    assign F_DATA_LOW_DIR    = 1'b1;
-    assign F_DIRECTION_SET   = 1'b1;    // K2 2-4: master
+    // Master outputs: driven except while the DMA master owns the bus.
+    assign F_pSYNC    = dma_mode ? 1'bz : (s100_cycle && !psync_done);
+    assign F_pSTVAL_n = dma_mode ? 1'bz : !s100_cycle;
+    assign F_pDBIN    = dma_mode ? 1'bz : bus_read;
+    assign F_pWR_n    = dma_mode ? 1'bz : !bus_write;
+    assign F_sMEMR    = dma_mode ? 1'bz : (s100_cycle && !mreq_n && !rd_n && !bus_inta);
+    assign F_sWO_n    = dma_mode ? 1'bz : !(s100_cycle && !mreq_n && !wr_n);
+    assign F_sINP     = dma_mode ? 1'bz : (s100_cycle && !iorq_n && !rd_n && !bus_inta);
+    assign F_sOUT     = dma_mode ? 1'bz : (s100_cycle && !iorq_n && !wr_n);
+    assign F_sM1      = dma_mode ? 1'bz : bus_m1;
+    assign F_sHLTA    = dma_mode ? 1'bz : !halt_n;
+    assign F_MWRT     = dma_mode ? 1'bz : 1'b0;
+
+    assign F_A        = dma_mode ? 24'hzz : phys_addr;
+    assign F_DO       = (!dma_mode && bus_write) ? bus_do : 8'hzz;
+    assign F_DI       = dma_rd ? sram_dma_q : 8'hzz;
+
+    // Buffers: enabled for bus cycles and while the DMA master owns the
+    // bus; the data lanes reverse in slave mode (U3 drives DI, U4 reads
+    // DO).  U3/U4 are enabled only while they are actually driving.
+    assign F_ADD_OE_n        = !(s100_cycle || dma_mode);
+    assign F_BUS_CTL_OE_n    = !(s100_cycle || dma_mode);
+    assign F_BUS_STATUS_OE_n = !(s100_cycle || dma_mode);
+    assign F_DATA_HIGH_OE_n  = !(dma_rd ||
+                                 (!dma_mode && s100_cycle && (bus_read || bus_inta)));
+    assign F_DATA_HIGH_DIR   = dma_mode ? 1'b1 : 1'b0;
+    assign F_DATA_LOW_OE_n   = !(dma_wr ||
+                                 (!dma_mode && s100_cycle && bus_write));
+    assign F_DATA_LOW_DIR    = dma_mode ? 1'b0 : 1'b1;
     assign F_FPGA_MASTER_OE_n = 1'b0;
     assign F_FPGA_PHI        = clk4;
 

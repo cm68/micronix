@@ -123,6 +123,10 @@ set_location_assignment PIN_G16 -to F_DIRECTION_SET
 set_location_assignment PIN_P6  -to F_FPGA_MASTER_OE_n
 set_location_assignment PIN_N16 -to F_FPGA_PHI
 
+# --- HOLD/HLDA bodge: pHLDA* from D11 (P5-2), direction readback L16 ---
+set_location_assignment PIN_D11 -to PHLDA_n
+set_location_assignment PIN_L16 -to F_DIRECTION
+
 # --- local SRAM (proto area) ---
 set_location_assignment PIN_M12 -to "P15[0]"
 set_location_assignment PIN_L14 -to "P15[1]"
