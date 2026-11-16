@@ -11,7 +11,7 @@ other disk controllers.
 **Duplicate-ball caution (section 7):** the V1.1a is electrically the
 V2's board at the module connector, but it routes some FPGA balls to
 two headers (the P5 odd row duplicates the P6; the P65 group is all
-shared with P17/P19) and the P11 6×2 pairs cross balls.  The
+shared with P17/P19; the P11 odd row duplicates five P6 balls).  The
 documented configurations avoid these.  The plan below uses each ball
 once; section 7 lists the duplicates and the allocation.
 
@@ -55,24 +55,26 @@ for the whole machine are:
 
 | function | pins | notes |
 |---|---|---|
-| A0–A7 | **P15** (8) | the U33 output group, module-connected |
-| A8–A15 | **P16** (8) | the U34 output group |
-| D0–D7 | **P19** (8) | the U15 group; T3–T7 driven from here, the P5 duplicates NC |
-| A16–A19, /OE, /WE, /CE0, /CE1 | **P17's B9/B8/A7/C8** (4) + **P11's R12/R13/R14/R16** (4) | the P17's four unique balls; the P11 even-row module pins |
-| VI0–VI7 | **P12** (8) | the U32 input group; 16-pin ribbon from P3 |
-| UART TX/RX | **P6** pins 10/12 (R9/R8) | the FT231X in the proto area |
+| A0–A7 | **P15** pins 1–8 | the U33 output group (DIR strapped out) |
+| A8–A15 | **P16** pins 1–8 | the U34 output group (DIR strapped out) |
+| D0–D7 | **P19** pins 1–8 | the U15 group, DIR/OE from the FPGA |
+| A16–A18 | **P11** pins 2/4/6 (R12–R14) | the raw module balls on the P11 even row |
+| /OE, /WE, /CE0, /CE1 | **P11-8** (R16) + **P5** 16/27/29 (C8/B9/B8) | raw balls; the P17 header itself is input-only |
+| spare | **P5-31** (A7) | the one ball left over |
+| VI0–VI7 | **P12** pins 1–8 | the U32 input group; 16-pin ribbon from P3 |
+| UART TX/RX | **P6** pins 12/10 (R8/R9) | the FT231X in the proto area |
 | microSD | **P6** pins 2/4/6/8 | the onboard P20 adaptor |
-| DS1305 SPI | **P6's F_BAR0–F_BAR3** (4) | the diagnostic LED pins, reused |
+| DS1305 SPI | shares the SD SPI; /CS on **P6-32** (F_BAR7) | 3.3 V powered; F_BAR pins carry LEDs |
 | switch register | **SW1–SW4** (4) | the front-panel switches; the rest of the 8-bit register from F_V0/F_V1/spare |
 
-That is 31 memory + 8 VI + 2 UART + 4 SD + 4 RTC + 4 switches = **53
-new I/O**.  The V1.1's usable group balls are 40 distinct (P12 8, P15
-8, P16 8, P17∪P19∪P65 16), plus the P11 even-row's five module pins
-(R12–R16, P16) and the P5/P6 extras (SD 4, SW 4, F_V0/1 2, F_BAR 8,
-BOARD_RESET, P65_DIR); the S-100 bus uses its own dedicated buffers
-on P7/P8 (A0–A23, DI/DO, control/status) and is unaffected.  The
-allocation above fits with the P11's P16, the F_BAR4–7 and the F_V0/1
-left spare.
+That is 31 memory + 8 VI + 2 UART + 4 SD + 1 RTC chip select + 4
+switches = **50 new I/O**.  The V1.1's usable group balls are 40
+distinct (P12 8, P15 8, P16 8, P17∪P19∪P65 16), plus the P11 even-row
+module pins (R12–R16, P16) and the P5/P6 extras (SD 4, SW 4, F_V0/1 2,
+F_BAR 8, BOARD_RESET, P65_DIR); the S-100 bus uses its own dedicated
+buffers on P7/P8 (A0–A23, DI/DO, control/status) and is unaffected.
+The allocation fits with the P11's P16 ball, F_BAR0–6, P5-31 and
+F_V0/1 (the board's strap inputs) left spare.
 
 The FPGA is the only master of the SRAM (CPU port at the CPU rate;
 the DMA port at the 6 MHz bus with the V1.1's bidirectional buffers,
@@ -92,10 +94,10 @@ balls on the **P6** header:
 | GND | proto GND | |
 | TXO | P6 pin 12 (R8) | FPGA receive |
 | RXI | P6 pin 10 (R9) | FPGA transmit |
-| CTS/DTR | P5 pin 16 (C8) | optional |
+| CTS/DTR | not wired | the 2651 model needs none |
 
-R9 and R8 are direct 3.3 V balls, in none of the level-shifted groups;
-C8 belongs to the unused P17 group.  The **P11 header is left free**.
+R9 and R8 are direct 3.3 V balls (also on P11 pins 1/3, left unused).
+The breakout's I/O is 3.3 V; power its VCC pin from the 5 V rail.
 
 The FPGA implements the **SS1 2651** at 0x7c (data), 0x7d (status),
 0x7e (mode), 0x7f (command): TxRDY 0x01, RxRDY 0x02; TXEN 0x01,
@@ -120,16 +122,20 @@ kernel's SS1 tty — one 2651, as on the real SS1.
   the FPGA's own 2 MHz (the PLL output or a divider), CPU-rate
   independent.
 - **The MSM5832 RTC** at 0x7a/0x7b: thirteen BCD digits addressed a
-  digit at a time.  The V1.1 has no RTC, so add a **DS1305 module** on
-  the FPGA SPI (the P5/P6 spare balls; the same part the V2 carries)
-  and back the MSM5832 model with it; the kernel's `ss1_rtcinit` reads
-  the year from the chip.  An FPGA-only year counter is the fallback
-  if no DS1305 is fitted; it loses the date at power-off.
+  digit at a time.  The V1.1 has no RTC, so add a **DS1305 module**
+  that shares the SD card's SPI: SCLK = P6-2 (SD_CLK), SDI = P6-6
+  (SD_DI), SDO = P6-4 (SD_DO), and its own /CS on **P6-32 (F_BAR7)**.
+  Power the module from **3.3 V** (P33-2 in the proto area): the raw
+  FPGA balls are not 5 V tolerant, and an F_BAR pin also carries an
+  LED, so SDO must be the shared SD_DO line, never an F_BAR.  An
+  FPGA-only year counter is the fallback if no DS1305 is fitted; it
+  loses the date at power-off.
 - **The HDCA** at 0x50–0x53, port-mapped and non-DMA, backed by the
-  microSD on the onboard P20 adaptor.  The four SD signals come out on
-  the P6 header pins 2/4/6/8; wire them to four FPGA balls (share the
-  SPI with the DS1305, separate CS) and implement the SD SPI block
-  engine.  The monitor 4.47 boots the HDCA at switch value 0.
+  microSD on the onboard P20 adaptor.  The four SD nets are already
+  on FPGA balls and are brought out on the P6 header pins 2/4/6/8;
+  no proto wiring is needed for the card.  Implement the SD SPI block
+  engine on those balls and share the bus with the DS1305 as above.
+  The monitor 4.47 boots the HDCA at switch value 0.
 - **The monitor** (mon447, 2 KB) in the FPGA block ROM (`rom2k.vhd`
   and a `.mif` from `mon447.bin`), as in `fpga-sbc-v2.md` section 10.4.
 
@@ -155,17 +161,20 @@ board profile that maps the SD image and the USB-UART stream, as
 
 ## 6. Build plan
 
-1. Wire the two SRAM sockets in the proto area: address/control to the
-   P5/P6 balls, data to P19; add the decoupling and the 5 V/3.3 V
-   rails.
-2. Wire the VI ribbon from P3 to P12 with the 10 kΩ pull-ups; remove
-   the P63/V_IN jumpers.
-3. Fit the FT231X adaptor in the proto area: 5 V/GND from the proto
-   rails, TX/RX to the P6 header pins 12/10 (R8/R9); implement the 2651
-   and the UART engine; prove the monitor's console.
-4. Wire the SD adaptor's four signals to the FPGA SPI; implement the
-   HDCA and the SD block engine; boot the 4.47 monitor from the SD.
-5. Add the DS1305 module on the SPI; prove `ss1_rtcinit`/`ss1_rtcwrite`.
+1. Wire the two SRAM sockets in the proto area: A0–A15 from P15/P16,
+   A16–A18 and /OE from P11, /WE and the chip selects from P5, data
+   from P19; add the decoupling and the 5 V rail (the full pin map is
+   in `fpga-board-v11/README.md`).
+2. Wire the VI ribbon from P3's even pins to P12 pins 1–8, with RN1
+   (10 kΩ) pulling the eight lines up to 3.3 V.
+3. Fit the FT231X adaptor in the proto area: 5 V/GND from P33, TX/RX
+   to the P6 header pins 12/10 (R8/R9); implement the 2651 and the
+   UART engine; prove the monitor's console.
+4. Implement the HDCA and the SD block engine on the SD balls (they
+   are already wired to the P20 adaptor); boot the 4.47 monitor from
+   the SD.
+5. Add the DS1305 module sharing the SD SPI, /CS on P6-32; prove
+   `ss1_rtcinit`/`ss1_rtcwrite`.
 6. Implement the SS1 PIC pair, the 8253 and the eight VI inputs; run
    the kernel's attach/tickle test on all eight lines.
 7. Full boot from the SD, then the S-100 controller DMA tests.
@@ -191,12 +200,15 @@ pinout; it is that several FPGA balls are routed **twice**:
   one header and leave the other undriven.
 - **The P65 group is entirely shared.**  Its eight balls L7, M8, K8,
   L9, T3, T4, T5, T6 are the P17 group's four (L7,M8,K8,L9) plus the
-  P19 group's four (T3–T6), so the P16/P19/U15 and P65/U13 buffers
-  both see the same FPGA pins.  The V2 re-assigned P17 and P19 to
-  different balls, giving its six groups 48 distinct signals; the
-  V1.1 has 32.
-- **The P11 6×2 odd/even pairs cross balls:** P11-1 R9 / P11-2 R12,
-  P11-5 T7 / P11-6 R14.  Do not jumper them.
+  P19 group's four (T3–T6), so the P17/U22 and P19/U15 buffers and
+  the P65/U13 buffer all see the same FPGA pins.  The V2 re-assigned
+  P17 and P19 to different balls, giving its six groups 48 distinct
+  signals; the V1.1 has 32.
+- **The P11 odd row duplicates balls.**  R9, R8, T7, T8, T9 (P11
+  pins 1/3/5/7/9) are the same nets as P6 pins 10/12/15/13/11, and
+  F16 (P11-11) is the same net as P7-26.  The even row is the five
+  spare module balls R12, R13, R14, R16, P16 (nets N779–N782, N777)
+  plus 3.3 V on pin 12.  No two P11 pads are shorted to each other.
 
 Everything else — the S-100 bus, the P16/P15 outputs, the P12 and
 P19 groups, the P5 even row (the P17/P12 balls) and the P6 — is the
@@ -207,13 +219,17 @@ configurations work: they use the non-duplicated pins.
 
 Use each ball once.  A workable allocation for this machine:
 
-- **P16** (outputs) A0-A7, **P15** (outputs) A8-A15, **P19** D0-D7,
-  **P12** VI0-VI7.  These groups' balls are on the module (P7/P8/P6)
-  and do not overlap.
-- A16-A19, /OE, /WE, /CE0/CE1 and the UART TX/RX from **P6** (one
-  instance of each); the adaptor's R9/R8 are P6 pins 10/12.
+- **P15** (outputs) A0-A7, **P16** (outputs) A8-A15, **P19** D0-D7,
+  **P12** (inputs) VI0-VI7.  These groups' balls are on the module
+  (P7/P8/P6) and do not overlap.
+- A16-A18 and /OE from the **P11 even row** (R12/R13/R14/R16); /WE
+  and the two chip selects from **P5** pins 16/27/29 (C8/B9/B8).  The
+  P17 *header* is an input-only group, so those four balls are taken
+  from P5, where they also appear raw.
+- The UART TX/RX from **P6** (one instance of each); the adaptor's
+  R9/R8 are P6 pins 10/12.
 - Leave the **P65** group unused (all its balls are duplicates) and
-  the **P11** odd/even jumpers unused.
+  the P11 odd row / P5 duplicated row unused.
 - The P5 even row (the P17/P12 balls) is spare; the P5 odd row is
   the duplicate set and is not used.
 - If a shared ball is needed in two groups, enable only one group's
@@ -230,15 +246,14 @@ given PCB.
 
 ## 8. Open items
 
-- The exact P5/P6 ball selection for the memory address/control: the
-  P5/P6 nets also carry the switches, LEDs, SD and F_V0/V1; finalize
-  against the V1.1 schematic and the FPGA pin plan.
-- The adaptor's proto-area power: confirm the proto rails carry 5 V
-  and GND; the FT231X breakout regulates its own 3.3 V.
 - The P19 data group's direction and OE: U15 DIR is the FPGA's
-  `/FPGA_P19_DIR`; confirm its polarity against the data direction.
-- The SD and DS1305 share the FPGA SPI; confirm the P6 SD header pins
-  and the CS decode.
+  `/FPGA_P19_DIR` and OE its `/FPGA_P19_OE*`; confirm both polarities
+  against the data direction.  The proto wiring uses only P19's eight
+  pins.
 - The MSM5832/DS1305 conversion (BCD digits, the year) as in
   `fpga-sbc-v2.md` section 10.3.
 - The monitor ROM `.mif` and the 4.47 switch values.
+- The FPGA pin plan must hold **U22's /FPGA_P17_OE* high** whenever
+  the P5 pins 16/27/29/31 are outputs: those four balls are also U22's
+  A side, and enabling that buffer would contend with the memory
+  control signals.
