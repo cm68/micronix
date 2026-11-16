@@ -737,6 +737,9 @@ controller, so the DMA path (section 3) belongs to the bus.
   `s100computers.com/My System Pages/FPGA Board V2/` — the V2.1b
   KiCad netlist, schematic, and `FPGA Shields Pinout.pdf` were used
   for this study.
+- `hw/fpga-board-v11.md` — the same machine on the FPGA Board
+  V1.1a, with the USB-serial adaptor, the shield-less memory/VI
+  wiring and the complete SS1 device set.
 - The Zen Room, "25ns DIP SRAM":
   `zen-room.org/the-zen-room/25ns-dip-sram` — the IS61C5128AS-25TLI
   on a 1.27 mm DIP-to-SMT adapter, and the no-wait-state S-100
