@@ -615,5 +615,13 @@ hw/fpga-sbc/fit/output_files/
 hw/fpga-sbc/mon500.mif
 hw/fpga-sbc/*.qws
 
+# The V1.1a FPGA project's build outputs.  The RTL, v11.qsf/qpf/sdc,
+# mon447.mif and the GNUmakefile are tracked.
+hw/fpga-board-v11/db/
+hw/fpga-board-v11/incremental_db/
+hw/fpga-board-v11/output_files/
+hw/fpga-board-v11/greybox_tmp/
+hw/fpga-board-v11/*.qws
+
 # GHDL default library file, if ghdl is run outside hw/cpld.
 work-obj93.cf

@@ -113,6 +113,16 @@ kernel's SS1 tty — one 2651, as on the real SS1.
 
 ## 4. The rest of the SS1 set
 
+**Boot path note.** The ROM monitor is mon447, and mon447 talks to the
+*Wunderbus* set, not to the SS1 ports: its console is the MultIO 8250
+(group 1 at 0x48), its PIC is selected through 0x4F, its clock is the
+uPD1990 at 0x4A and its disk is the HDCA at 0x50-0x53.  The FPGA
+therefore implements the Wunderbus set **as well as** the SS1 set: the
+monitor boots and loads the kernel through the Wunderbus ports, and the
+kernel's SS1 probe can then attach the devices below.  The two 8259
+pairs are independent and the unused one stays masked.
+
+
 - **The 8259 pair** at 0x70/0x71 (master) and 0x72/0x73 (slave),
   CAS-cascaded, master IR7 the cascade; master IR0–IR6 = VI0–VI6,
   slave IR0 = VI7, IR1 the 8253, IR6/IR7 the 2651.  The kernel's
@@ -153,8 +163,9 @@ microSD and the DS1305 module is the whole machine:
   NCR, IDE), with the V1.1's bidirectional buffers, so DMA to the
   onboard memory works as it does on the V2.
 
-The kernel's SS1 profile is its boot path; the disk driver is the
-existing `sys/hdca.c`; no new kernel driver is needed.  The hwsim's
+The kernel is loaded by mon447 from the HDCA through the Wunderbus
+ports; once running, its SS1 probe can use the SS1 set.  The disk
+driver is the existing `sys/hdca.c`; no new kernel driver is needed.  The hwsim's
 SS1 and HDCA models (`d1/ss1.c`, `d1/hdca.c`) already exist; add the
 board profile that maps the SD image and the USB-UART stream, as
 `fpga-sbc-v2.md` section 10.6 describes.
