@@ -81,7 +81,7 @@ the dynamic override are the V2's P21/K2 "master/slave transfer"
 circuit; the exact polarity and the XFER handshake need to be taken
 from the V2 schematic before use.
 
-## 2. The 1 MB RAM shield
+## 2. The memory and VI shield
 
 Two 512K×8, 5 V, 25 ns asynchronous SRAMs (**ISSI
 IS61C5128AS-25TLI**), giving **1 MB**.  Each has A0–A18, D0–D7, /CE,
@@ -89,31 +89,87 @@ IS61C5128AS-25TLI**), giving **1 MB**.  Each has A0–A18, D0–D7, /CE,
 bank from A19, or the FPGA drives them directly.
 
 Signal count: 19 address + 1 bank (A19) + 8 data + /OE + /WE + 2 /CE
-= 32.  That fits the shield sockets:
+= 32.  The shield sockets are the V2's paired 8-pin halves; from the
+FPGA Shields Pinout:
 
-| socket group | type | use |
-|---|---|---|
-| P16 (U34) | 8 out | A0–A7 |
-| P15 (U33) | 8 out | A8–A15 |
-| P12 (U32) | 8 out | A16–A18, A19, /OE, /WE, /CE0, /CE1 |
-| P19 (U15) | 8 in/out, FPGA DIR | D0–D7 |
+| shield socket | V2 half | type | use |
+|---|---|---|---|
+| P16 | P16 | 8 out, 3.3 V | A0–A7 |
+| P15 | P15 | 8 out, 3.3 V | A8–A15 |
+| P11 | P11 | 16 direct 3.3 V | A16–A18, A19, /OE, /WE, /CE0, /CE1, data DIR |
+| P19 | P19 | 8 in/out; pins 1–3 direct 3.3 V, 4–8 5 V | D0–D7 |
+| P17 | P17 | 8 input-only, 5 V | VI0–VI7 |
+| P60 | P60 | power | +5 V (13/14), +3.3 V (11/12), GND (15/16) |
+| P12 | P21 | 8 input-only | unused |
+| P65 | P65 | 8 in/out, DIR on the V2's P6 | spare / second shield |
 
-P19's direction is an FPGA pin (`/F_FPGA_P19_DIR`); its output enable
-is on the shield side and is strapped active.  P65 is the alternative
-in/out group; its DIR is brought to the socket (`/FPGA_P65_DIR`), so
-the shield can drive it from its own write/read decode.
+**Address and control** come out at 3.3 V: P16/P15 are the output
+halves' level-shifted 3.3 V side, and P11 is the direct 3.3 V group.
+The 5 V SRAM inputs accept 3.3 V TTL (VIH 2.0 V), so these lines need
+no shield level shifting.  The P11 balls shared with the P19 data
+group (T7, R12, R13, R14, R16) are not used for control; the eight
+control signals use R9, R8, T8, T9, P16, F16, A12, (D8 or B11), and
+one spare P11 ball is the data DIR.
 
-The base board's 74LVC245s translate between the FPGA's 3.3 V pins
-and 5 V shield pins, so the shield is all 5 V and needs no extra
-level shifting.  The IS61C5128AS is a 32-pin TSOP; the Zen Room
-S-100 build mounts it on a 1.27 mm DIP-to-SMT adapter (Mill-Max 3128
-pins) so a DIP socket can take it, and the shield can do the same.
-The 25 ns access and the level-shifter delays fit the fast CPU's
-memory cycle (section 8.2).  Power and ground come from the shield
-socket; decouple each SRAM locally.
+**The data bus needs one shifter.**  P19's pins 1–3 are the direct
+FPGA pins N9/D14/C16 (3.3 V only); pins 4–8 are the base board's
+5 V-tolerant '245 outputs.  A 5 V SRAM's outputs must not reach the
+direct pins, so the shield carries a **3-bit 5 V→3.3 V receiver**
+(one 74LVC245, VCC 3.3 V, 5 V-tolerant inputs) between the SRAM's
+D0–D2 and P19 pins 1–3, with its DIR from the spare P11 pin.  The
+FPGA→SRAM direction passes through at 3.3 V and the SRAM accepts it;
+D3–D7 go straight to P19 pins 4–8.  This is the only level shifting
+on the shield.
 
-The 1 MB does not consume M9K blocks.  The FPGA's 8 M9K for the
-local page and map are unchanged.
+The SRAMs are 32-pin TSOPs; the Zen Room S-100 build mounts each on a
+1.27 mm DIP-to-SMT adapter (Mill-Max 3128 pins), so the shield uses
+**two 32-pin DIP sockets** for the adapters, wired to the JEDEC
+512K×8 pinout (A18, A16, A14, A12, A7..A0, DQ0–DQ7, GND, /CE, A10,
+/OE, A11, A9, A8, A13, /WE, A17, A15, VCC).  The 25 ns access fits
+the fast CPU's memory cycle (section 8.2).  Decouple each socket and
+the receiver; the 5 V and 3.3 V rails come from P60.
+
+### 2.1 The VI lines on the shield
+
+The shield carries the eight VI lines itself with a **2x8 header on
+the shield and a 16-pin parallel ribbon to the base board's P3
+header**.  The ribbon's even-row wires are VI0–VI7; the odd-row
+wires (V_IN_0*/V_IN_1* and the RR9 pull-up nets) ride along but are
+left unconnected on the shield.  Shield traces run the eight lines
+to the shield's **P17 plug**.  P17's pins are the 5 V side of the
+base board's input level shifters (U22), so no shifter is needed on
+the shield.
+
+Fit an **8×10 kΩ bussed resistor network** (SIP-9, pin 9 common) to
+5 V on the eight VI lines.  The base board's RR9 pull-up network is
+on the P3 odd-row nets, not on the even-row VI lines, so it is out
+of the shield's path; the S-100 backplane may have its own, but the
+shield should not depend on it.
+
+If the lines are routed to P11 rather than P17, put a 5 V→3.3 V
+receiver on the shield — the VI lines are 5 V open-collector and P11
+is not 5 V tolerant.
+
+The stock V_IN_0*/V_IN_1* path (P3 pins 1/15 through U11 and the P63
+jumpers) is unused: remove the P3 jumpers so a line is not driven
+into two FPGA inputs.
+
+### 2.2 The SD card and the USB-UART
+
+They are **not on this shield**: P11, the 3.3 V direct group, is
+used for the control lines, and only a few of its balls are spare.
+The two devices stay on the base board's 328/FT231X path (section
+10.1) or move to a **second shield**, which would use the P65 in/out
+group for the SD's three outputs and the UART TX, the remaining P11
+spares for the SD MISO and UART RX, and the V2's P6 pin 1 to set the
+P65 DIR for output.  A one-shield version is possible only if the
+memory control moves to P65 and P11 carries the SD/UART; either
+split works electrically.
+
+The KiCad board, the bill of materials and the placement drawing are
+in `hw/fpga-sbc-v2/shield/`: `shield.kicad_pcb` is placed and netted,
+not yet routed; the DRC shows only the unrouted connections and the
+Shield_0 socket silkscreen.
 
 ## 3. The DMA-in memory function
 
@@ -253,7 +309,7 @@ function.
 4. Test with a disk controller DMAing into the onboard window; then
    adapt the kernel memory map/boot and the hwsim model.
 5. Add the SS1 support devices (the PIC pair, the 8253, the MSM5832,
-   the 2651) and the P3→P17 VI piggyback; test the attach and tickle
+   the 2651) and the shield's P3→P17 VI path; test the attach and tickle
    on all eight lines.
 6. Add the HDCA register model on the SD and the 2651 on the USB
    serial (the 328 service processor); boot the 4.47 monitor from the
@@ -288,13 +344,18 @@ function.
   monitor's memory sizing, and the kernel's boot parameters.
 - Timing through the level shifters plus the 25 ns SRAM at the CPU
   rate (section 8.2).
-- The VI piggyback: P3's even pins carry VI0–VI7 and P17 is the eight
-  input-only balls; confirm the pin numbering, the polarity and that
-  the ribbon does not load the bus lines beyond their open-collector
-  pull-ups.
-- The 328 service processor: the protocol it runs with the FPGA for SD
-  blocks and FT231X bytes, and its firmware build path (ICSP/FT231X).
-  Confirm the FPGA/328 header pins the V2 actually routes.
+- The VI path: P3's even pins carry VI0–VI7, the shield's 2x8
+  header and 16-pin ribbon carry them to P17, and P17 is the eight
+  input-only balls; confirm the pin numbering, the polarity, the
+  ribbon connector keying, and that the added pull-ups do not fight
+  the bus's open-collector drivers.
+- The SD SPI engine: the FPGA's CMD0/CMD8/ACMD41/CMD17/CMD24 sequence,
+  the 512-byte sector buffer, the card-detect and write-protect
+  inputs, and the SPI clock divider.  The 328/P70 path is the route
+  unless a second shield carries the socket.
+- The USB-UART: the 328 forwarding or a second shield's part, its
+  3.3 V interface, and how the 2651's TxRDY is paced (the UART's
+  ready or a fixed rate).
 - The SD image: HDCA geometry, the label and slices, and a host-side
   image builder; the HDCA register model must match `sys/hdca.h` and
   the hwsim's `hdca.c`.
@@ -471,21 +532,42 @@ with the FPGA's own devices.  The kernel already has a full-eight-line
 profile for exactly the support board wanted here — the CompuPro
 SS1 — and its probe runs first.
 
-### 9.1 What the V2 routes, and the piggyback
+### 9.1 What the V2 routes, and the shield path
 
-All eight VI lines reach the **P3** 8x2 header: S-100 pins 4–11
-(VI0–VI7) go to P3 pins 2,4,...,16.  The base board buffers only
-**two** into the FPGA — V_IN_0*/V_IN_1* through U11 and the P63
-jumpers — and leaves the other six on P3's pull-ups.
+All eight VI lines — S-100 pins 4–11 (VI0–VI7, active low, open
+collector) — reach the **P3** 8x2 header, one per even pin:
 
-To get all eight, add an 8-way receiver path from P3's even pins to
-the FPGA.  The **P17** shield group is eight 5 V input-only pins
-(U22; balls C8/A7/B8/B9/A14/E11/B14/E9) and is free — the RAM shield
-uses P16/P15/P12/P19 — so a ribbon from P3 to P17 brings the six
-missing lines in through the base board's level shifting.  A small
-74AHCT244 rework to eight spare balls is the alternative.  The lines
-are active low and the 8259 IR inputs are edge-sensitive: invert in
-the FPGA as the present design does, or program the edge polarity.
+```
+ P3 pin  2  4  6  8 10 12 14 16
+ VI      0  1  2  3  4  5  6  7
+```
+
+The odd row is the selector side: P3 pin 1 is V_IN_0*, pin 15 is
+V_IN_1* (through U11 to the P63 jumpers and the FPGA), and pins
+3/5/7 and 9/11/13 are the RR9 pull-ups.  The base board therefore
+brings only **two** VI lines to the FPGA; the stock setup jumpers two
+of the even pins across to V_IN_0*/V_IN_1*.
+
+For all eight, the **shield carries them**: a 2x8 header on the
+shield and a 16-pin parallel ribbon to P3; the ribbon's even-row
+wires are the eight VI lines, and the shield's traces run them to
+its P17 plug (section 2.1).  P17 is eight 5 V input-only pins (U22;
+balls C8/A7/B8/B9/A14/E11/B14/E9), is free (the SRAMs use
+P16/P15/P11/P19; the SD/UART are not on this shield), and the base
+board's U22 does the 5 V→3.3 V translation — no shifter on the
+shield.
+
+If the lines are routed to P11's direct 3.3 V pins instead of P17,
+put a 5 V→3.3 V receiver on the shield (P11 is not 5 V tolerant).
+The shield fits its own 10 kΩ pull-ups to 5 V on the eight lines
+(section 2.1); remove the P3 jumpers to V_IN_0*/V_IN_1* so a line is
+not driven into two FPGA inputs, and ignore the stock V_IN_0/1 path.
+
+A 74AHCT244 rework to eight spare balls, or the P65 in/out group
+with its DIR strapped to input by the shield, are the remaining
+alternatives.  The lines are active low and the 8259 IR inputs are
+edge-sensitive: invert in the FPGA as the present design does, or
+program the edge polarity.
 
 ### 9.2 The SS1 pair: the full set in one existing profile
 
@@ -530,12 +612,12 @@ machine's disk (section 10).
 - The vector table and the INTA path are unchanged: the master's
   table at 0x200, the slave's CAS table at its 32-byte boundary, and
   the 3-byte CALL.
-- The VI piggyback (P3 → P17) is still required: the board itself
+- The VI path (P3 → P17) is still required: the board itself
   buffers only V_IN_0/1.
 
 ### 9.4 Build plan addition
 
-The P3→P17 VI piggyback, the SS1 PIC pair and its support devices,
+The shield's P3→P17 VI path, the SS1 PIC pair and its support devices,
 then the attach and tickle test with a source on each of the eight
 lines.
 
@@ -564,16 +646,13 @@ the HDCA boot (`mon447.s`).  The DMA controllers (HD-DMA, DJ-DMA,
 NCR, IDE) remain supported on the bus, and the HDCA — the least
 likely real card — has no real counterpart to conflict with.
 
-The SD hardware: the V2's microSD adaptor (P20) appears at the P70
-header, and the board's own SD example runs it from the 328, with the
-FT231X as the 328's USB serial.  The simplest route keeps that: the
-**328 is the board's service processor**, owning the SD and the
-FT231X and serving blocks and bytes to the FPGA over the
-Arduino/FPGA header pins.  A direct FPGA SD interface would take four
-spare shield pins and the P70 header's FPGA side; the V2 page warns
-not to bridge its SD pins to the FPGA's 3.3 V pins without checking,
-so confirm the P70 pinout before choosing.  The 328 route needs no
-SD wiring change and keeps the 3.3 V SD domain off the FPGA.
+The SD hardware: the memory/VI shield does not carry a microSD —
+P11's direct pins are the memory control group (section 2).  The
+board's own microSD adaptor (P20, brought out at P70) stays the
+route: the 328 runs the SD and serves blocks to the FPGA over the
+header pins, or a second shield carries the socket on P65 + the
+spare P11 pins.  Confirm the P70 pinout before using the board's
+adaptor directly.
 
 The image format is the HDCA disk image the hwsim's `hdca.c` model
 also reads (label block 0, slice table, Micronix filesystem).  Build
@@ -587,9 +666,10 @@ TXEN 0x01/RXEN 0x04 in the command, no baud programming.  The
 transmitter stays enabled; the kernel's SS1 console driver
 (`sys/ss1_uart.c`) paces the queue by masking/unmasking the slave's
 IR6 (TxRDY), and RxRDY is the slave's IR7.  The FPGA implements the
-2651 register model; the byte stream is the FT231X, which the V2
-wires to the 328's UART — the 328 forwards it, or a jumper takes the
-FT231X lines to the FPGA.
+2651 register model; the byte stream is the board's FT231X, wired to
+the 328's UART, so the 328 must forward the bytes to the FPGA (or a
+jumper takes the FT231X lines to the FPGA, or a second shield carries
+its own USB-UART).
 
 The monitor's polled console (`condrv`) and the kernel's SS1 tty both
 use this one 2651.  With no VGA on the V2 the LE budget improves too
@@ -641,7 +721,7 @@ controller, so the DMA path (section 3) belongs to the bus.
   existing `sys/hdca.c`; no new driver is required.
 - The hwsim already has the SS1 devices (`d1/ss1.c`, the 8253/2651)
   and the HDCA (`d1/hdca.c`).  Add the board profile that maps the
-  SD image to the HDCA and the FT231X byte stream to the 2651, so
+  SD image to the HDCA and the USB-UART byte stream to the 2651, so
   the simulator can boot the single-card machine exactly as the FPGA
   will.
 - The SD image builder and the monitor `.mif` are host tools; keep
