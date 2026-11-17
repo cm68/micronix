@@ -120,9 +120,9 @@ set_location_assignment PIN_G16 -to F_DIRECTION_SET
 set_location_assignment PIN_P6  -to F_FPGA_MASTER_OE_n
 set_location_assignment PIN_N16 -to F_FPGA_PHI
 
-# --- HOLD/HLDA bodge: pHLDA from D11 (P5-2), direction readback L16 ---
+# --- HOLD/HLDA bodge: pHLDA on P5-2, direction readback on P5-31 ---
 set_location_assignment PIN_D11 -to PHLDA
-set_location_assignment PIN_L16 -to F_DIRECTION
+set_location_assignment PIN_A7 -to F_DIRECTION
 
 # --- local SRAM (proto area) ---
 set_location_assignment PIN_M12 -to "P15[0]"
@@ -164,7 +164,7 @@ set_location_assignment PIN_T5  -to "P19_D[5]"
 set_location_assignment PIN_T4  -to "P19_D[6]"
 set_location_assignment PIN_T3  -to "P19_D[7]"
 
-# --- console FT231X ---
+# --- console (Adafruit CP2102N Friend) ---
 set_location_assignment PIN_R8 -to UART_RX
 set_location_assignment PIN_R9 -to UART_TX
 

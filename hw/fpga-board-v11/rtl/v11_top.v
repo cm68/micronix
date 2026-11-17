@@ -526,7 +526,7 @@ module v11_top (
         .clk_b(CLK_50), .addr_b(sd_buf_addr), .din_b(sd_buf_din),
         .we_b(sd_buf_we), .dout_b(sd_buf_dout));
 
-    // The 2651 is the console: the FT231X backend is wired straight to
+    // The 2651 is the console: the CP2102N Friend backend is wired straight to
     // it, with no second front end to arbitrate.
     uart #(.CLOCK_DIVIDE(108)) u_usb (
         .clk(CLK_50), .rst(~reset_n),

@@ -17,6 +17,11 @@ holes apart, 16 pins at 2.54 mm per row); the nwX287 socket is 24-pin,
 same 15.24 mm rows, 12 pins per row.  **Build from
 `proto-netlist.md`** — this file gives the rules and the pin maps.
 
+All FPGA connections are made at the **WaveShare module's 2 mm
+headers** (P5, P6, P11, P12, P15, P16, P19) or the JTAG header.  The
+module is the unit of connection; the FPGA package balls named in
+`v11.qsf` are internal to it and are not access points.
+
 ## Power in the proto field
 
 The proto area's only wired power is the **P33** 2×20 header across its
@@ -33,9 +38,10 @@ All other P33 pins are free tie points.  P61, P62 and P43 are unconnected
 power rail through the field — run 5 V, 3.3 V and GND from P33 along the
 top, with the decoupling at the sockets.
 
-**The SRAMs are 5 V parts; power them from P33-40.**  The FPGA balls are
-3.3 V and not 5 V tolerant, so no SRAM output may reach a raw ball: the
-data bus is wired to P19 (buffered by U15) only.
+**The SRAMs are 5 V parts; power them from P33-40.**  The module's
+2 mm header pins are 3.3 V and not 5 V tolerant, so no SRAM output may
+reach a raw header pin: the data bus is wired to P19 (buffered by U15)
+only.
 
 ## Placement
 
@@ -45,14 +51,13 @@ data bus is wired to P19 (buffered by U15) only.
 | U2 | DIP-32 socket, IS61C5128AS-25TLI on a 1.27 mm adapter | 238.0, 48.0 | /CE = /CE1; 1 MB total |
 | J1 | 2×8 IDC box header | 178.0, 67.0 | VI ribbon landing |
 | RN1 | 10 kΩ ×8 bussed SIP-9 | 178.0, 84.0 | VI pull-ups to 3.3 V |
-| FT231X | SparkFun FT231X breakout | 214.0, 96.0 | SS1 2651 console |
+| CP2102N | Adafruit CP2102N Friend (30.8 × 18 mm) | 230.0, 29.0 | USB-C over the top edge; SS1 2651 console |
 | U3 | 24-pin DIP socket, nwX287 module | 238.0, 96.0 | BQ3285 RTC on the SRAM data bus |
 | SW1 | 4-position DIP switch | 178.0, 104.0 | boot select; common GND |
 | R1 | 10 kΩ | 240.0, 128.0 | nwX287 /RST pull-up to 5 V |
 | C1, C2 | 0.1 µF | 231.0, 50.0 / 231.0, 80.0 | at U1 VCC |
 | C3 | 0.1 µF | 255.0, 50.0 | at U2 VCC |
 | C4 | 10 µF | 255.0, 80.0 | bulk, 5 V |
-| C5 | 0.1 µF | 216.0, 120.0 | at the FT231X |
 | C6 | 0.1 µF | 255.0, 100.0 | at U3 VCC |
 
 Do not overlap P61/P62 (y 53.4–64.1) or P43 (y 137.8–143.1); the table
@@ -72,29 +77,33 @@ is not a choice:
 | P17 pins 1–4 / 5–8 | U22 | in (DIR = GND) | unused; see below |
 | P65 | U13 | bidirectional | unused (all duplicates) |
 
-The eight balls that reach P12 are therefore **inputs** (E10, F9, F8,
-E7, C6, A9, A8, E6) and must not be assigned as outputs in the FPGA
-pin plan.  P17's unique balls (C8, A7, B8, B9) are also U22's A side,
-so if they are used as outputs (they are: /WE and the chip selects),
-**/FPGA_P17_OE\* must be kept high** so U22 stays disabled.
+The **P17/U22 and P65/U13 buffers stay disabled** — the FPGA holds
+`P17_OE_n` and `P65_OE_n` high.  Do not wire the P17 or P65 headers;
+the duplicate pins are used at P5/P6/P11/P19.
+
+The eight P12 pins are therefore **inputs** and must not be assigned
+as outputs in the FPGA pin plan.  The P5 pins 16/27/29/31 are also
+U22's A side, so while they carry /WE, the chip selects and the
+direction readback, **/FPGA_P17_OE\* must be kept high** so U22 stays
+disabled.
 
 ## Memory wiring
 
 ### Address, control, data
 
-| net | header pin (ball) | note |
+| net | header pin | note |
 |---|---|---|
-| A0–A7 | P15 pins 1–8 (M12, L14, L11, J12, J11, F11, F13, D16) | out |
-| A8–A15 | P16 pins 1–8 (R7, R6, J16, G15, F15, M10, N13, N14) | out |
-| A16 | P11-2 (R12) | raw module ball |
-| A17 | P11-4 (R13) | raw module ball |
-| A18 | P11-6 (R14) | raw module ball |
-| /OE | P11-8 (R16) | raw module ball |
-| /WE | P5-16 (C8) | raw ball, P17 group A side |
-| /CE0 | P5-27 (B9) | U1 selected when A19 = 0 |
-| /CE1 | P5-29 (B8) | U2 selected when A19 = 1 |
-| spare | P5-31 (A7) | one ball left over |
-| D0–D7 | P19 pins 1–8 (N9, D14, C16, T7, T6, T5, T4, T3) | through U15 |
+| A0–A7 | P15 pins 1–8 | out |
+| A8–A15 | P16 pins 1–8 | out |
+| A16 | P11-2 | |
+| A17 | P11-4 | |
+| A18 | P11-6 | |
+| /OE | P11-8 | |
+| /WE | P5-16 | |
+| /CE0 | P5-27 | U1 selected when A19 = 0 |
+| /CE1 | P5-29 | U2 selected when A19 = 1 |
+| direction readback | P5-31 | see the DMA bodges |
+| D0–D7 | P19 pins 1–8 | through U15 |
 
 A19 is decoded inside the FPGA into /CE0 and /CE1; the 512K×8 parts have
 no A19 pin.
@@ -133,18 +142,23 @@ at each socket's pin 32 and 10 µF bulk.
   P3-3..13 are the RR9 pull-up commons.  J1's odd pins are local GND.
 - P12 is the U32 input group; nothing may drive it from the FPGA side.
 
-## UART wiring (FT231X breakout)
+## Console (Adafruit CP2102N Friend)
 
-| breakout | to | note |
+The Friend is **USB-powered**: its 5V and 3V pins are outputs (USB
+VBUS and the onboard regulator), not rails — do not tie them to the
+proto supply.  It sits at the top edge, USB-C outward, with the
+labeled 6-pin header toward the proto area.
+
+| Friend pin | to | note |
 |---|---|---|
-| VCC | P33-40 (5 V) | the breakout's own regulator makes 3.3 V |
-| GND | P33-1 | |
-| TXO | P6-12 (R8) | FPGA receive |
-| RXI | P6-10 (R9) | FPGA transmit |
-| CTS, DTR | not wired | the 2651 model needs neither |
+| GND | P33-1 | common ground |
+| TXD | P6-12 (R8) | the module's receive |
+| RXD | P6-10 (R9) | the module's transmit |
+| 5V, 3V | — | outputs; leave unconnected |
+| CTS, RTS | — | not used |
 
-R9/R8 are raw 3.3 V balls (also on P11 pins 1/3, left unused).  The
-breakout's I/O is 3.3 V.
+P6-10/12 are the 2mm header pins.  The Friend's logic is 3.3 V (5 V
+compliant).
 
 ## RTC (nwX287 24-pin module, on the SRAM data bus)
 
@@ -160,36 +174,35 @@ the CPU while it owns the bus.
 | 24 VCC | P33-40 (5 V) | the module is a 5 V part |
 | 12, 16 VSS | P33-1 | |
 | 4–11 AD0–AD7 | U1 DQ0–DQ7 (pins 13,14,15,17,18,19,20,21) | the SRAM data nets |
-| 14 /AS | P5-17 (ball L7) | |
-| 17 /DS | P5-15 (ball M8) | |
-| 15 R/W | P5-13 (ball K8) | |
-| 13 /CS | P5-11 (ball L9) | |
+| 14 /AS | P5-17 | |
+| 17 /DS | P5-15 | |
+| 15 R/W | P5-13 | |
+| 13 /CS | P5-11 | |
 | 18 /RST | P33-40 (5 V) via 10 k | power-on reset; not FPGA-driven |
 | 1 MOT | P33-1 (GND) | Intel mode |
 | 19 INT, 23 SQW | — | not used |
 | 21 RCL, 22 EXTRAM | — | the nwX287 build cuts them; tie 22 low if fitted |
 
 Pins 2/3/20 carry the module's crystal and cell and are cut on the
-nwX287 build; leave them unconnected.  The four control balls are also
-on P6 pins 31/29/27/25 (L7/M8/K8/L9); use one header's instance.
+nwX287 build; leave them unconnected.  The four controls are also on
+P6 pins 31/29/27/25; use one header's instance.
 
 ## Boot DIP (mon5.0)
 
 A 4-position DIP switch selects the level 1 boot class.  Common one
 side to GND (P33-1) and wire the four positions to P5-19, P5-21, P5-23
-and P5-25 (the FPGA's SW1-SW4 balls G11, E8, D6, D5).  The FPGA's weak
-pull-ups hold each line high when its position is open; no external
-pull-ups are needed.
+and P5-25.  The FPGA's weak pull-ups hold each line high when its
+position is open; no external pull-ups are needed.
 
 The MPZ80 switch register is negated: a switch that is on reads as a
 clear bit, so a class is enabled with its DIP position **off**.
 
-| position | P5 pin | ball | bit | class |
-|---|---|---|---|---|
-| 1 | 19 | G11 | 0x04 | multiuser after the idle timeout |
-| 2 | 21 | E8 | 0x08 | floppy (DJ-DMA/Disk 1) |
-| 3 | 23 | D6 | 0x10 | hdcdma/disk3 |
-| 4 | 25 | D5 | 0x80 | hdca/disk2 |
+| position | P5 pin | bit | class |
+|---|---|---|---|
+| 1 | 19 | 0x04 | multiuser after the idle timeout |
+| 2 | 21 | 0x08 | floppy (DJ-DMA/Disk 1) |
+| 3 | 23 | 0x10 | hdcdma/disk3 |
+| 4 | 25 | 0x80 | hdca/disk2 |
 
 IDE (0x20) and SCSI (0x40) are tied off.  Leave only position 4 off
 for the HDCA boot; all four on enters the monitor.
@@ -200,12 +213,12 @@ A DMA master needs three changes the bare board does not provide;
 the point-to-point is `proto-netlist.md` section 10:
 
 - Fit the **P21/K2 2-4 jumper** (P21-2 /DIRECTION ↔ P21-4
-  /F_DIRECTION_SET) so the FPGA's G16 controls the board direction.
-- Wire the **D11 ball (P5-2)** to the **/pHLDA** net (P13-26, or the
-  board's R1-1/JP2-1).  The FPGA is the permanent master; pHLDA is
+  /F_DIRECTION_SET) so the FPGA drives the board direction.
+- Wire **P5-2** to the **/pHLDA** net (P13-26, or the board's
+  R1-1/JP2-1).  The FPGA is the permanent master; pHLDA is
   **active high**, push-pull, and no one else drives it.
-- Wire the **L16 ball** (its P7/P8 module-connector pad) to
-  **/DIRECTION** (P21-2) so the RTL's `dir_ok` can see the flip.
+- Wire **P5-31** (the spare) to **/DIRECTION** (P21-2) so the RTL's
+  `dir_ok` can see the flip.
 
 ## Routing notes
 
@@ -213,16 +226,17 @@ the point-to-point is `proto-netlist.md` section 10:
   beside the sockets).  Keep them tight to the board.
 - The A16–A18 and /OE run to **P11** (x 48–64, y 34–42), the /WE,
   chip selects, the four boot-DIP lines and the RTC's four controls to
-  **P5** (x 44–75, y 106–110), and the console to **P6** (x 33–64,
-  y 46–50).  These are 150–220 mm flying wires across the module and
+  **P5** (x 44–75, y 106–110), and the CP2102N's TXD/RXD to **P6**
+  (x 33–64, y 46–50).  These are 150–220 mm flying wires across the module and
   buffer area; install each as a taped bundle with its
   own ground return, and keep the 6 MHz bus timing in mind.  This is
   the one place the V1.1's header placement, not the FPGA, sets the
   limit.
 - Do not route the 5 V SRAM data pins anywhere except P19 (U15's B
-  side, 5 V tolerant).  Raw balls are 3.3 V only.
-- The P19 group needs its DIR/OE balls (`/FPGA_P19_DIR`,
-  `/FPGA_P19_OE*`) driven by the FPGA; they are module pins, not proto
+  side, 5 V tolerant).  The raw 3.3 V header pins (P5/P6/P11) are 3.3 V
+  only.
+- The P19 group needs its DIR/OE pins (`/FPGA_P19_DIR`,
+  `/FPGA_P19_OE*`) driven by the FPGA; they are board nets, not proto
   wiring.
 - The P15/P16 output enables (`/FPGA_P15_OE*`, `/FPGA_P16_OE*`, on P5
   pins 4 and 6) must be driven low to enable the address buffers.
@@ -237,11 +251,11 @@ the point-to-point is `proto-netlist.md` section 10:
 | 1 | J1 | 2×8 IDC box header, 2.54 mm |
 | 1 | — | 16-conductor ribbon, even contacts at P3 |
 | 1 | RN1 | 10 kΩ ×8 bussed SIP-9 |
-| 1 | FT231X | USB-serial breakout (FT231X) |
+| 1 | CP2102N | Adafruit CP2102N Friend (PID 5335) |
 | 1 | U3 | 24-pin DIP socket, 15.24 mm rows |
 | 1 | U3 | nwX287 module (BQ3285ES, CR1220/CR1225 cell) |
 | 1 | SW1 | 4-position DIP switch, 2.54 mm |
 | 1 | R1 | 10 kΩ resistor |
-| 5 | C1, C2, C3, C5, C6 | 0.1 µF ceramic |
+| 4 | C1, C2, C3, C6 | 0.1 µF ceramic |
 | 1 | C4 | 10 µF |
 | — | — | 5 V/3.3 V/GND hookup wire and ground returns |

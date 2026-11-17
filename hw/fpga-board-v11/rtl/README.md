@@ -35,7 +35,7 @@ of 8259s at 0x70-0x73 (master IR0-6 = VI0-6 and IR7 = the slave;
 slave IR0 = VI7, IR1 = the 8253, IR6/IR7 = the 2651), the 8253 at
 0x74-0x77, the MSM5832 RTC at 0x7a-0x7b (backed by an nwX287
 DS1287/BQ3285 module on the shared SRAM data bus), and the 2651 console
-at 0x7c-0x7f.  The 2651 is wired straight to the FT231X; there is no
+at 0x7c-0x7f.  The 2651 is wired straight to the CP2102N Friend; there is no
 second front end.  The MultIO/Wunderbus set is not emulated: no 8250,
 no group select, no uPD1990.  The HDCA at 0x50-0x53 is the one disk
 controller.
@@ -73,9 +73,10 @@ Shared with the V1.6 SBC tree (`../fpga-sbc/rtl`): `mpz80_seq.v`,
 
 ## Pin plan
 
-All assignments are in `v11.qsf`; the ball map was verified against the
-V1.1a netlist, the module's P1/P2 pinout, and the S100Computers demo
-projects.  The S-100 interface uses the board's own `74LVC245` buffers:
+All assignments are in `v11.qsf` (FPGA package pin names); the map was
+verified against the V1.1a netlist, the WaveShare module pinout, and the
+S100Computers demo projects.  The connection unit is the module's 2 mm
+headers, not the package.  The S-100 interface uses the board's own `74LVC245` buffers:
 
 - `F_A0-23` through U5/U6/U7, `F_D0-7` out through U4, `F_D8-15` in
   through U3, control through U20, status through U14;
@@ -84,23 +85,24 @@ projects.  The S-100 interface uses the board's own `74LVC245` buffers:
   fitted (master), `F_FPGA_MASTER_OE_n = 0`;
 - `F_sINTA`, `F_S100_PHI`, `F_TMAx`, `F_SIXTN_n` are inputs on this
   board (U11 is a fixed B-to-A buffer).  pHLDA is an input too (U11
-  reads it), so the grant is driven from the **D11 bodge ball (P5-2)**
-  as the permanent master's active-high pHLDA, and the board's
-  /DIRECTION is read back on **L16**; the P21/K2 2-4 jumper lets the
+  reads it), so the grant is driven from the **P5-2 header pin** as the
+  permanent master's active-high pHLDA, and the board's /DIRECTION is
+  read back on **P5-31** (the spare); the P21/K2 2-4 jumper lets the
   FPGA flip the board to slave.  See `../proto-netlist.md` section 10
   for the three bodges.
 
 The prototype-area memory uses P15/P16 (addresses), P19 (data, through
-U15) and the raw balls on P11/P5/P8; see `../README.md` for the wiring.
+U15) and the 2mm header pins on P11/P5/P6; see `../README.md` for the
+wiring.
 
 - SD: `SD_CLK`/`SD_MOSI`/`SD_MISO` are F_BAR0/1/2 and `SD_CS_n` is
   F_BAR3.  The microSD adaptor's nets are on P6 pins 2/4/6/8, so jumper
   P6-2..8 to P6-18/20/22/24.
-- Console: the FT231X TXO/RXI to P6-12 (R8) / P6-10 (R9); the 2651 is
+- Console: the CP2102N Friend's TXD/RXD to P6-12 (R8) / P6-10 (R9); the 2651 is
   the only front end.
 - nwX287 RTC: the 24-pin module's AD0-AD7 share the SRAM data nets
-  (the 5 V side of U15); /AS, /DS, R/W, /CS are on the free P65/P17
-  balls **L7/M8/K8/L9** (P5-17/15/13/11, also P6-31/29/27/25), with the
+  (the 5 V side of U15); /AS, /DS, R/W, /CS are on **P5-17/15/13/11**
+  (also P6-31/29/27/25), with the
   U13/U22 buffers disabled.  The module is 5 V; the FPGA reaches it
   through U15 and holds the CPU while the bridge owns the bus.
 - VI0-VI7: P12 pins 1-8 (the U32 group).  The SS1 pair uses all eight;
@@ -137,11 +139,11 @@ write a prepared image to the card.
 
 ## First bring-up
 
-1. Build and program; watch the FT231X at 115200 8N1.
+1. Build and program; watch the CP2102N Friend at 115200 8N1.
 2. The monitor should banner immediately (the local page and ROM need
-   no disk).  If not, check the 50 MHz ball (E16), B16 reset polarity
-   and the console jumper.
-3. The board's reset must be released; `F_BOARD_RESET_n` is B16.
+   no disk).  If not, check the module's 50 MHz oscillator, the board
+   reset polarity and the console wiring.
+3. The board's reset must be released (`F_BOARD_RESET_n`).
 4. The selector's HDCA boot needs the SD jumpers and a card that
    initialises; the SD engine starts at 390 kHz and switches to 2 MHz.
 5. LED bar: F_BAR0-3 carry the SD chip selects, so the bar flickers
@@ -161,7 +163,7 @@ logic elements free.
   the clocked block.  Treat as a tool note, verify in simulation.
 - S-100 DMA-in is implemented but not hardware-verified: the FPGA
   tri-states the master drivers on BUSAK, drives pHLDA (active high)
-  from the D11 bodge ball, flips the board's /DIRECTION to slave
+  from the P5-2 header pin, flips the board's /DIRECTION to slave
   through P21/K2,
   and serves the card's memory cycles from the local SRAM.  The three
   bodges are in `../proto-netlist.md` section 10.

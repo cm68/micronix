@@ -92,7 +92,7 @@ text(d, 43.0, 121.0, 'P5  /WE-16, /CE1-29, /CE0-27', BLUE)
 text(d, 43.0, 124.5, '    RTC 17/15/13/11  DIP 19/21/23/25', BLUE)
 text(d, 66.0, 160.5, 'P3  VI0-VI7 on even pins', BLUE)
 text(d, 151.0, 29.0, 'P20 microSD adaptor (onboard)', BLUE)
-text(d, 228.0, 35.5, 'P33  1 GND   2 3V3   40 5V', GREEN)
+text(d, 178.0, 34.5, 'P33  1 GND   2 3V3   40 5V', GREEN)
 
 # ---- parts -----------------------------------------------------------
 parts = {
@@ -101,32 +101,31 @@ parts = {
     'U3': (238.0, 96.0, 253.4, 124.0),
     'J1': (178.0, 67.0, 198.4, 77.0),
     'RN1': (178.0, 84.0, 201.0, 87.0),
-    'FT231X': (214.0, 96.0, 230.0, 116.0),
+    'CP2102N': (230.0, 29.0, 260.8, 47.0),
     'SW1': (178.0, 104.0, 188.0, 110.0),
     'R1': (240.0, 128.0, 243.0, 131.0),
     'C1': (231.0, 50.0, 234.0, 55.0),
     'C2': (231.0, 80.0, 234.0, 85.0),
     'C3': (255.0, 50.0, 258.0, 55.0),
     'C4': (255.0, 80.0, 260.0, 88.0),
-    'C5': (216.0, 120.0, 219.0, 125.0),
     'C6': (255.0, 100.0, 258.0, 105.0),
 }
 for k, (x0, y0, x1, y1) in parts.items():
     box(d, x0, y0, x1, y1, RED, 2)
-    if k.startswith('C') or k == 'R1':
+    if (k.startswith('C') and k != 'CP2102N') or k == 'R1':
         text(d, x1 + 1, y0 - 1, k, RED)
     if k in ('U1', 'U2', 'U3', 'J1', 'RN1'):
         # pin 1 dot at the top-left
         d.ellipse([px(x0, y0)[0] - 3, px(x0, y0)[1] - 3,
                    px(x0, y0)[0] + 3, px(x0, y0)[1] + 3], fill=RED)
 
-text(d, 214.0, 42.0, 'U1, U2: IS61C5128 512Kx8 sockets (DIP-32)', RED)
+text(d, 175.0, 90.0, 'U1, U2: IS61C5128 512Kx8 sockets (DIP-32)', RED)
 text(d, 239.0, 92.0, 'U3: nwX287 RTC (DIP-24)', RED)
 text(d, 179.0, 70.0, 'J1 2x8 IDC', RED)
 text(d, 179.0, 73.0, 'VI ribbon', RED)
 text(d, 179.0, 84.6, 'RN1 10k x8', RED)
-text(d, 215.0, 103.0, 'FT231X', RED)
-text(d, 215.0, 106.0, 'USB-serial', RED)
+text(d, 231.0, 31.0, 'CP2102N Friend', RED)
+text(d, 231.0, 34.0, 'USB-C at top edge', RED)
 text(d, 179.0, 101.5, 'SW1 boot DIP', RED)
 text(d, 244.0, 128.0, 'R1 10k', RED)
 text(d, 256.0, 100.0, 'C6', RED)
@@ -137,7 +136,7 @@ GADDR = [(169.4, 146.8), (169.4, 149.5), (208.5, 149.5), (208.5, 44.0),
          (238.0, 44.0)]
 wire(d, GADDR, GREEN, 2)
 wire(d, [(170.5, 80.0), (208.5, 80.0)], GREEN, 2)
-text(d, 201.0, 111.0, 'A0-A15', GREEN)
+text(d, 201.0, 118.0, 'A0-A15', GREEN)
 # A16-A18 and /OE: P11 -> sockets
 wire(d, [(63.6, 41.7), (208.5, 41.7), (208.5, 44.0)], GREEN, 2, dash=7)
 # D0-D7: P19 -> both sockets and the RTC
@@ -154,9 +153,10 @@ wire(d, [(75.2, 108.0), (205.0, 108.0), (205.0, 110.0), (238.0, 110.0)],
 text(d, 205.5, 112.0, '/AS /DS R/W /CS', RED)
 # boot DIP: SW1 -> P5 19-25
 wire(d, [(178.0, 107.0), (75.2, 107.0)], PURPLE, 2, dash=7)
-# UART: P6 -> FT
-wire(d, [(64.2, 48.0), (214.0, 48.0)], GREEN, 2, dash=7)
-text(d, 150.0, 52.0, 'UART TX/RX', GREEN)
+# UART: P6 -> CP2102N at the top edge
+wire(d, [(64.2, 48.0), (200.0, 48.0), (200.0, 44.0), (230.0, 44.0)],
+     GREEN, 2, dash=7)
+text(d, 120.0, 52.0, 'UART TX/RX', GREEN)
 # power taps
 wire(d, [(226.0, 41.4), (226.0, 45.0)], GREEN, 1)
 wire(d, [(177.8, 41.4), (177.8, 45.0)], GREEN, 1)
@@ -170,7 +170,7 @@ rows = [
     ('/WE, /CE0, /CE1',    '-> P5 pins 16, 27, 29', BLUE),
     ('RTC /AS, /DS, R/W, /CS', '-> P5 pins 17, 15, 13, 11', RED),
     ('Boot DIP 1-4',       '-> P5 pins 19, 21, 23, 25', PURPLE),
-    ('FT TXO / RXI',       '-> P6 pins 12 / 10', GREEN),
+    ('CP2102N TXD / RXD',  '-> P6 pins 12 / 10', GREEN),
 ]
 for i, (a, b, c) in enumerate(rows):
     y = 64.0 + i * 6.0

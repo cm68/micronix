@@ -5,8 +5,15 @@ millimetres (the proto holes are on a 2.54 mm grid; place each part on
 the nearest holes).  Pin 1 of every DIP/socket is the top-left (notch)
 pin; the two nwX287 and DIP-32 pin maps are at the end.
 
-**Do not** wire the SRAMs' 5 V data pins to a raw FPGA ball: DQ0–DQ7
-stay on the U15/P19 5 V side, and the nwX287's AD0–AD7 join them there.
+All FPGA connections are made at the **WaveShare module's 2 mm
+headers** — P5, P6, P11, P12, P15, P16 and P19 — or the JTAG header,
+plus the named board pads (P13, P21, JP2, R1).  The module is the unit
+of connection; the FPGA package balls named in `v11.qsf` are internal
+to it and are not access points.
+
+**Do not** wire the SRAMs' 5 V data pins to a raw 3.3 V header pin:
+DQ0–DQ7 stay on the U15/P19 5 V side, and the nwX287's AD0–AD7 join
+them there.
 
 ## Parts and placement
 
@@ -17,13 +24,12 @@ stay on the U15/P19 5 V side, and the nwX287's AD0–AD7 join them there.
 | U3 | 24-pin DIP socket, nwX287 (BQ3285ES) | 238.0, 96.0 | RTC on the SRAM data bus |
 | J1 | 2×8 IDC box header | 178.0, 67.0 | VI ribbon landing |
 | RN1 | 10 kΩ ×8 bussed SIP-9 | 178.0, 84.0 | VI pull-ups to 3.3 V |
-| FT231X | SparkFun FT231X breakout | 214.0, 96.0 | SS1 2651 console |
+| CP2102N | Adafruit CP2102N Friend (30.8 × 18 mm) | 230.0, 29.0 | USB-C over the top edge; SS1 2651 console |
 | SW1 | 4-position DIP switch | 178.0, 104.0 | boot select |
 | R1 | 10 kΩ | 240.0, 128.0 | nwX287 /RST pull-up |
 | C1, C2 | 0.1 µF | 231.0, 50.0 / 231.0, 80.0 | at U1 |
 | C3 | 0.1 µF | 255.0, 50.0 | at U2 |
 | C4 | 10 µF | 255.0, 80.0 | bulk 5 V; + to 5 V |
-| C5 | 0.1 µF | 216.0, 120.0 | at FT231X |
 | C6 | 0.1 µF | 255.0, 100.0 | at U3 |
 
 ## 1. Power and ground
@@ -37,16 +43,15 @@ top edge and tap at each part.  P33-1 = GND, P33-2 = 3.3 V, P33-40 =
 | 5V | P33-40 | U1-32 |
 | 5V | P33-40 | U2-32 |
 | 5V | P33-40 | U3-24 |
-| 5V | P33-40 | FT231X VCC |
-| 5V | P33-40 | C1-1, C2-1, C3-1, C4-1, C5-1, C6-1 |
+| 5V | P33-40 | C1-1, C2-1, C3-1, C4-1, C6-1 |
 | 5V | P33-40 | R1-1 |
 | GND | P33-1 | U1-16 |
 | GND | P33-1 | U2-16 |
 | GND | P33-1 | U3-12, U3-16, U3-1 (MOT) |
-| GND | P33-1 | FT231X GND |
+| GND | P33-1 | CP2102N GND |
 | GND | P33-1 | J1-1, J1-3, J1-5, J1-7, J1-9, J1-11, J1-13, J1-15 |
 | GND | P33-1 | SW1-1, SW1-2, SW1-3, SW1-4 |
-| GND | P33-1 | C1-2, C2-2, C3-2, C4-2, C5-2, C6-2 |
+| GND | P33-1 | C1-2, C2-2, C3-2, C4-2, C6-2 |
 | 3V3 | P33-2 | RN1-9 |
 
 ## 2. Address bus (U1 and U2 in parallel)
@@ -72,9 +77,9 @@ A0–A7 come from P15 pins 1–8; A8–A15 from P16 pins 1–8; A16–A18 and
 | A13 | P16-6 | U1-28 → U2-28 |
 | A14 | P16-7 | U1-3 → U2-3 |
 | A15 | P16-8 | U1-31 → U2-31 |
-| A16 | P11-2 (R12) | U1-2 → U2-2 |
-| A17 | P11-4 (R13) | U1-30 → U2-30 |
-| A18 | P11-6 (R14) | U1-1 → U2-1 |
+| A16 | P11-2 | U1-2 → U2-2 |
+| A17 | P11-4 | U1-30 → U2-30 |
+| A18 | P11-6 | U1-1 → U2-1 |
 
 ## 3. Data bus (D0–D7, shared by U1, U2 and the nwX287)
 
@@ -96,25 +101,29 @@ the same nets; the SRAM /CE and the module /CS are the mux.
 
 | net | from | to |
 |---|---|---|
-| /OE | P11-8 (R16) | U1-24 → U2-24 |
-| /WE | P5-16 (C8) | U1-29 → U2-29 |
-| /CE0 | P5-27 (B9) | U1-22 |
-| /CE1 | P5-29 (B8) | U2-22 |
+| /OE | P11-8 | U1-24 → U2-24 |
+| /WE | P5-16 | U1-29 → U2-29 |
+| /CE0 | P5-27 | U1-22 |
+| /CE1 | P5-29 | U2-22 |
 
 ## 5. nwX287 control
 
-The four controls are on the free P65/P17 balls.  Use the P5 instances
-(P5-11/13/15/17) or the P6 instances (P6-25/27/29/31), not both.
+The four controls are on the P5 pins 11/13/15/17 (or the P6 pins
+25/27/29/31); use one header's instance, not both.
 
 | net | from | to |
 |---|---|---|
-| /AS | P5-17 (L7) | U3-14 |
-| /DS | P5-15 (M8) | U3-17 |
-| R/W | P5-13 (K8) | U3-15 |
-| /CS | P5-11 (L9) | U3-13 |
+| /AS | P5-17 | U3-14 |
+| /DS | P5-15 | U3-17 |
+| R/W | P5-13 | U3-15 |
+| /CS | P5-11 | U3-13 |
 | /RST | R1-2 | U3-18 |
 | /RST pull-up | R1-1 | 5V |
 | MOT | GND | U3-1 |
+
+The **U13 (P65) and U22 (P17) buffers stay disabled**: the FPGA holds
+`P17_OE_n` and `P65_OE_n` high.  Do not wire the P17 or P65 headers;
+the duplicate pins are used at P5/P6/P11/P19.
 
 Not connected: U3-2 (X1), U3-3 (X2), U3-19 (INT), U3-20 (BC), U3-23
 (SQW).  The nwX287 build cuts pins 2, 3, 20, 21 and 22; leave them
@@ -141,29 +150,35 @@ P3 even pins 2–16 are the VI0–VI7 nets on the ribbon.  J1 even pins
 Do not connect J1's odd pins to P3's odd pins: P3-1/15 are /V_IN_0/1
 and P3-3..13 are the RR9 pull-up commons.  J1's odd pins are local GND.
 
-## 7. Console (FT231X)
+## 7. Console (Adafruit CP2102N Friend)
 
-| FT231X | to | note |
+The Friend is **USB-powered**: its 5V and 3V pins are outputs, not
+rails.  Connect only GND, TXD and RXD; the USB-C end sits over the top
+edge of the board.  The 6-pin header is labeled on the board.
+
+| Friend pin | to | note |
 |---|---|---|
-| VCC | P33-40 (5 V) | breakout regulator feeds the chip |
-| GND | P33-1 | |
-| TXO | P6-12 (R8) | FPGA receive |
-| RXI | P6-10 (R9) | FPGA transmit |
-| CTS, DTR | — | the 2651 model needs neither |
+| GND | P33-1 | common ground |
+| TXD | P6-12 (R8) | the module's receive |
+| RXD | P6-10 (R9) | the module's transmit |
+| 5V, 3V | — | USB VBUS / regulator outputs; do not tie to the proto rails |
+| CTS, RTS | — | not used |
+
+The Friend's logic is 3.3 V (5 V compliant), matching the P6 pins.
 
 ## 8. Boot DIP (SW1)
 
-Common the 1–4 side to GND; the 8/7/6/5 side goes to the four balls.
+Common the 1–4 side to GND; the 8/7/6/5 side goes to the four P5 pins.
 The MPZ80 register is negated: a class is enabled with its position
 **off**.  Leave only position 4 off for the HDCA boot; all four on
 enters the monitor.
 
 | position | SW1 pins | to | register bit |
 |---|---|---|---|
-| 1 | 8 (common 1) | P5-19 (G11) | 0x04 multiuser |
-| 2 | 7 (common 2) | P5-21 (E8) | 0x08 floppy |
-| 3 | 6 (common 3) | P5-23 (D6) | 0x10 hdcdma/disk3 |
-| 4 | 5 (common 4) | P5-25 (D5) | 0x80 hdca/disk2 |
+| 1 | 8 (common 1) | P5-19 | 0x04 multiuser |
+| 2 | 7 (common 2) | P5-21 | 0x08 floppy |
+| 3 | 6 (common 3) | P5-23 | 0x10 hdcdma/disk3 |
+| 4 | 5 (common 4) | P5-25 | 0x80 hdca/disk2 |
 
 ## 9. Decoupling
 
@@ -173,7 +188,6 @@ enters the monitor.
 | C2 | U1-32 / GND | 0.1 µF at U1 |
 | C3 | U2-32 / GND | 0.1 µF at U2 |
 | C4 | 5 V / GND | 10 µF bulk; observe polarity |
-| C5 | FT231X VCC / GND | 0.1 µF |
 | C6 | U3-24 / GND | 0.1 µF |
 
 ## 10. S-100 DMA-in bodges (needed for a DMA master)
@@ -196,14 +210,14 @@ card's memory cycles from the SRAM.
 
 | bodge | from | to | note |
 |---|---|---|---|
-| direction control | P21-2 (/DIRECTION) | P21-4 (/F_DIRECTION_SET) | fit the P21/K2 2-4 jumper; the FPGA's G16 then drives /DIRECTION (1 master, 0 slave) |
-| pHLDA drive | P5-2 (ball D11) | the /pHLDA net: P13-26, or the board's R1-1/JP2-1 | the FPGA is the permanent master; it drives pHLDA high while BUSAK is granted |
-| direction readback | ball L16 (its pad on the P7/P8 module connector; not on a group header) | P21-2 (/DIRECTION) | the RTL's `dir_ok` compares F_DIRECTION with F_DIRECTION_SET; without it DMA silently never engages |
+| direction control | P21-2 (/DIRECTION) | P21-4 (/F_DIRECTION_SET) | fit the P21/K2 2-4 jumper; the FPGA then drives /DIRECTION (1 master, 0 slave) |
+| pHLDA drive | P5-2 | the /pHLDA net: P13-26, or the board's R1-1/JP2-1 | the FPGA is the permanent master; it drives pHLDA high while BUSAK is granted |
+| direction readback | P5-31 (the spare header pin) | P21-2 (/DIRECTION) | the RTL's `dir_ok` compares F_DIRECTION with F_DIRECTION_SET; without it DMA silently never engages |
 
 - pHLDA is **active high** and a push-pull master output — not open
-  collector.  D11 drives it directly; the board's R1 is a 150 Ω series
+  collector.  P5-2 drives it directly; the board's R1 is a 150 Ω series
   resistor into U11's read path (F_pHLDA).  JP2 can tie in the RR9
-  pull-up, but check the RR9 rail is 3.3 V first: D11 is not 5 V
+  pull-up, but check the RR9 rail is 3.3 V first: P5-2 is not 5 V
   tolerant.
 - HOLD* is the open-collector line, driven by the temporary masters;
   the FPGA reads it on F_HOLD_n.  No bodge.
@@ -219,7 +233,7 @@ card's memory cycles from the SRAM.
 | /WE, /CE0, /CE1 | P5-16, P5-27, P5-29 |
 | nwX287 /AS, /DS, R/W, /CS | P5-17, P5-15, P5-13, P5-11 |
 | boot DIP positions 1–4 | P5-19, P5-21, P5-23, P5-25 |
-| FT231X TXO / RXI | P6-12 / P6-10 |
+| CP2102N TXD / RXD | P6-12 / P6-10 |
 | VI0–VI7 | P3 even pins 2–16 (ribbon) |
 
 ## Pin maps
