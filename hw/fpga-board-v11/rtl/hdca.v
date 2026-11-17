@@ -110,7 +110,11 @@ module hdca (
             control <= 8'h00;
             func <= 8'h00;
             track <= 8'h00;
-            step_d <= 1'b0;
+            // The step line idles high (the driver writes FUNC_STEP as
+            // its parked state) and a track moves on the rise after a
+            // fall, as hwsim/d1/hdca.c models it.  Starting high makes
+            // the selector's first parked write (0xFCh) a no-op.
+            step_d <= 1'b1;
             wr_d <= 1'b0;
             rd_d <= 1'b0;
             psr <= PSR_HALT | PSR_NFAULT | PSR_COMPLT | PSR_OPDONE;

@@ -1,10 +1,11 @@
 // v11_top.v - the S100Computers FPGA Board V1.1a as a Micronix MPZ80.
 //
 // One board: the T80 + MPZ80 sequencer, 1 MB of local SRAM in the
-// prototype area, the 2 KB monitor ROM, the Wunderbus/MultIO interrupt
-// pair and console UART (what mon447 speaks), the CompuPro SS1 device
-// set (so the kernel's SS1 probe also attaches), the HDCA backed by the
-// microSD, and the S-100 bus master.
+// prototype area, the mon5.0 level 0 monitor and level 1 selector, the
+// CompuPro SS1 device set (the cascaded 8259 pair, the 8253, the
+// MSM5832 backed by the nwX287, and the 2651 console), the HDCA backed
+// by the microSD, and
+// the S-100 bus master.
 //
 // Pin names are the V1.1a board nets; the ball for each is in v11.qsf.
 // Clocks: PLL c0 = 4 MHz CPU (the S-100 PHI via F_FPGA_PHI), c1 = 2 MHz
@@ -32,7 +33,7 @@ module v11_top (
     inout  wire        F_sHLTA,
     inout  wire        F_MWRT,
 
-    output wire        PHLDA_n,
+    output wire        PHLDA,
 
     input  wire        F_XRDY,
     input  wire        F_RDY,
@@ -78,6 +79,9 @@ module v11_top (
     output wire        SD_MOSI,
     input  wire        SD_MISO,
     output wire        SD_CS_n,
+    output wire        RTC_AS_n,
+    output wire        RTC_DS_n,
+    output wire        RTC_RW,
     output wire        RTC_CS_n,
 
     input  wire [7:0]  VI,
@@ -93,8 +97,6 @@ module v11_top (
 
     reg t2;
     wire tick2m;
-    reg [20:0] hz;
-    reg tick1s;
 
     wire [15:0] cpu_a;
     wire [7:0]  seq_di, cpu_di, cpu_do, seq_do;
@@ -107,6 +109,8 @@ module v11_top (
     wire [7:0]  ram_dout, ram_q;
     wire [10:0] rom_addr;
     wire [7:0]  rom_q;
+    wire        ext_sel;        // the level 1 selector's 0xFF bank
+    wire [7:0]  ext_q;
     wire [23:0] phys_addr;
     wire        local_sel, trap_win;
     wire        bus_enable, bus_read, bus_write, bus_iorq, bus_m1, bus_inta;
@@ -118,7 +122,7 @@ module v11_top (
     wire [7:0]  sram_q;
     wire        mio_inta;
     wire [7:0]  switches;
-    wire        int_n, int_req, use_ss1;
+    wire        int_n, int_req;
     wire        im0_read_sel, im0_write_sel, im0_extra;
     wire [7:0]  im0_read_byte, im0_write_byte;
     wire [7:0]  int_byte, vec_low, vec_high;
@@ -128,23 +132,6 @@ module v11_top (
     reg  [3:0]  wcnt;
     reg         psync_done;
 
-    // Wunderbus
-    wire [1:0]  mio_group;
-    wire        mio_pic_sel, mio_int_req;
-    wire [7:0]  mio_pic_dout, mio_inta_byte, mio_vec_low, mio_vec_high;
-    wire        uart1_cs, upd_cs, mio_sw_cs;
-    wire [7:0]  uart1_dout, upd_dout;
-    wire        uart1_int, upd_int;
-    wire [7:0]  uart1_tx_data, uart1_rx_data;
-    wire        uart1_tx_stb, uart1_tx_busy, uart1_rx_valid, uart1_rx_ack;
-    wire [7:0]  cal_sec, cal_min, cal_hour, cal_day;
-    wire [3:0]  cal_month;
-    wire [2:0]  cal_wday;
-    wire [7:0]  wr_sec, wr_min, wr_hour, wr_day;
-    wire [3:0]  wr_month;
-    wire [2:0]  wr_wday;
-    wire        cal_set;
-
     // SS1
     wire        ss1_pic_cs, ss1_tmr_cs, ss1_rtc_cs, ss1_uart_cs;
     wire [7:0]  ss1_pic_dout, ss1_tmr_dout, ss1_rtc_dout, ss1_uart_dout;
@@ -152,6 +139,15 @@ module v11_top (
     wire [7:0]  ss1_inta_byte, ss1_vec_low, ss1_vec_high;
     wire        ss1_tx_stb, ss1_tx_busy, ss1_rx_valid, ss1_rx_ack;
     wire [7:0]  ss1_tx_data, ss1_rx_data;
+
+    // nwX287 (DS1287/BQ3285) calendar / MSM5832 backing
+    wire        cal_valid;
+    wire [7:0]  cal_sec, cal_min, cal_hour, cal_day, cal_month, cal_year;
+    wire [3:0]  cal_wday;
+    wire [7:0]  wr_sec, wr_min, wr_hour, wr_day, wr_month, wr_year;
+    wire [3:0]  wr_wday;
+    wire        wr_stb;
+    wire        rtc_busy, rtc_d_dir, sram_p19_dir;
 
     // HDCA / SD
     wire        hdca_cs, hdca_int, hdca_int_op, hdca_int_seek;
@@ -175,21 +171,11 @@ module v11_top (
     reg         sd_done_t50;
     reg         sd_done_s1, sd_done_s2, sd_done_s3;
 
-    // SPI
-    wire        spi_rtc_req, spi_rtc_done, spi_sd_req, spi_sd_done;
+    // SPI (SD only; the RTC is on the local P19 bus)
+    wire        spi_sd_req, spi_sd_done;
     wire        spi_sd_slow, spi_sd_cs;
-    wire [15:0] spi_rtc_tx, spi_rtc_rx;
     wire [7:0]  spi_sd_tx, spi_sd_rx;
     wire        spi_sclk, spi_mosi;
-    wire        rtc_enable, rtc_busy;
-    wire [15:0] rtc_tx, rtc_rx_lat;
-    reg         rtc_req_l, rtc_done_t50;
-    reg         rtc_done_s1, rtc_done_s2, rtc_done_s3;
-    reg  [15:0] rtc_rx_q;
-    wire        spi_rtc_done_s;
-
-    // console
-    wire        uart_tx_stb, uart_tx_busy, uart_rx_valid, uart_rx_ack;
     wire [7:0]  uart_tx_data, uart_rx_data;
 
     // ---------------------------------------------------------------
@@ -211,19 +197,6 @@ module v11_top (
         t2 <= ~t2;
     assign tick2m = t2;
 
-    always @(posedge clk4) begin
-        if (tick2m) begin
-            if (hz == 21'd1999999) begin
-                hz <= 21'd0;
-                tick1s <= 1'b1;
-            end else begin
-                hz <= hz + 21'd1;
-                tick1s <= 1'b0;
-            end
-        end else
-            tick1s <= 1'b0;
-    end
-
     // ---------------------------------------------------------------
     // CPU and sequencer
     // ---------------------------------------------------------------
@@ -238,7 +211,10 @@ module v11_top (
         .wr_n(wr_n), .rfsh_n(rfsh_n), .halt_n(halt_n), .busak_n(busak_n),
         .a(cpu_a), .di(cpu_di), .do(cpu_do));
 
-    mpz80_seq seq (
+    // EXT_PTE_BANK = 0: the exact MPZ80, A23-A20 from the task
+    // register's high nibble.  mon500's selector copy banks with the
+    // task register, and hwsim's mpz80.c translates the same way.
+    mpz80_seq #(.EXT_PTE_BANK(0)) seq (
         .clk(clk4), .reset_n(reset_n),
         .a(cpu_a), .cpu_do(cpu_do),
         .m1_n(m1_n), .mreq_n(mreq_n), .iorq_n(iorq_n),
@@ -247,7 +223,7 @@ module v11_top (
         .ram_q(ram_q), .ram_addr(ram_addr), .ram_we(ram_we),
         .ram_dout(ram_dout),
         .rom_q(rom_q), .rom_addr(rom_addr),
-        .ext_sel(1'b0), .ext_q(8'hFF),
+        .ext_sel(ext_sel), .ext_q(ext_q),
         .mio_sel(io_sel), .mio_q(io_q),
         .s100_di(mem_sel ? sram_q : F_DI),
         .phys_addr(phys_addr), .local_sel(local_sel), .trap_win(trap_win),
@@ -265,17 +241,38 @@ module v11_top (
         .address(rom_addr), .clock(clk4), .data(8'h00),
         .wren(1'b0), .q(rom_q));
 
-    // register = ~switches.  The top five register bits are forced to
-    // 0 (switches[7:3] = 1) so mon447's tstsw always selects boothd;
-    // SW1-SW3 land in the low bits for the future.
-    assign switches = {5'b11111, ~SW[2], ~SW[1], ~SW[0]};
+    // Level 1 boot selector.  mon500's level 0 monitor copies it from
+    // physical 0xFF0000 (bank 15, page 0xF0) and runs it at 0x0F000.
+    // The 0xFF bank is served from the block ROM here and never makes
+    // an S-100 cycle; the 4 KB image aliases through the bank's low
+    // 4 KB.  See mon500.s's ramcode and l1boot.s.
+    assign ext_sel = (phys_addr[23:16] == 8'hFF) && !local_sel &&
+                     !trap_win && !dma_mode;
+    rom4k_sel u_selrom (
+        .address(phys_addr[11:0]), .clock(clk4), .q(ext_q));
+
+    // register = ~switches; the MPZ80 sense is inverted, so a switch
+    // that is on reads as a clear bit.  The four boot DIP positions:
+    //   SW1 -> bit 2 (004h) multiuser after the idle timeout
+    //   SW2 -> bit 3 (008h) floppy
+    //   SW3 -> bit 4 (010h) hdcdma/disk3
+    //   SW4 -> bit 7 (080h) hdca/disk2
+    // IDE (020h) and SCSI (040h) are tied off.  A boot class is
+    // enabled with its DIP position OFF; all four on selects the
+    // monitor.  See mon500.s's switch equates.
+    assign switches = {~SW[3], 1'b1, 1'b1, ~SW[2], ~SW[1], ~SW[0], 2'b11};
 
     // ---------------------------------------------------------------
     // local 1 MB SRAM
     // ---------------------------------------------------------------
+    // The RTC bridge owns P19 for its cycle: the SRAM's chip selects
+    // go away (mem_sram low) and the CPU is held (cpu_wait_n low), so
+    // the module is the only driver on the shared data nets.
+    wire mem_sram = mem_sel && !rtc_busy;
+
     v11_mem u_mem (
         .clk(clk4), .reset_n(reset_n),
-        .mem_sel(mem_sel), .addr(phys_addr[19:0]),
+        .mem_sel(mem_sram), .addr(phys_addr[19:0]),
         .read(bus_read), .write(bus_write),
         .din(cpu_do), .dout(sram_q),
         .dma_sel(dma_sel), .dma_addr(F_A[19:0]), .dma_read(dma_rd),
@@ -283,7 +280,9 @@ module v11_top (
         .sram_a({P11_HA, P16, P15}),
         .sram_oe_n(P11_OE_n), .sram_we_n(P5_WE_n),
         .sram_ce0_n(P5_CE0_n), .sram_ce1_n(P5_CE1_n),
-        .p19_dir(P19_DIR), .sram_d(P19_D));
+        .p19_dir(sram_p19_dir), .sram_d(P19_D));
+
+    assign P19_DIR = rtc_busy ? rtc_d_dir : sram_p19_dir;
 
     assign P15_OE_n = 1'b0;
     assign P16_OE_n = 1'b0;
@@ -295,7 +294,9 @@ module v11_top (
     // ---------------------------------------------------------------
     // S-100 bus master
     // ---------------------------------------------------------------
-    assign s100_cycle = bus_enable && !mem_sel;
+    // ext_sel is local: the selector bank reads the block ROM, so the
+    // bus drivers stay off and the cycle does not wait for XRDY/RDY.
+    assign s100_cycle = bus_enable && !mem_sel && !ext_sel;
     assign ready = F_XRDY | F_RDY;
 
     always @(posedge clk4) begin
@@ -308,8 +309,10 @@ module v11_top (
     end
     assign timeout = (wcnt == 4'hF);
 
-    assign cpu_wait_n = (local_sel || trap_win || mem_sel || !bus_enable)
-                        ? 1'b1 : (ready || timeout);
+    // The RTC bridge holds the CPU for its shared-bus cycle.
+    assign cpu_wait_n = rtc_busy ? 1'b0 :
+                        ((local_sel || trap_win || mem_sel || ext_sel ||
+                          !bus_enable) ? 1'b1 : (ready || timeout));
 
     always @(posedge clk4) begin
         if (!reset_n)
@@ -324,11 +327,13 @@ module v11_top (
     // HOLD/HLDA and the DMA slave
     // ---------------------------------------------------------------
     // The T80 grants BUSAK (busak_n low) after F_HOLD_n is pulled low by
-    // a DMA card.  The FPGA then drives pHLDA* and the board's
+    // a DMA card.  The FPGA then drives pHLDA (active high) and the board's
     // /DIRECTION to slave (P21 2-4), tri-states its master signals, and
     // serves the card's memory cycles from the local SRAM.  Everything
     // follows busak_n, so the grant and the direction change together.
-    assign PHLDA_n      = busak_n;
+    // S-100 pHLDA is active high, driven only by the permanent master;
+    // the temporary master takes the bus on the rising edge.
+    assign PHLDA        = ~busak_n;
     assign F_DIRECTION_SET = busak_n;          // 1 master, 0 slave
     assign dma_mode     = (busak_n == 1'b0);
     assign dir_ok       = (F_DIRECTION == F_DIRECTION_SET);
@@ -372,46 +377,6 @@ module v11_top (
     assign F_FPGA_PHI        = clk4;
 
     // ---------------------------------------------------------------
-    // Wunderbus / MultIO
-    // ---------------------------------------------------------------
-    assign uart1_cs = (iorq_n == 1'b0) && (rfsh_n == 1'b1) &&
-                      (mio_group == 2'd1) && (cpu_a[7:3] == 5'b01001) &&
-                      (cpu_a[2:0] != 3'd7);
-    assign upd_cs   = (iorq_n == 1'b0) && (rfsh_n == 1'b1) &&
-                      (mio_group == 2'd0) && (cpu_a[7:0] == 8'h4A);
-    assign mio_sw_cs = (iorq_n == 1'b0) && (rfsh_n == 1'b1) &&
-                       (mio_group == 2'd0) && (cpu_a[7:0] == 8'h49);
-
-    i8250 u_uart1 (
-        .clk(clk4), .reset_n(reset_n),
-        .cs(uart1_cs), .a(cpu_a[2:0]), .rd_n(rd_n), .wr_n(wr_n),
-        .din(cpu_do), .dout(uart1_dout),
-        .tx_data(uart1_tx_data), .tx_stb(uart1_tx_stb),
-        .tx_busy(uart1_tx_busy),
-        .rx_data(uart1_rx_data), .rx_valid(uart1_rx_valid),
-        .rx_ack(uart1_rx_ack), .int_req(uart1_int));
-
-    upd1990 u_clock (
-        .clk(clk4), .reset_n(reset_n),
-        .cs(upd_cs), .rd_n(rd_n), .wr_n(wr_n), .din(cpu_do), .dout(upd_dout),
-        .int_req(upd_int),
-        .cal_sec(cal_sec), .cal_min(cal_min), .cal_hour(cal_hour),
-        .cal_day(cal_day), .cal_month(cal_month), .cal_wday(cal_wday),
-        .cal_set(cal_set),
-        .wr_sec(wr_sec), .wr_min(wr_min), .wr_hour(wr_hour),
-        .wr_day(wr_day), .wr_month(wr_month), .wr_wday(wr_wday));
-
-    ds1305 u_rtc (
-        .clk(clk4), .reset_n(reset_n),
-        .spi_enable(rtc_enable), .spi_tx(rtc_tx),
-        .spi_busy(rtc_busy), .spi_rx(rtc_rx_lat),
-        .cal_sec(cal_sec), .cal_min(cal_min), .cal_hour(cal_hour),
-        .cal_day(cal_day), .cal_month(cal_month), .cal_wday(cal_wday),
-        .wr_sec(wr_sec), .wr_min(wr_min), .wr_hour(wr_hour),
-        .wr_day(wr_day), .wr_month(wr_month), .wr_wday(wr_wday),
-        .wr_stb(cal_set));
-
-    // ---------------------------------------------------------------
     // SS1
     // ---------------------------------------------------------------
     assign ss1_pic_cs  = (iorq_n == 1'b0) && (rfsh_n == 1'b1) &&
@@ -431,7 +396,7 @@ module v11_top (
              VI[0] | hdca_int}),
         .timer_irq(ss1_timer),
         .uart_tx_irq(ss1_uart_tx_irq), .uart_rx_irq(ss1_uart_rx_irq),
-        .inta(mio_inta | (use_ss1 ? im0_extra : 1'b0)),
+        .inta(mio_inta | im0_extra),
         .int_req(ss1_int_req), .inta_byte(ss1_inta_byte),
         .vec_low_o(ss1_vec_low), .vec_high_o(ss1_vec_high));
 
@@ -441,10 +406,30 @@ module v11_top (
         .rd_n(rd_n), .wr_n(wr_n), .din(cpu_do), .dout(ss1_tmr_dout),
         .out0(ss1_timer), .out1(), .out2());
 
+    ds1287 u_rtc (
+        .clk(clk4), .reset_n(reset_n),
+        .d(P19_D), .d_dir(rtc_d_dir), .busy(rtc_busy),
+        .bus_ok(!mem_sel),
+        .as_n(RTC_AS_n), .ds_n(RTC_DS_n), .rw(RTC_RW), .cs_n(RTC_CS_n),
+        .cal_valid(cal_valid),
+        .cal_sec(cal_sec), .cal_min(cal_min), .cal_hour(cal_hour),
+        .cal_wday(cal_wday), .cal_day(cal_day), .cal_month(cal_month),
+        .cal_year(cal_year),
+        .wr_sec(wr_sec), .wr_min(wr_min), .wr_hour(wr_hour),
+        .wr_wday(wr_wday), .wr_day(wr_day), .wr_month(wr_month),
+        .wr_year(wr_year), .wr_stb(wr_stb));
+
     msm5832 u_msm (
-        .clk(clk4), .reset_n(reset_n), .tick1s(tick1s),
+        .clk(clk4), .reset_n(reset_n),
+        .ld_stb(cal_valid),
+        .ld_sec(cal_sec), .ld_min(cal_min), .ld_hour(cal_hour),
+        .ld_wday(cal_wday), .ld_day(cal_day), .ld_month(cal_month),
+        .ld_year(cal_year),
         .cs(ss1_rtc_cs), .addr(cpu_a[1:0]),
-        .rd_n(rd_n), .wr_n(wr_n), .din(cpu_do), .dout(ss1_rtc_dout));
+        .rd_n(rd_n), .wr_n(wr_n), .din(cpu_do), .dout(ss1_rtc_dout),
+        .wr_sec(wr_sec), .wr_min(wr_min), .wr_hour(wr_hour),
+        .wr_wday(wr_wday), .wr_day(wr_day), .wr_month(wr_month),
+        .wr_year(wr_year), .wr_stb(wr_stb));
 
     i2651 u_2651 (
         .clk(clk4), .reset_n(reset_n),
@@ -511,11 +496,11 @@ module v11_top (
     // ---------------------------------------------------------------
     // SPI, SD engine, console
     // ---------------------------------------------------------------
+    // The SPI bus is the SD card's alone; the RTC is on the local bus.
     spi_share u_spi (
         .clk(CLK_50), .reset_n(reset_n),
-        .rtc_req(spi_rtc_req), .rtc_tx(spi_rtc_tx),
-        .rtc_rx(spi_rtc_rx), .rtc_done(spi_rtc_done),
-        .rtc_cs_n(RTC_CS_n),
+        .rtc_req(1'b0), .rtc_tx(16'h0000),
+        .rtc_rx(), .rtc_done(), .rtc_cs_n(),
         .sd_req(spi_sd_req), .sd_tx(spi_sd_tx), .sd_slow(spi_sd_slow),
         .sd_rx(spi_sd_rx), .sd_done(spi_sd_done),
         .sd_cs(spi_sd_cs), .sd_cs_n(SD_CS_n),
@@ -523,38 +508,6 @@ module v11_top (
 
     assign SD_CLK  = spi_sclk;
     assign SD_MOSI = spi_mosi;
-
-    always @(posedge clk4) begin
-        if (!reset_n) begin
-            rtc_req_l <= 1'b0;
-            rtc_rx_q <= 16'h0000;
-            rtc_done_s1 <= 1'b0;
-            rtc_done_s2 <= 1'b0;
-            rtc_done_s3 <= 1'b0;
-        end else begin
-            rtc_done_s1 <= rtc_done_t50;
-            rtc_done_s2 <= rtc_done_s1;
-            rtc_done_s3 <= rtc_done_s2;
-            if (rtc_enable)
-                rtc_req_l <= 1'b1;
-            if (spi_rtc_done_s) begin
-                rtc_rx_q <= spi_rtc_rx;
-                rtc_req_l <= 1'b0;
-            end
-        end
-    end
-    assign spi_rtc_done_s = rtc_done_s2 ^ rtc_done_s3;
-    assign spi_rtc_req = rtc_req_l;
-    assign spi_rtc_tx  = rtc_tx;
-    assign rtc_busy    = rtc_req_l;
-    assign rtc_rx_lat  = rtc_rx_q;
-
-    always @(posedge CLK_50) begin
-        if (!reset_n)
-            rtc_done_t50 <= 1'b0;
-        else if (spi_rtc_done)
-            rtc_done_t50 <= ~rtc_done_t50;
-    end
 
 
     sd_spi u_sd (
@@ -573,37 +526,24 @@ module v11_top (
         .clk_b(CLK_50), .addr_b(sd_buf_addr), .din_b(sd_buf_din),
         .we_b(sd_buf_we), .dout_b(sd_buf_dout));
 
-    console_mux u_cons (
-        .tx_stb_a(uart1_tx_stb), .tx_data_a(uart1_tx_data),
-        .tx_busy_a(uart1_tx_busy),
-        .rx_data_a(uart1_rx_data), .rx_valid_a(uart1_rx_valid),
-        .rx_ack_a(uart1_rx_ack),
-        .tx_stb_b(ss1_tx_stb), .tx_data_b(ss1_tx_data),
-        .tx_busy_b(ss1_tx_busy),
-        .rx_data_b(ss1_rx_data), .rx_valid_b(ss1_rx_valid),
-        .rx_ack_b(ss1_rx_ack),
-        .tx_stb(uart_tx_stb), .tx_data(uart_tx_data),
-        .tx_busy(uart_tx_busy),
-        .rx_data(uart_rx_data), .rx_valid(uart_rx_valid),
-        .rx_ack(uart_rx_ack));
-
+    // The 2651 is the console: the FT231X backend is wired straight to
+    // it, with no second front end to arbitrate.
     uart #(.CLOCK_DIVIDE(108)) u_usb (
         .clk(CLK_50), .rst(~reset_n),
         .rx(UART_RX), .tx(UART_TX),
-        .transmit(uart_tx_stb), .tx_byte(uart_tx_data),
-        .received(), .rx_byte(uart_rx_data),
-        .is_receiving(), .is_transmitting(uart_tx_busy),
-        .recv_error(), .data_ready(uart_rx_valid),
-        .data_read(uart_rx_ack));
+        .transmit(ss1_tx_stb), .tx_byte(ss1_tx_data),
+        .received(), .rx_byte(ss1_rx_data),
+        .is_receiving(), .is_transmitting(ss1_tx_busy),
+        .recv_error(), .data_ready(ss1_rx_valid),
+        .data_read(ss1_rx_ack));
 
     // ---------------------------------------------------------------
     // interrupts and IM0
     // ---------------------------------------------------------------
-    assign use_ss1 = ss1_int_req;
-    assign int_req = mio_int_req | ss1_int_req;
-    assign int_byte = use_ss1 ? ss1_inta_byte : mio_inta_byte;
-    assign vec_low  = use_ss1 ? ss1_vec_low   : mio_vec_low;
-    assign vec_high = use_ss1 ? ss1_vec_high  : mio_vec_high;
+    assign int_req  = ss1_int_req;
+    assign int_byte = ss1_inta_byte;
+    assign vec_low  = ss1_vec_low;
+    assign vec_high = ss1_vec_high;
 
     im0_call u_im0 (
         .clk(clk4), .reset_n(reset_n),
@@ -617,39 +557,20 @@ module v11_top (
     assign cpu_di = im0_read_sel ? im0_read_byte : seq_di;
     assign seq_do = im0_write_sel ? im0_write_byte : cpu_do;
 
-    mio_pic #(.CASCADE(1), .SLAVE_PRESENT(1)) u_pic (
-        .clk(clk4), .reset_n(reset_n),
-        .addr(cpu_a[7:0]), .iorq(iorq_n == 1'b0),
-        .rd_n(rd_n), .wr_n(wr_n),
-        .din(cpu_do), .dout(mio_pic_dout), .sel(mio_pic_sel),
-        .group_o(mio_group),
-        .vi({VI[4], VI[3], VI[1], VI[0] | hdca_int}),
-        .onboard({5'b00000, 1'b0, 1'b0, 1'b0, upd_int, 1'b0, 1'b0,
-                  uart1_int}),
-        .int_req(mio_int_req),
-        .inta(mio_inta | (use_ss1 ? 1'b0 : im0_extra)),
-        .inta_byte(mio_inta_byte),
-        .vec_low_o(mio_vec_low), .vec_high_o(mio_vec_high));
-
     assign int_n = int_req ? 1'b0 : F_INT_n;
 
     // ---------------------------------------------------------------
     // I/O decode
     // ---------------------------------------------------------------
-    assign io_sel = mio_pic_sel || uart1_cs || upd_cs || mio_sw_cs ||
-                    ss1_pic_cs || ss1_tmr_cs || ss1_rtc_cs || ss1_uart_cs ||
+    assign io_sel = ss1_pic_cs || ss1_tmr_cs || ss1_rtc_cs || ss1_uart_cs ||
                     hdca_cs || mio_inta;
 
-    assign io_q = mio_inta       ? int_byte :
-                  hdca_cs        ? hdca_dout :
-                  ss1_pic_cs     ? ss1_pic_dout :
-                  ss1_tmr_cs     ? ss1_tmr_dout :
-                  ss1_rtc_cs     ? ss1_rtc_dout :
-                  ss1_uart_cs    ? ss1_uart_dout :
-                  mio_pic_sel    ? mio_pic_dout :
-                  uart1_cs       ? uart1_dout :
-                  upd_cs         ? upd_dout :
-                  mio_sw_cs      ? 8'hFF : 8'hFF;
+    assign io_q = mio_inta    ? int_byte :
+                  hdca_cs     ? hdca_dout :
+                  ss1_pic_cs  ? ss1_pic_dout :
+                  ss1_tmr_cs  ? ss1_tmr_dout :
+                  ss1_rtc_cs  ? ss1_rtc_dout :
+                  ss1_uart_cs ? ss1_uart_dout : 8'hFF;
 
 endmodule
 

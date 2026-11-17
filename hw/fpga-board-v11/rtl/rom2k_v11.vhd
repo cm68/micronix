@@ -1,9 +1,9 @@
--- rom2k.vhd - 2 KB monitor ROM, altsyncram with a MIF image.
+-- rom2k_v11.vhd - 2 KB level 0 monitor ROM, altsyncram with a MIF.
 --
 -- Derived from the S100Computers Components/RAM/InternalRam2K.vhd
--- wrapper.  The image is mon447.mif (or mon447.mif), generated from
--- the monitor binary by tools/bin2mif.py.  The write port is tied off
--- in mpz80_top; this is a ROM.
+-- wrapper.  The image is mon500.mif, generated from mon500.bin by
+-- hw/fpga-sbc/tools/bin2mif.py.  The write port is tied off in
+-- v11_top; this is a ROM.
 
 library ieee;
 use ieee.std_logic_1164.all;
@@ -57,7 +57,7 @@ begin
 	generic map(
 		clock_enable_input_a	=> "BYPASS",
 		clock_enable_output_a	=> "BYPASS",
-		init_file				=> "mon447.mif",
+		init_file				=> "mon500.mif",
 		init_file_layout		=> "PORT_A",
 		intended_device_family	=> "Cyclone IV E",
 		lpm_hint				=> "ENABLE_RUNTIME_MOD=NO",

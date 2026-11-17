@@ -14,10 +14,9 @@
 // the SRAM (a write), 0 reads it.  The SRAMs are 25 ns parts, so the
 // path is combinational; at the 4 MHz CPU clock the cycle has ~250 ns.
 //
-// Only the CPU port is implemented here.  The S-100 DMA port (a bus
-// master reading or writing this memory while the FPGA has granted the
-// bus) reuses the same pins through dma_*; it is inert until the board's
-// /DIRECTION handshake (P21/K2) is verified on hardware.
+// The S-100 DMA port (a bus master reading or writing this memory while
+// the FPGA has granted the bus) reuses the same pins through dma_*; the
+// board's /DIRECTION handshake (P21/K2) still needs hardware proof.
 
 `default_nettype none
 

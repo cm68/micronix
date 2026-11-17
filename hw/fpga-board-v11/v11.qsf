@@ -15,22 +15,19 @@ set_global_assignment -name VERILOG_FILE rtl/sd_spi.v
 set_global_assignment -name VERILOG_FILE rtl/spi_share.v
 set_global_assignment -name VERILOG_FILE rtl/i8253.v
 set_global_assignment -name VERILOG_FILE rtl/i2651.v
+set_global_assignment -name VERILOG_FILE rtl/ds1287.v
 set_global_assignment -name VERILOG_FILE rtl/msm5832.v
 set_global_assignment -name VERILOG_FILE rtl/ss1_pic.v
-set_global_assignment -name VERILOG_FILE rtl/console_mux.v
 
 # --- shared cores (the V1.6 SBC tree) ---
 set_global_assignment -name VERILOG_FILE ../fpga-sbc/rtl/mpz80_seq.v
 set_global_assignment -name VERILOG_FILE ../fpga-sbc/rtl/i8259.v
-set_global_assignment -name VERILOG_FILE ../fpga-sbc/rtl/mio_pic.v
-set_global_assignment -name VERILOG_FILE ../fpga-sbc/rtl/i8250.v
-set_global_assignment -name VERILOG_FILE ../fpga-sbc/rtl/upd1990.v
-set_global_assignment -name VERILOG_FILE ../fpga-sbc/rtl/ds1305.v
 set_global_assignment -name VERILOG_FILE ../fpga-sbc/rtl/im0_call.v
 set_global_assignment -name VERILOG_FILE ../fpga-sbc/rtl/uart.v
 set_global_assignment -name VERILOG_FILE ../fpga-sbc/rtl/pll_4m.v
 set_global_assignment -name VHDL_FILE rtl/dpram1k.vhd
 set_global_assignment -name VHDL_FILE rtl/rom2k_v11.vhd
+set_global_assignment -name VHDL_FILE rtl/rom4k_sel.vhd
 set_global_assignment -name VHDL_FILE ../fpga-sbc/rtl/ram1k.vhd
 set_global_assignment -name VHDL_FILE ../fpga-sbc/rtl/t80_wrap.vhd
 set_global_assignment -name VHDL_FILE ../fpga-sbc/rtl/t80/T80.vhd
@@ -123,8 +120,8 @@ set_location_assignment PIN_G16 -to F_DIRECTION_SET
 set_location_assignment PIN_P6  -to F_FPGA_MASTER_OE_n
 set_location_assignment PIN_N16 -to F_FPGA_PHI
 
-# --- HOLD/HLDA bodge: pHLDA* from D11 (P5-2), direction readback L16 ---
-set_location_assignment PIN_D11 -to PHLDA_n
+# --- HOLD/HLDA bodge: pHLDA from D11 (P5-2), direction readback L16 ---
+set_location_assignment PIN_D11 -to PHLDA
 set_location_assignment PIN_L16 -to F_DIRECTION
 
 # --- local SRAM (proto area) ---
@@ -171,12 +168,17 @@ set_location_assignment PIN_T3  -to "P19_D[7]"
 set_location_assignment PIN_R8 -to UART_RX
 set_location_assignment PIN_R9 -to UART_TX
 
-# --- microSD and DS1305 share SCLK/MOSI/MISO (P6 jumpers) ---
+# --- microSD (P6 jumpers) ---
 set_location_assignment PIN_R5 -to SD_CLK
 set_location_assignment PIN_R4 -to SD_MOSI
 set_location_assignment PIN_R3 -to SD_MISO
 set_location_assignment PIN_M9 -to SD_CS_n
-set_location_assignment PIN_M6 -to RTC_CS_n
+
+# --- nwX287 RTC controls on the free P65/P17 balls ---
+set_location_assignment PIN_L7 -to RTC_AS_n
+set_location_assignment PIN_M8 -to RTC_DS_n
+set_location_assignment PIN_K8 -to RTC_RW
+set_location_assignment PIN_L9 -to RTC_CS_n
 
 # --- VI0-VI7 (P12) ---
 set_location_assignment PIN_E6  -to "VI[0]"
@@ -188,7 +190,7 @@ set_location_assignment PIN_F8  -to "VI[5]"
 set_location_assignment PIN_F9  -to "VI[6]"
 set_location_assignment PIN_E10 -to "VI[7]"
 
-# --- front panel SW1-SW4 (P5-19/21/23/25) ---
+# --- boot DIP SW1-SW4 (P5-19/21/23/25) ---
 set_location_assignment PIN_G11 -to "SW[0]"
 set_location_assignment PIN_E8  -to "SW[1]"
 set_location_assignment PIN_D6  -to "SW[2]"
