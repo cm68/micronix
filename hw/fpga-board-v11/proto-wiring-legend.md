@@ -1,91 +1,91 @@
 # V1.1a proto wiring — the definitive pin map
 
-This is the authority for the prototype-area wiring.  The overlay
-sheets are drawings of it:
+This is the authority for the prototype-area wiring.  The board's own
+designators (U1–U34, R1–R12, C1–C54, SW1/SW2, P1–P67) are **not**
+reused; the proto parts are named by function:
+
+| name | part | position (mm) | note |
+|---|---|---|---|
+| RPDIP | 10 kΩ ×8 SIP-9 | 178, 44 | boot-DIP pull-ups to 5 V |
+| SW3 | 2×8 DIP switch | 178, 51 | boot DIP, bottom row GND |
+| BUF0 | 74LS245 (DIP-20) | 178, 66 | boot DIP onto the P19 bus |
+| CLOCK0 | 24-pin nwX287 RTC | 178, 81 | clock/calendar |
+| RAM0 | 32-pin SRAM socket | 178, 101 | /CE0 |
+| RAM1 | 32-pin SRAM socket | 178, 121 | /CE1 |
+| VICONN | 2×8 IDC header | 243, 58 | VI ribbon landing |
+| RPVI | 10 kΩ ×8 SIP-9 | 243, 72 | VI pull-ups to 3.3 V |
+| CP2102N | Adafruit CP2102N Friend | 230, 29 | console, USB at the top edge |
+| RRST | 10 kΩ | 240, 120 | CLOCK0 /RST pull-up |
+| ROE | 10 kΩ | 222, 69 | BUF0 /OE pull-up to 3.3 V |
+| CAP0, CAP1 | 0.1 µF | 240, 100 / 245, 100 | memory band |
+| CAP2 | 0.1 µF | 250, 100 | memory band |
+| CAP3 | 10 µF | 255, 100 | bulk 5 V |
+| CAP4 | 0.1 µF | 260, 100 | memory band |
+
+The sheets are drawings of this file:
 
 - `proto-wiring-addr.png` — A0–A18, /OE
 - `proto-wiring-data.png` — D0–D7, SRAM/RTC control, boot DIP
 - `proto-wiring-io.png` — VI, console, SD, P3 ribbon
 - `proto-wiring-pwr.png` — power and the bodges
 - `proto-wiring-dip.png` — the boot DIP / 74LS245 block
-- `proto-wiring-legend.png` — the same tables in print form
 
-Every proto part pin is on a hole; the board's X grid is the true
-2.54 mm one, the Y rows are slightly off, so the socket rows run
-along X and the second row of each socket is bent to fit.
-
-## Placement
-
-| ref | part | top-left (mm) | note |
-|---|---|---|---|
-| RN2 | 10 kΩ ×8 SIP-9 | 178, 44 | DIP pull-ups to 5 V |
-| SW3 | 2×8 DIP switch | 178, 51 | boot DIP, bottom row GND |
-| U4 | 74LS245 (DIP-20) | 178, 66 | boot DIP onto the P19 bus |
-| U3 | 24-pin nwX287 RTC | 178, 81 | clock/calendar |
-| U1 | 32-pin SRAM socket | 178, 101 | /CE0 |
-| U2 | 32-pin SRAM socket | 178, 121 | /CE1 |
-| J1 | 2×8 IDC | 243, 58 | VI ribbon |
-| RN1 | 10 kΩ ×8 SIP-9 | 243, 72 | VI pull-ups to 3.3 V |
-| CP2102N | Adafruit Friend | 230, 29 | console, USB at the top edge |
-| R1 | 10 kΩ | 240, 120 | nwX287 /RST pull-up |
-| R2 | 10 kΩ | 222, 69 | U4 /OE pull-up to 3.3 V |
-| C1,C2 | 0.1 µF | 240, 100 / 245, 100 | memory band |
-| C3 | 0.1 µF | 250, 100 | memory band |
-| C4 | 10 µF | 255, 100 | bulk 5 V |
-| C6 | 0.1 µF | 260, 100 | memory band |
+Every proto pin is on a hole.  The board's X grid is the true 2.54 mm
+one; the Y rows are slightly off, so the socket rows run along X and
+the second row of each socket is bent to fit.
 
 ## Power
 
 | net | from | to |
 |---|---|---|
-| 5V | P33-40 | U1-32, U2-32, U3-24, U4-20, RN2-9, C1-1, C2-1, C3-1, C4-1, C6-1, R1-1 |
-| GND | P33-1 | U1-16, U2-16, U3-12, U3-16, U3-1, U4-10, CP-GND, SW3 9–16, J1 odd 1–15, C1-2, C2-2, C3-2, C4-2, C6-2 |
-| 3V3 | P33-2 | RN1-9, R2-2 |
+| 5V | P33-40 | RAM0-32, RAM1-32, CLOCK0-24, BUF0-20, RPDIP-9, CAP0-1, CAP1-1, CAP2-1, CAP3-1, CAP4-1, RRST-1 |
+| GND | P33-1 | RAM0-16, RAM1-16, CLOCK0-12, CLOCK0-16, CLOCK0-1, BUF0-10, CP2102N-GND, SW3 9–16, VICONN odd 1–15, CAP0-2, CAP1-2, CAP2-2, CAP3-2, CAP4-2 |
+| 3V3 | P33-2 | RPVI-9, ROE-2 |
 
 ## Address
 
-| net | from | U1 | U2 |
+| net | from | RAM0 | RAM1 |
 |---|---|---|---|
-| A0–A7 | P15-1..8 | U1-12,11,10,9,8,7,6,5 | U2 same |
-| A8–A15 | P16-1..8 | U1-27,26,23,25,4,28,3,31 | U2 same |
-| A16 | P11-2 | U1-2 | U2-2 |
-| A17 | P11-4 | U1-30 | U2-30 |
-| A18 | P11-6 | U1-1 | U2-1 |
-| /OE | P11-8 | U1-24 | U2-24 |
+| A0–A7 | P15-1..8 | RAM0-12,11,10,9,8,7,6,5 | RAM1 same |
+| A8–A15 | P16-1..8 | RAM0-27,26,23,25,4,28,3,31 | RAM1 same |
+| A16 | P11-2 | RAM0-2 | RAM1-2 |
+| A17 | P11-4 | RAM0-30 | RAM1-30 |
+| A18 | P11-6 | RAM0-1 | RAM1-1 |
+| /OE | P11-8 | RAM0-24 | RAM1-24 |
 
 ## Data
 
-| net | from | U1 | U2 | U3 (AD) |
+| net | from | RAM0 | RAM1 | CLOCK0 (AD) |
 |---|---|---|---|---|
-| D0 | P19-1 | U1-13 | U2-13 | U3-4 |
-| D1 | P19-2 | U1-14 | U2-14 | U3-5 |
-| D2 | P19-3 | U1-15 | U2-15 | U3-6 |
-| D3 | P19-4 | U1-17 | U2-17 | U3-7 |
-| D4 | P19-5 | U1-18 | U2-18 | U3-8 |
-| D5 | P19-6 | U1-19 | U2-19 | U3-9 |
-| D6 | P19-7 | U1-20 | U2-20 | U3-10 |
-| D7 | P19-8 | U1-21 | U2-21 | U3-11 |
+| D0 | P19-1 | RAM0-13 | RAM1-13 | CLOCK0-4 |
+| D1 | P19-2 | RAM0-14 | RAM1-14 | CLOCK0-5 |
+| D2 | P19-3 | RAM0-15 | RAM1-15 | CLOCK0-6 |
+| D3 | P19-4 | RAM0-17 | RAM1-17 | CLOCK0-7 |
+| D4 | P19-5 | RAM0-18 | RAM1-18 | CLOCK0-8 |
+| D5 | P19-6 | RAM0-19 | RAM1-19 | CLOCK0-9 |
+| D6 | P19-7 | RAM0-20 | RAM1-20 | CLOCK0-10 |
+| D7 | P19-8 | RAM0-21 | RAM1-21 | CLOCK0-11 |
 
 ## SRAM and RTC control
 
 | net | from | to |
 |---|---|---|
-| /WE | P5-16 | U1-29, U2-29 |
-| /CE0 | P5-27 | U1-22 |
-| /CE1 | P5-29 | U2-22 |
-| /AS | P5-17 | U3-14 |
-| /DS | P5-15 | U3-17 |
-| R/W | P5-13 | U3-15 |
-| /CS | P5-11 | U3-13 |
-| /RST | R1-2 | U3-18 |
-| MOT | GND | U3-1 |
+| /WE | P5-16 | RAM0-29, RAM1-29 |
+| /CE0 | P5-27 | RAM0-22 |
+| /CE1 | P5-29 | RAM1-22 |
+| /AS | P5-17 | CLOCK0-14 |
+| /DS | P5-15 | CLOCK0-17 |
+| R/W | P5-13 | CLOCK0-15 |
+| /CS | P5-11 | CLOCK0-13 |
+| /RST | RRST-2 | CLOCK0-18 |
+| MOT | GND | CLOCK0-1 |
 
-U3 pins 2, 3, 19, 20, 21, 22, 23: leave alone (RCL 5 V / EXTRAM GND if
-fitted).
+CLOCK0 pins 2, 3, 19, 20, 21, 22, 23: leave alone (RCL 5 V / EXTRAM GND
+if fitted).
 
 ## VI0–VI7
 
-| net | P3 | J1 | P12 | RN1 |
+| net | P3 | VICONN | P12 | RPVI |
 |---|---|---|---|---|
 | VI0 | 2 | 2 | 1 | 1 |
 | VI1 | 4 | 4 | 2 | 2 |
@@ -96,29 +96,30 @@ fitted).
 | VI6 | 14 | 14 | 7 | 7 |
 | VI7 | 16 | 16 | 8 | 8 |
 
-J1 odd pins 1,3,5,7,9,11,13,15 = GND.  Do not use the P3 odd contacts.
+VICONN odd pins 1,3,5,7,9,11,13,15 = GND.  Do not use the P3 odd
+contacts.
 
 ## Console and microSD
 
 | net | from | to |
 |---|---|---|
-| CP GND | CP2102N GND | P33-1 |
-| CP TXD | CP2102N TXD | P6-12 |
-| CP RXD | CP2102N RXD | P6-10 |
+| CP2102N GND | CP2102N GND | P33-1 |
+| CP2102N TXD | CP2102N TXD | P6-12 |
+| CP2102N RXD | CP2102N RXD | P6-10 |
 | SD CLK | P6-2 | P6-7 |
 | SD DO/MISO | P6-4 | P6-1 |
 | SD DI/MOSI | P6-6 | P6-9 |
 | SD CS | P6-8 | P11-10 |
 
-The CP2102N's 5V/3V pins are outputs; leave them open.  Do not fit the
-P63 F_V0/F_V1 straps.
+CP2102N's 5V/3V pins are outputs; leave them open.  Do not fit the P63
+F_V0/F_V1 straps.
 
 ## Boot DIP (SW3, 2×8)
 
 SW3's bottom row (pins 9–16) is GND; the top row (pins 1–8) goes to
-U4 A1–A8 and RN2.  Position 1 = bit 0 … position 8 = bit 7.  A switch
-**on reads 0, off reads 1**, so the MPZ80 boot classes are enabled
-with the position **off**:
+BUF0 A1–A8 and RPDIP.  Position 1 = bit 0 … position 8 = bit 7.  A
+switch **on reads 0, off reads 1**, so the MPZ80 boot classes are
+enabled with the position **off**:
 
 | position | bit | value | class |
 |---|---|---|---|
@@ -129,8 +130,8 @@ with the position **off**:
 | 7 | 6 | 0x40 | scsi |
 | 8 | 7 | 0x80 | hdca/disk2 |
 
-U4: A1–A8 = pins 2–9; B1–B8 = pins 18–11 → P19 D0–D7; DIR (1) = 5 V;
-/OE (19) = P7-18 (K15, `DIP_OE_n`); VCC (20) = 5 V; GND (10).  R2
+BUF0: A1–A8 = pins 2–9; B1–B8 = pins 18–11 → P19 D0–D7; DIR (1) = 5 V;
+/OE (19) = P7-18 (K15, `DIP_OE_n`); VCC (20) = 5 V; GND (10).  ROE
 pulls /OE to 3.3 V so the buffer is off while the FPGA configures.
 
 The FPGA holds the CPU at reset, drives /OE low, waits for the RTC
@@ -155,10 +156,11 @@ different class.
 - **SW2** (P5-19/21/23/25) is FPGA-only: the 0-F diagnostic selector
   for the D1–D8 bar.  The CPU sees the 0x402 switch register, never
   SW2.
-- D9 (P7-18) is the DIP buffer /OE, not the heartbeat.
+- D9 (P7-18) is the DIP buffer /OE, not a heartbeat.
 - The LED bar shows the monitor status byte until the first task
   register write, then the SW2-selected source (F = console mirror).
 - The buzzer plays a 200 ms tone on each task register write, pitched
   by the task nibble.
 - U13 (P65) and U22 (P17) stay disabled; do not wire those headers.
-- U1/U2: DIP-32, pin 1 square pad, rows along X; U3: DIP-24 likewise.
+- RAM0/RAM1: DIP-32, pin 1 square pad, rows along X; CLOCK0: DIP-24
+  likewise.

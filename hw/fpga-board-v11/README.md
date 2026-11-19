@@ -47,21 +47,21 @@ only.
 
 | ref | part | position (mm, top-left) | notes |
 |---|---|---|---|
-| U1 | DIP-32 socket, IS61C5128AS-25TLI on a 1.27 mm adapter | 178.0, 101.0 | 512K×8, 5 V; /CE = /CE0; memory band |
-| U2 | DIP-32 socket, IS61C5128AS-25TLI on a 1.27 mm adapter | 178.0, 121.0 | /CE = /CE1; 1 MB total; memory band |
-| U3 | 24-pin DIP socket, nwX287 module | 178.0, 81.0 | BQ3285 RTC, beside U1 |
-| J1 | 2×8 IDC box header | 243.0, 58.0 | VI ribbon landing |
-| RN1 | 10 kΩ ×8 bussed SIP-9 | 243.0, 72.0 | VI pull-ups to 3.3 V |
+| RAM0 | DIP-32 socket, IS61C5128AS-25TLI on a 1.27 mm adapter | 178.0, 101.0 | 512K×8, 5 V; /CE = /CE0; memory band |
+| RAM1 | DIP-32 socket, IS61C5128AS-25TLI on a 1.27 mm adapter | 178.0, 121.0 | /CE = /CE1; 1 MB total; memory band |
+| CLOCK0 | 24-pin DIP socket, nwX287 module | 178.0, 81.0 | BQ3285 RTC, beside RAM0 |
+| VICONN | 2×8 IDC box header | 243.0, 58.0 | VI ribbon landing |
+| RPVI | 10 kΩ ×8 bussed SIP-9 | 243.0, 72.0 | VI pull-ups to 3.3 V |
 | CP2102N | Adafruit CP2102N Friend (30.8 × 18 mm) | 230.0, 29.0 | USB-C over the top edge; SS1 2651 console |
-| R1 | 10 kΩ | 240.0, 120.0 | nwX287 /RST pull-up to 5 V |
-| C1, C2 | 0.1 µF | 240.0, 100.0 / 245.0, 100.0 | memory-band 5 V decoupling |
-| C3 | 0.1 µF | 250.0, 100.0 | memory-band 5 V decoupling |
-| C4 | 10 µF | 255.0, 100.0 | bulk, 5 V |
-| C6 | 0.1 µF | 260.0, 100.0 | memory-band 5 V decoupling |
-| U4 | 74LS245 | 178.0, 66.0 | boot DIP buffer onto P19 |
+| RRST | 10 kΩ | 240.0, 120.0 | nwX287 /RST pull-up to 5 V |
+| CAP0, CAP1 | 0.1 µF | 240.0, 100.0 / 245.0, 100.0 | memory-band 5 V decoupling |
+| CAP2 | 0.1 µF | 250.0, 100.0 | memory-band 5 V decoupling |
+| CAP3 | 10 µF | 255.0, 100.0 | bulk, 5 V |
+| CAP4 | 0.1 µF | 260.0, 100.0 | memory-band 5 V decoupling |
+| BUF0 | 74LS245 | 178.0, 66.0 | boot DIP buffer onto P19 |
 | SW3 | 8-position DIP | 178.0, 51.0 | boot DIP, common GND |
-| RN2 | 10 kΩ ×8 SIP-9 | 178.0, 44.0 | DIP pull-ups to 5 V |
-| R2 | 10 kΩ | 222.0, 69.0 | U4 /OE pull-up to 3.3 V |
+| RPDIP | 10 kΩ ×8 SIP-9 | 178.0, 44.0 | DIP pull-ups to 5 V |
+| ROE | 10 kΩ | 222.0, 69.0 | BUF0 /OE pull-up to 3.3 V |
 
 Do not overlap P61/P62 (y 53.4–64.1) or P43 (y 137.8–143.1); the table
 above stays clear of them.
@@ -103,8 +103,8 @@ disabled.
 | A18 | P11-6 | |
 | /OE | P11-8 | |
 | /WE | P5-16 | |
-| /CE0 | P5-27 | U1 selected when A19 = 0 |
-| /CE1 | P5-29 | U2 selected when A19 = 1 |
+| /CE0 | P5-27 | RAM0 selected when A19 = 0 |
+| /CE1 | P5-29 | RAM1 selected when A19 = 1 |
 | direction readback | P5-31 | see the DMA bodges |
 | D0–D7 | P19 pins 1–8 | through U15 |
 
@@ -120,7 +120,7 @@ no A19 pin.
 | 3 | A14 | 11 | A1 | 19 | DQ5 | 27 | A8 |
 | 4 | A12 | 12 | A0 | 20 | DQ6 | 28 | A13 |
 | 5 | A7 | 13 | DQ0 | 21 | DQ7 | 29 | /WE |
-| 6 | A6 | 14 | DQ1 | 22 | /CE0 on U1, /CE1 on U2 | 30 | A17 |
+| 6 | A6 | 14 | DQ1 | 22 | /CE0 on RAM0, /CE1 on RAM1 | 30 | A17 |
 | 7 | A5 | 15 | DQ2 | 23 | A10 | 31 | A15 |
 | 8 | A4 | 16 | GND | 24 | /OE | 32 | 5 V |
 
@@ -130,19 +130,19 @@ at each socket's pin 32 and 10 µF bulk.
 ### Chip-select decode
 
 ```
-/CE0 = !A19          (U1, 0x00000-0x7FFFF)
-/CE1 =  A19          (U2, 0x80000-0xFFFFF)
+/CE0 = !A19          (RAM0, 0x00000-0x7FFFF)
+/CE1 =  A19          (RAM1, 0x80000-0xFFFFF)
 ```
 
 ## VI wiring
 
-- J1 even pins 2,4,...,16 are VI0–VI7; **wire them to P12 pins 1–8**
-  (J1-2 → P12-1 = VI0, ..., J1-16 → P12-8 = VI7).
-- RN1 pins 1–8 sit on VI0–VI7, pin 9 on 3.3 V (P33-2).
+- VICONN even pins 2,4,...,16 are VI0–VI7; **wire them to P12 pins 1–8**
+  (VICONN-2 → P12-1 = VI0, ..., VICONN-16 → P12-8 = VI7).
+- RPVI pins 1–8 sit on VI0–VI7, pin 9 on 3.3 V (P33-2).
 - The 16-pin cable: P3 pins 2,4,...,16 are the same VI0–VI7 nets.  Use
   the cable's even contacts only at the P3 end — **do not ground or
-  connect J1's odd pins to P3's odd pins**: P3-1/15 are /V_IN_0/1 and
-  P3-3..13 are the RR9 pull-up commons.  J1's odd pins are local GND.
+  connect VICONN's odd pins to P3's odd pins**: P3-1/15 are /V_IN_0/1 and
+  P3-3..13 are the RR9 pull-up commons.  VICONN's odd pins are local GND.
 - P12 is the U32 input group; nothing may drive it from the FPGA side.
 
 ## Console (Adafruit CP2102N Friend)
@@ -176,7 +176,7 @@ the CPU while it owns the bus.
 |---|---|---|
 | 24 VCC | P33-40 (5 V) | the module is a 5 V part |
 | 12, 16 VSS | P33-1 | |
-| 4–11 AD0–AD7 | U1 DQ0–DQ7 (pins 13,14,15,17,18,19,20,21) | the SRAM data nets |
+| 4–11 AD0–AD7 | RAM0 DQ0–DQ7 (pins 13,14,15,17,18,19,20,21) | the SRAM data nets |
 | 14 /AS | P5-17 | |
 | 17 /DS | P5-15 | |
 | 15 R/W | P5-13 | |
@@ -223,13 +223,13 @@ mode** (six defined bits, 7–2):
 | 1–0 | — | unused |
 
 The eight-position boot DIP (**SW3**) is on the P19 data bus through
-a 74LS245 (**U4**).  SW3's common is GND; positions 1-8 drive U4
-A1-A8, pulled to 5 V by **RN2** (10k x8).  U4: DIR (1) tied 5 V,
+a 74LS245 (**BUF0**).  SW3's common is GND; positions 1-8 drive BUF0
+A1-A8, pulled to 5 V by **RPDIP** (10k x8).  BUF0: DIR (1) tied 5 V,
 /OE (19) is **DIP_OE_n on P7-18 (K15)**, B1-B8 (18-11) drive P19
-D0-D7.  **R2** (10k) pulls /OE to 3.3 V so the buffer stays off while
+D0-D7.  **ROE** (10k) pulls /OE to 3.3 V so the buffer stays off while
 the FPGA configures.  Position 1 = bit 0 ... position 8 = bit 7; a
 switch ON reads 0 and OFF reads 1, so bits 2-7 are the monitor's
-0x04/0x08/0x10/0x20/0x40/0x80.  The FPGA holds the CPU, enables U4,
+0x04/0x08/0x10/0x20/0x40/0x80.  The FPGA holds the CPU, enables BUF0,
 waits for the RTC bridge to be idle, samples P19 through U15, and
 latches the byte as the MPZ80 switch register.  The DIP is read at
 reset; change it and reset to reboot with a different class.
@@ -320,21 +320,21 @@ firmware-driven BUZZER output uses it.  Do not wire it to pHLDA.
 
 | qty | ref | part |
 |---|---|---|
-| 2 | U1, U2 | 32-pin DIP socket, 15.24 mm rows |
-| 2 | U1, U2 | ISSI IS61C5128AS-25TLI, 512K×8, 5 V, 25 ns |
-| 2 | U1, U2 | 32-pin 1.27 mm DIP-to-SMT adapter |
-| 1 | J1 | 2×8 IDC box header, 2.54 mm |
+| 2 | RAM0, RAM1 | 32-pin DIP socket, 15.24 mm rows |
+| 2 | RAM0, RAM1 | ISSI IS61C5128AS-25TLI, 512K×8, 5 V, 25 ns |
+| 2 | RAM0, RAM1 | 32-pin 1.27 mm DIP-to-SMT adapter |
+| 1 | VICONN | 2×8 IDC box header, 2.54 mm |
 | 1 | — | 16-conductor ribbon, even contacts at P3 |
-| 1 | RN1 | 10 kΩ ×8 bussed SIP-9 |
+| 1 | RPVI | 10 kΩ ×8 bussed SIP-9 |
 | 1 | CP2102N | Adafruit CP2102N Friend (PID 5335) |
-| 1 | U3 | 24-pin DIP socket, 15.24 mm rows |
-| 1 | U3 | nwX287 module (BQ3285ES, CR1220/CR1225 cell) |
-| 1 | R1 | 10 kΩ resistor |
+| 1 | CLOCK0 | 24-pin DIP socket, 15.24 mm rows |
+| 1 | CLOCK0 | nwX287 module (BQ3285ES, CR1220/CR1225 cell) |
+| 1 | RRST | 10 kΩ resistor |
 | 1 | — | 10 kΩ resistor (U17-9 pHLDA pull-down) |
-| 1 | U4 | 74LS245 octal buffer (boot DIP onto P19) |
+| 1 | BUF0 | 74LS245 octal buffer (boot DIP onto P19) |
 | 1 | SW3 | 8-position DIP switch |
-| 1 | RN2 | 10 kΩ ×8 bussed SIP-9 |
-| 1 | R2 | 10 kΩ resistor (U4 /OE pull-up to 3.3 V) |
-| 4 | C1, C2, C3, C6 | 0.1 µF ceramic |
-| 1 | C4 | 10 µF |
+| 1 | RPDIP | 10 kΩ ×8 bussed SIP-9 |
+| 1 | ROE | 10 kΩ resistor (BUF0 /OE pull-up to 3.3 V) |
+| 4 | CAP0, CAP1, CAP2, CAP4 | 0.1 µF ceramic |
+| 1 | CAP3 | 10 µF |
 | — | — | 5 V/3.3 V/GND hookup wire and ground returns |

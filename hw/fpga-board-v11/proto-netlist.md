@@ -19,21 +19,21 @@ them there.
 
 | ref | part | top-left (mm) | notes |
 |---|---|---|---|
-| U1 | 32-pin DIP socket, IS61C5128AS-25TLI | 178.0, 101.0 | /CE = /CE0; memory/clock band |
-| U2 | 32-pin DIP socket, IS61C5128AS-25TLI | 178.0, 121.0 | /CE = /CE1; memory/clock band |
-| U3 | 24-pin DIP socket, nwX287 (BQ3285ES) | 178.0, 81.0 | RTC, beside U1; memory/clock band |
-| J1 | 2×8 IDC box header | 243.0, 58.0 | VI ribbon landing |
-| RN1 | 10 kΩ ×8 bussed SIP-9 | 243.0, 72.0 | VI pull-ups to 3.3 V |
+| RAM0 | 32-pin DIP socket, IS61C5128AS-25TLI | 178.0, 101.0 | /CE = /CE0; memory/clock band |
+| RAM1 | 32-pin DIP socket, IS61C5128AS-25TLI | 178.0, 121.0 | /CE = /CE1; memory/clock band |
+| CLOCK0 | 24-pin DIP socket, nwX287 (BQ3285ES) | 178.0, 81.0 | RTC, beside RAM0; memory/clock band |
+| VICONN | 2×8 IDC box header | 243.0, 58.0 | VI ribbon landing |
+| RPVI | 10 kΩ ×8 bussed SIP-9 | 243.0, 72.0 | VI pull-ups to 3.3 V |
 | CP2102N | Adafruit CP2102N Friend (30.8 × 18 mm) | 230.0, 29.0 | USB-C over the top edge; SS1 2651 console |
-| R1 | 10 kΩ | 240.0, 120.0 | nwX287 /RST pull-up |
-| C1, C2 | 0.1 µF | 240.0, 100.0 / 245.0, 100.0 | at the memory band |
-| C3 | 0.1 µF | 250.0, 100.0 | at the memory band |
-| C4 | 10 µF | 255.0, 100.0 | bulk 5 V; + to 5 V |
-| C6 | 0.1 µF | 260.0, 100.0 | at the memory band |
-| U4 | 74LS245 | 178.0, 66.0 | boot DIP buffer onto P19 |
+| RRST | 10 kΩ | 240.0, 120.0 | nwX287 /RST pull-up |
+| CAP0, CAP1 | 0.1 µF | 240.0, 100.0 / 245.0, 100.0 | at the memory band |
+| CAP2 | 0.1 µF | 250.0, 100.0 | at the memory band |
+| CAP3 | 10 µF | 255.0, 100.0 | bulk 5 V; + to 5 V |
+| CAP4 | 0.1 µF | 260.0, 100.0 | at the memory band |
+| BUF0 | 74LS245 | 178.0, 66.0 | boot DIP buffer onto P19 |
 | SW3 | 8-position DIP | 178.0, 51.0 | boot DIP, common GND |
-| RN2 | 10 kΩ ×8 SIP-9 | 178.0, 44.0 | DIP pull-ups to 5 V |
-| R2 | 10 kΩ | 222.0, 69.0 | U4 /OE pull-up to 3.3 V |
+| RPDIP | 10 kΩ ×8 SIP-9 | 178.0, 44.0 | DIP pull-ups to 5 V |
+| ROE | 10 kΩ | 222.0, 69.0 | BUF0 /OE pull-up to 3.3 V |
 
 ## 1. Power and ground
 
@@ -43,70 +43,70 @@ top edge and tap at each part.  P33-1 = GND, P33-2 = 3.3 V, P33-40 =
 
 | net | from | to |
 |---|---|---|
-| 5V | P33-40 | U1-32 |
-| 5V | P33-40 | U2-32 |
-| 5V | P33-40 | U3-24 |
-| 5V | P33-40 | C1-1, C2-1, C3-1, C4-1, C6-1 |
-| 5V | P33-40 | R1-1 |
-| GND | P33-1 | U1-16 |
-| GND | P33-1 | U2-16 |
-| GND | P33-1 | U3-12, U3-16, U3-1 (MOT) |
+| 5V | P33-40 | RAM0-32 |
+| 5V | P33-40 | RAM1-32 |
+| 5V | P33-40 | CLOCK0-24 |
+| 5V | P33-40 | CAP0-1, CAP1-1, CAP2-1, CAP3-1, CAP4-1 |
+| 5V | P33-40 | RRST-1 |
+| GND | P33-1 | RAM0-16 |
+| GND | P33-1 | RAM1-16 |
+| GND | P33-1 | CLOCK0-12, CLOCK0-16, CLOCK0-1 (MOT) |
 | GND | P33-1 | CP2102N GND |
-| GND | P33-1 | J1-1, J1-3, J1-5, J1-7, J1-9, J1-11, J1-13, J1-15 |
-| GND | P33-1 | C1-2, C2-2, C3-2, C4-2, C6-2 |
-| 3V3 | P33-2 | RN1-9 |
+| GND | P33-1 | VICONN-1, VICONN-3, VICONN-5, VICONN-7, VICONN-9, VICONN-11, VICONN-13, VICONN-15 |
+| GND | P33-1 | CAP0-2, CAP1-2, CAP2-2, CAP3-2, CAP4-2 |
+| 3V3 | P33-2 | RPVI-9 |
 
-## 2. Address bus (U1 and U2 in parallel)
+## 2. Address bus (RAM0 and RAM1 in parallel)
 
 A0–A7 come from P15 pins 1–8; A8–A15 from P16 pins 1–8; A16–A18 and
-/OE from P11.  Each segment is daisy-chained P15/P16/P11 → U1 → U2.
+/OE from P11.  Each segment is daisy-chained P15/P16/P11 → RAM0 → RAM1.
 
 | net | from | to |
 |---|---|---|
-| A0 | P15-1 | U1-12 → U2-12 |
-| A1 | P15-2 | U1-11 → U2-11 |
-| A2 | P15-3 | U1-10 → U2-10 |
-| A3 | P15-4 | U1-9 → U2-9 |
-| A4 | P15-5 | U1-8 → U2-8 |
-| A5 | P15-6 | U1-7 → U2-7 |
-| A6 | P15-7 | U1-6 → U2-6 |
-| A7 | P15-8 | U1-5 → U2-5 |
-| A8 | P16-1 | U1-27 → U2-27 |
-| A9 | P16-2 | U1-26 → U2-26 |
-| A10 | P16-3 | U1-23 → U2-23 |
-| A11 | P16-4 | U1-25 → U2-25 |
-| A12 | P16-5 | U1-4 → U2-4 |
-| A13 | P16-6 | U1-28 → U2-28 |
-| A14 | P16-7 | U1-3 → U2-3 |
-| A15 | P16-8 | U1-31 → U2-31 |
-| A16 | P11-2 | U1-2 → U2-2 |
-| A17 | P11-4 | U1-30 → U2-30 |
-| A18 | P11-6 | U1-1 → U2-1 |
+| A0 | P15-1 | RAM0-12 → RAM1-12 |
+| A1 | P15-2 | RAM0-11 → RAM1-11 |
+| A2 | P15-3 | RAM0-10 → RAM1-10 |
+| A3 | P15-4 | RAM0-9 → RAM1-9 |
+| A4 | P15-5 | RAM0-8 → RAM1-8 |
+| A5 | P15-6 | RAM0-7 → RAM1-7 |
+| A6 | P15-7 | RAM0-6 → RAM1-6 |
+| A7 | P15-8 | RAM0-5 → RAM1-5 |
+| A8 | P16-1 | RAM0-27 → RAM1-27 |
+| A9 | P16-2 | RAM0-26 → RAM1-26 |
+| A10 | P16-3 | RAM0-23 → RAM1-23 |
+| A11 | P16-4 | RAM0-25 → RAM1-25 |
+| A12 | P16-5 | RAM0-4 → RAM1-4 |
+| A13 | P16-6 | RAM0-28 → RAM1-28 |
+| A14 | P16-7 | RAM0-3 → RAM1-3 |
+| A15 | P16-8 | RAM0-31 → RAM1-31 |
+| A16 | P11-2 | RAM0-2 → RAM1-2 |
+| A17 | P11-4 | RAM0-30 → RAM1-30 |
+| A18 | P11-6 | RAM0-1 → RAM1-1 |
 
-## 3. Data bus (D0–D7, shared by U1, U2 and the nwX287)
+## 3. Data bus (D0–D7, shared by RAM0, RAM1 and the nwX287)
 
 D0–D7 come from P19 pins 1–8 (through U15).  The nwX287's AD0–AD7 join
 the same nets; the SRAM /CE and the module /CS are the mux.
 
 | net | from | to |
 |---|---|---|
-| D0 | P19-1 | U1-13 → U2-13 → U3-4 (AD0) |
-| D1 | P19-2 | U1-14 → U2-14 → U3-5 (AD1) |
-| D2 | P19-3 | U1-15 → U2-15 → U3-6 (AD2) |
-| D3 | P19-4 | U1-17 → U2-17 → U3-7 (AD3) |
-| D4 | P19-5 | U1-18 → U2-18 → U3-8 (AD4) |
-| D5 | P19-6 | U1-19 → U2-19 → U3-9 (AD5) |
-| D6 | P19-7 | U1-20 → U2-20 → U3-10 (AD6) |
-| D7 | P19-8 | U1-21 → U2-21 → U3-11 (AD7) |
+| D0 | P19-1 | RAM0-13 → RAM1-13 → CLOCK0-4 (AD0) |
+| D1 | P19-2 | RAM0-14 → RAM1-14 → CLOCK0-5 (AD1) |
+| D2 | P19-3 | RAM0-15 → RAM1-15 → CLOCK0-6 (AD2) |
+| D3 | P19-4 | RAM0-17 → RAM1-17 → CLOCK0-7 (AD3) |
+| D4 | P19-5 | RAM0-18 → RAM1-18 → CLOCK0-8 (AD4) |
+| D5 | P19-6 | RAM0-19 → RAM1-19 → CLOCK0-9 (AD5) |
+| D6 | P19-7 | RAM0-20 → RAM1-20 → CLOCK0-10 (AD6) |
+| D7 | P19-8 | RAM0-21 → RAM1-21 → CLOCK0-11 (AD7) |
 
 ## 4. SRAM control
 
 | net | from | to |
 |---|---|---|
-| /OE | P11-8 | U1-24 → U2-24 |
-| /WE | P5-16 | U1-29 → U2-29 |
-| /CE0 | P5-27 | U1-22 |
-| /CE1 | P5-29 | U2-22 |
+| /OE | P11-8 | RAM0-24 → RAM1-24 |
+| /WE | P5-16 | RAM0-29 → RAM1-29 |
+| /CE0 | P5-27 | RAM0-22 |
+| /CE1 | P5-29 | RAM1-22 |
 
 ## 5. nwX287 control
 
@@ -115,42 +115,42 @@ The four controls are on the P5 pins 11/13/15/17 (or the P6 pins
 
 | net | from | to |
 |---|---|---|
-| /AS | P5-17 | U3-14 |
-| /DS | P5-15 | U3-17 |
-| R/W | P5-13 | U3-15 |
-| /CS | P5-11 | U3-13 |
-| /RST | R1-2 | U3-18 |
-| /RST pull-up | R1-1 | 5V |
-| MOT | GND | U3-1 |
+| /AS | P5-17 | CLOCK0-14 |
+| /DS | P5-15 | CLOCK0-17 |
+| R/W | P5-13 | CLOCK0-15 |
+| /CS | P5-11 | CLOCK0-13 |
+| /RST | RRST-2 | CLOCK0-18 |
+| /RST pull-up | RRST-1 | 5V |
+| MOT | GND | CLOCK0-1 |
 
 The **U13 (P65) and U22 (P17) buffers stay disabled**: the FPGA holds
 `P17_OE_n` and `P65_OE_n` high.  Do not wire the P17 or P65 headers;
 the duplicate pins are used at P5/P6/P11/P19.
 
-Not connected: U3-2 (X1), U3-3 (X2), U3-19 (INT), U3-20 (BC), U3-23
+Not connected: CLOCK0-2 (X1), CLOCK0-3 (X2), CLOCK0-19 (INT), CLOCK0-20 (BC), CLOCK0-23
 (SQW).  The nwX287 build cuts pins 2, 3, 20, 21 and 22; leave them
 alone.  If a module leaves pin 21 (RCL) fitted, tie it to 5 V; if pin
 22 (EXTRAM) is fitted, tie it to GND (standard 128-byte map).
 
 ## 6. VI0–VI7
 
-P3 even pins 2–16 are the VI0–VI7 nets on the ribbon.  J1 even pins
-2–16 land them; J1 odd pins are local GND.  RN1 pins 1–8 pull them to
-3.3 V (pin 9).  Wire each net P3 → J1 → P12 → RN1.
+P3 even pins 2–16 are the VI0–VI7 nets on the ribbon.  VICONN even pins
+2–16 land them; VICONN odd pins are local GND.  RPVI pins 1–8 pull them to
+3.3 V (pin 9).  Wire each net P3 → VICONN → P12 → RPVI.
 
 | net | from | to |
 |---|---|---|
-| VI0 | P3-2 | J1-2 → P12-1 → RN1-1 |
-| VI1 | P3-4 | J1-4 → P12-2 → RN1-2 |
-| VI2 | P3-6 | J1-6 → P12-3 → RN1-3 |
-| VI3 | P3-8 | J1-8 → P12-4 → RN1-4 |
-| VI4 | P3-10 | J1-10 → P12-5 → RN1-5 |
-| VI5 | P3-12 | J1-12 → P12-6 → RN1-6 |
-| VI6 | P3-14 | J1-14 → P12-7 → RN1-7 |
-| VI7 | P3-16 | J1-16 → P12-8 → RN1-8 |
+| VI0 | P3-2 | VICONN-2 → P12-1 → RPVI-1 |
+| VI1 | P3-4 | VICONN-4 → P12-2 → RPVI-2 |
+| VI2 | P3-6 | VICONN-6 → P12-3 → RPVI-3 |
+| VI3 | P3-8 | VICONN-8 → P12-4 → RPVI-4 |
+| VI4 | P3-10 | VICONN-10 → P12-5 → RPVI-5 |
+| VI5 | P3-12 | VICONN-12 → P12-6 → RPVI-6 |
+| VI6 | P3-14 | VICONN-14 → P12-7 → RPVI-7 |
+| VI7 | P3-16 | VICONN-16 → P12-8 → RPVI-8 |
 
-Do not connect J1's odd pins to P3's odd pins: P3-1/15 are /V_IN_0/1
-and P3-3..13 are the RR9 pull-up commons.  J1's odd pins are local GND.
+Do not connect VICONN's odd pins to P3's odd pins: P3-1/15 are /V_IN_0/1
+and P3-3..13 are the RR9 pull-up commons.  VICONN's odd pins are local GND.
 
 ## 7. Console (Adafruit CP2102N Friend)
 
@@ -184,13 +184,13 @@ mode** (lsel 2, `a[1:0] = 2`).  Six bits are defined, bits 7–2:
 | 1–0 | — | unused |
 
 The eight-position boot DIP (**SW3**) is on the P19 data bus through
-a 74LS245 (**U4**).  SW3's common is GND; positions 1-8 drive U4
-A1-A8, pulled to 5 V by **RN2** (10k x8).  U4: DIR (1) tied 5 V,
+a 74LS245 (**BUF0**).  SW3's common is GND; positions 1-8 drive BUF0
+A1-A8, pulled to 5 V by **RPDIP** (10k x8).  BUF0: DIR (1) tied 5 V,
 /OE (19) is **DIP_OE_n on P7-18 (K15)**, B1-B8 (18-11) drive P19
-D0-D7.  **R2** (10k) pulls /OE to 3.3 V so the buffer stays off while
+D0-D7.  **ROE** (10k) pulls /OE to 3.3 V so the buffer stays off while
 the FPGA configures.  Position 1 = bit 0 ... position 8 = bit 7; a
 switch ON reads 0 and OFF reads 1, so bits 2-7 are the monitor's
-0x04/0x08/0x10/0x20/0x40/0x80.  The FPGA holds the CPU, enables U4,
+0x04/0x08/0x10/0x20/0x40/0x80.  The FPGA holds the CPU, enables BUF0,
 waits for the RTC bridge to be idle, samples P19 through U15, and
 latches the byte as the MPZ80 switch register.  The DIP is read at
 reset; change it and reset to reboot with a different class.
@@ -233,11 +233,11 @@ tones); remove **JP15** to silence it.
 
 | cap | across | note |
 |---|---|---|
-| C1 | U1-32 / GND | 0.1 µF at U1 |
-| C2 | U1-32 / GND | 0.1 µF at U1 |
-| C3 | U2-32 / GND | 0.1 µF at U2 |
-| C4 | 5 V / GND | 10 µF bulk; observe polarity |
-| C6 | U3-24 / GND | 0.1 µF |
+| CAP0 | RAM0-32 / GND | 0.1 µF at RAM0 |
+| CAP1 | RAM0-32 / GND | 0.1 µF at RAM0 |
+| CAP2 | RAM1-32 / GND | 0.1 µF at RAM1 |
+| CAP3 | 5 V / GND | 10 µF bulk; observe polarity |
+| CAP4 | CLOCK0-24 / GND | 0.1 µF |
 
 ## 10. S-100 DMA-in bodges (needed for a DMA master)
 
@@ -315,7 +315,7 @@ the card's /CS; D9 (P7-18, K15) is the board-active heartbeat.
 
 ## Pin maps
 
-### DIP-32 socket (U1, U2; JEDEC 512K×8)
+### DIP-32 socket (RAM0, RAM1; JEDEC 512K×8)
 
 | pin | net | pin | net | pin | net | pin | net |
 |---|---|---|---|---|---|---|---|
@@ -324,11 +324,11 @@ the card's /CS; D9 (P7-18, K15) is the board-active heartbeat.
 | 3 | A14 | 11 | A1 | 19 | DQ5 | 27 | A8 |
 | 4 | A12 | 12 | A0 | 20 | DQ6 | 28 | A13 |
 | 5 | A7 | 13 | DQ0 | 21 | DQ7 | 29 | /WE |
-| 6 | A6 | 14 | DQ1 | 22 | /CE0 (U1) /CE1 (U2) | 30 | A17 |
+| 6 | A6 | 14 | DQ1 | 22 | /CE0 (RAM0) /CE1 (RAM1) | 30 | A17 |
 | 7 | A5 | 15 | DQ2 | 23 | A10 | 31 | A15 |
 | 8 | A4 | 16 | GND | 24 | /OE | 32 | 5V |
 
-### nwX287 / DS1287 24-pin (U3)
+### nwX287 / DS1287 24-pin (CLOCK0)
 
 | pin | net | pin | net |
 |---|---|---|---|
@@ -337,7 +337,7 @@ the card's /CS; D9 (P7-18, K15) is the board-active heartbeat.
 | 3 | X2 (NC) | 15 | R/W ← P5-13 |
 | 4 | AD0 → D0 | 16 | VSS → GND |
 | 5 | AD1 → D1 | 17 | /DS ← P5-15 |
-| 6 | AD2 → D2 | 18 | /RST ← R1 |
+| 6 | AD2 → D2 | 18 | /RST ← RRST |
 | 7 | AD3 → D3 | 19 | INT (NC) |
 | 8 | AD4 → D4 | 20 | BC (NC) |
 | 9 | AD5 → D5 | 21 | RCL (NC/cut) |

@@ -281,7 +281,7 @@ module v11_top (
     // HDCA boot, 6'b001000 floppy, 6'b010000 hdcdma, 6'b000001
     // multiuser.
     // The physical 8-position boot DIP sits on the P19 data bus through
-    // a 74LS245 (U4).  The FPGA drives U4's /OE on K15, waits for the
+    // a 74LS245 (BUF0).  The FPGA drives BUF0's /OE on K15, waits for the
     // RTC bridge to be idle, and samples the bus through U15 before the
     // CPU is released.  The sampled byte is the MPZ80 switch register
     // (a switch on reads clear).  The two low bits are unused.

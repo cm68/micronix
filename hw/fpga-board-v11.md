@@ -203,7 +203,7 @@ board profile that maps the SD image and the USB-UART stream, as
    from P19; add the decoupling and the 5 V rail.  The complete
    point-to-point build list is `fpga-board-v11/proto-netlist.md`, and
    the placement drawing is `fpga-board-v11/proto-layout.png`.
-2. Wire the VI ribbon from P3's even pins to P12 pins 1–8, with RN1
+2. Wire the VI ribbon from P3's even pins to P12 pins 1–8, with RPVI
    (10 kΩ) pulling the eight lines up to 3.3 V.
 3. Fit the Adafruit CP2102N Friend at the top edge (USB-C over the
    board edge); GND from P33-1, TXD/RXD to P6-12/10; it is USB-powered.

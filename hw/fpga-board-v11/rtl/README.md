@@ -129,13 +129,13 @@ mode**, six defined bits (7-2):
 | 2 | 0x04 | multiuser after the single-user idle timeout |
 
 The eight-position boot DIP (**SW3**) is on the P19 data bus through
-a 74LS245 (**U4**).  SW3's common is GND; positions 1-8 drive U4
-A1-A8, pulled to 5 V by **RN2** (10k x8).  U4: DIR (1) tied 5 V,
+a 74LS245 (**BUF0**).  SW3's common is GND; positions 1-8 drive BUF0
+A1-A8, pulled to 5 V by **RPDIP** (10k x8).  BUF0: DIR (1) tied 5 V,
 /OE (19) is **DIP_OE_n on P7-18 (K15)**, B1-B8 (18-11) drive P19
-D0-D7.  **R2** (10k) pulls /OE to 3.3 V so the buffer stays off while
+D0-D7.  **ROE** (10k) pulls /OE to 3.3 V so the buffer stays off while
 the FPGA configures.  Position 1 = bit 0 ... position 8 = bit 7; a
 switch ON reads 0 and OFF reads 1, so bits 2-7 are the monitor's
-0x04/0x08/0x10/0x20/0x40/0x80.  The FPGA holds the CPU, enables U4,
+0x04/0x08/0x10/0x20/0x40/0x80.  The FPGA holds the CPU, enables BUF0,
 waits for the RTC bridge to be idle, samples P19 through U15, and
 latches the byte as the MPZ80 switch register.  The DIP is read at
 reset; change it and reset to reboot with a different class.

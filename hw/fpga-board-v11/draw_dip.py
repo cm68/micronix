@@ -27,13 +27,13 @@ d.text((60,290),'common',fill=BLK,font=FT); d.line([(60,205),(45,205)],fill=BLK,
 t(5,205,'GND',FT,BLK)
 
 # RN2
-t(470,170,'RN2 10k x8 -> 5V',FS,BLUE); box(470,200,470+8*40,240)
+t(470,170,'RPDIP 10k x8 -> 5V',FS,BLUE); box(470,200,470+8*40,240)
 for i in range(8): d.ellipse([490+i*40,212,506+i*40,228],outline=BLK,width=2)
 t(470,255,'pin 9 -> 5V',FT,BLK)
 
 # U4
 U0X,U0Y=700,330; box(U0X,U0Y,U0X+220,U0Y+220)
-t(U0X,U0Y-32,'U4 74LS245',FS,BLUE)
+t(U0X,U0Y-32,'BUF0 74LS245',FS,BLUE)
 left=[(U0X-30,U0Y+20+i*20) for i in range(10)]
 right=[(U0X+250,U0Y+20+i*20) for i in range(10)]
 for i,p in enumerate(left): pin(p[0],p[1],str(i+1))
@@ -55,7 +55,7 @@ wire((U0X+250,U0Y+20),(1010,U0Y+20)); t(1015,U0Y+2,'VCC=5V',FT,RED)
 wire((U0X-30,U0Y+200),(660,U0Y+200)); t(600,U0Y+182,'GND',FT,RED)
 # R2 pull-up on the /OE net
 d.line([(940,U0Y+40),(940,U0Y+90)],fill=RED,width=3)
-d.rectangle([928,U0Y+90,952,U0Y+115],outline=RED,width=2); t(960,U0Y+95,'R2 10k',FT,RED)
+d.rectangle([928,U0Y+90,952,U0Y+115],outline=RED,width=2); t(960,U0Y+95,'ROE 10k',FT,RED)
 t(960,U0Y+122,'to 3.3V',FT,RED)
 
 # B side -> P19 D0-D7

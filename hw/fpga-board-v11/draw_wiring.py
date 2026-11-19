@@ -60,14 +60,14 @@ add('P7',18,(35.56,70.81))
 for i in range(8):
     add('SW3', i+1, (178.0+2.54*i, 52.0))
     add('SW3', 16-i, (178.0+2.54*i, 59.62))
-# U4 74LS245 DIP-20 at 240,80 (0.3in rows)
+# BUF0 74LS245 DIP-20 at 240,80 (0.3in rows)
 # U4 rotated: the 10-pin row along X (the good grid), the two rows
 # 7.62 mm apart along Y (bend the pins)
-for n in range(1,11): add('U4', n, (178.0+(n-1)*2.54, 67.0))
-for n in range(11,21): add('U4', n, (178.0+(20-n)*2.54, 74.62))
-# RN2 10k x8 SIP-9 at 210,60; R2 at 255,80
-for i in range(9): add('RN2', i+1, (178.0+2.54*i, 45.0))
-add('R2',1,(222.0,69.0)); add('R2',2,(224.54,69.0))
+for n in range(1,11): add('BUF0', n, (178.0+(n-1)*2.54, 67.0))
+for n in range(11,21): add('BUF0', n, (178.0+(20-n)*2.54, 74.62))
+# RPDIP 10k x8 SIP-9 at 210,60; R2 at 255,80
+for i in range(9): add('RPDIP', i+1, (178.0+2.54*i, 45.0))
+add('ROE',1,(222.0,69.0)); add('ROE',2,(224.54,69.0))
 
 def nearest_hole(u, v, r=15):
     u0, v0 = int(round(u)), int(round(v)); best=None
@@ -98,7 +98,7 @@ def gen_dip(ref, bx, by, per):
     # the socket pins get bent).
     for n in range(1, per+1): add(ref,n,(bx+(n-1)*2.54, by))
     for n in range(per+1, 2*per+1): add(ref,n,(bx+(2*per-n)*2.54, by+15.24))
-gen_dip('U1',178.0,102.0,16); gen_dip('U2',178.0,122.0,16); gen_dip('U3',178.0,82.0,12)
+gen_dip('RAM0',178.0,102.0,16); gen_dip('RAM1',178.0,122.0,16); gen_dip('CLOCK0',178.0,82.0,12)
 
 def snap_rot_row(ref, pins, r=12):
     x0,y0 = PIN[(ref,str(pins[0]))]; c = nearest_hole(*P(x0,y0), r)
@@ -108,19 +108,19 @@ def snap_rot_row(ref, pins, r=12):
         x,y = PIN[(ref,str(n))]; c = nearest_hole(*P(x,y), r)
         if c is not None:
             PIN[(ref,str(n))] = (KX1 - (c[1]-Y0)/S, rowy)
-for ref,per in (('U1',16),('U2',16),('U3',12)):
+for ref,per in (('RAM0',16),('RAM1',16),('CLOCK0',12)):
     snap_rot_row(ref, list(range(1,per+1)))
     snap_rot_row(ref, list(range(per+1,2*per+1)))
 j1=base(243.84,59.73); rn=base(243.84,73.5)
 for i in range(8):
-    add('J1',2*i+2,(j1[0]+2.54*i,j1[1])); add('J1',2*i+1,(j1[0]+2.54*i,j1[1]+2.54))
-    add('RN1',i+1,(rn[0]+2.54*i,rn[1]))
-add('RN1',9,(rn[0]+8*2.54,rn[1]))
+    add('VICONN',2*i+2,(j1[0]+2.54*i,j1[1])); add('VICONN',2*i+1,(j1[0]+2.54*i,j1[1]+2.54))
+    add('RPVI',i+1,(rn[0]+2.54*i,rn[1]))
+add('RPVI',9,(rn[0]+8*2.54,rn[1]))
 cp=base(231,45); add('CP','GND',cp); add('CP','TXD',(cp[0]+2.54,cp[1])); add('CP','RXD',(cp[0]+5.08,cp[1]))
-CAPS={'C1':(240,100),'C2':(245,100),'C3':(250,100),'C4':(255,100),'C6':(260,100)}
+CAPS={'CAP0':(240,100),'CAP1':(245,100),'CAP2':(250,100),'CAP3':(255,100),'CAP4':(260,100)}
 for c,(x,y) in CAPS.items():
     b=base(x+1.0,y+2.5); add(c,1,b); add(c,2,(b[0]+2.54,b[1]))
-b=base(240.0,120.0); add('R1',1,b); add('R1',2,(b[0]+2.54,b[1]))
+b=base(240.0,120.0); add('RRST',1,b); add('RRST',2,(b[0]+2.54,b[1]))
 
 def xy(node): return PIN[(node[0],str(node[1]))]
 
@@ -161,15 +161,15 @@ def outline(ref,text,m=1.4):
     xs=[q[0] for q in pts]; ys=[q[1] for q in pts]
     rect(min(xs)-m,min(ys)-m,max(xs)+m,max(ys)+m)
     label(min(xs)-m,min(ys)-m-2.0,text)
-outline('U1','U1 SRAM'); outline('U2','U2 SRAM'); outline('U3','U3 nwX287')
-outline('J1','J1 VI'); outline('RN1','RN1'); outline('R1','R1 10k')
+outline('RAM0','U1 SRAM'); outline('RAM1','U2 SRAM'); outline('CLOCK0','U3 nwX287')
+outline('VICONN','J1 VI'); outline('RPVI','RPVI'); outline('RRST','R1 10k')
 for c in CAPS: outline(c,c,0.9)
 rect(230,29,260.8,47); label(230,27.8,'CP2102N')
-for ref in ('U1','U2','U3'):
+for ref in ('RAM0','RAM1','CLOCK0'):
     a=P(*xy((ref,'1'))); d.ellipse([a[0]-7,a[1]-7,a[0]+7,a[1]+7],outline=RED,width=3)
 
 for (ref,p),v in PIN.items():
-    if ref in ('U1','U2','U3'):
+    if ref in ('RAM0','RAM1','CLOCK0'):
         pi=int(p); u,vv=P(*v); uu,vv2=(u+6,vv-8) if pi<=16 else (u-6,vv-8)
         tbu(uu,vv2,str(pi),BLUE,font(13))
 def plab(node):
@@ -179,7 +179,7 @@ for n in (2,4,6,8,10,12): plab(('P6',n))
 for n in (2,4,6,8,10,11,13,15,16,17,27,29,31): plab(('P5',n))
 for n in (2,4,6,8,10,11): plab(('P11',n))
 for n in (1,2,40): plab(('P33',n))
-for i in range(8): plab(('J1',2*i+2)); plab(('RN1',i+1)); plab(('P12',i+1))
+for i in range(8): plab(('VICONN',2*i+2)); plab(('RPVI',i+1)); plab(('P12',i+1))
 for nd in [('CP','TXD'),('CP','RXD'),('U11',3),('U17',9),('U17',11),('JP2',1),('P21',2),('P21',4)]: dot(nd)
 
 def trunk(name,hdr,hub_h,socks,hub_s):
@@ -194,58 +194,58 @@ d.text((40,92), 'red = wire/rail; blue = part; every wire end is a hole circle. 
 
 if GROUP == 'addr':
     trunk('A0-A7',[('P15',n) for n in range(1,9)],(172,133.5),
-          [('U1',n) for n in (12,11,10,9,8,7,6,5)],(174,112))
-    for sp in (12,11,10,9,8,7,6,5): net('', [('U1',sp),('U2',sp)], w=2)
+          [('RAM0',n) for n in (12,11,10,9,8,7,6,5)],(174,112))
+    for sp in (12,11,10,9,8,7,6,5): net('', [('RAM0',sp),('RAM1',sp)], w=2)
     trunk('A8-A15',[('P16',n) for n in range(1,9)],(172,78),
-          [('U1',n) for n in (27,26,23,25,4,28,3,31)],(174,112))
-    for sp in (27,26,23,25,4,28,3,31): net('', [('U1',sp),('U2',sp)], w=2)
-    net('/OE',[('U1',24),('U2',24)],w=2)
-    net('A16',[('P11',2),('U1',2),('U2',2)],at=(64,35))
-    net('A17',[('P11',4),('U1',30),('U2',30)],at=(64,32))
-    net('A18',[('P11',6),('U1',1),('U2',1)],at=(64,29))
-    net('/OE',[('P11',8),('U1',24),('U2',24)],at=(64,26))
+          [('RAM0',n) for n in (27,26,23,25,4,28,3,31)],(174,112))
+    for sp in (27,26,23,25,4,28,3,31): net('', [('RAM0',sp),('RAM1',sp)], w=2)
+    net('/OE',[('RAM0',24),('RAM1',24)],w=2)
+    net('A16',[('P11',2),('RAM0',2),('RAM1',2)],at=(64,35))
+    net('A17',[('P11',4),('RAM0',30),('RAM1',30)],at=(64,32))
+    net('A18',[('P11',6),('RAM0',1),('RAM1',1)],at=(64,29))
+    net('/OE',[('P11',8),('RAM0',24),('RAM1',24)],at=(64,26))
 elif GROUP == 'data':
     trunk('D0-D7',[('P19',n) for n in range(1,9)],(168,133.5),
-          [('U1',n) for n in (13,14,15,17,18,19,20,21)],(174,112))
-    for sp in (13,14,15,17,18,19,20,21): net('', [('U1',sp),('U2',sp)], w=2)
+          [('RAM0',n) for n in (13,14,15,17,18,19,20,21)],(174,112))
+    for sp in (13,14,15,17,18,19,20,21): net('', [('RAM0',sp),('RAM1',sp)], w=2)
     for sp,rp in zip((13,14,15,17,18,19,20,21),range(4,12)):
-        net('', [('U2',sp),('U3',rp)], w=2)
-    net('/WE',[('P5',16),('U1',29)],at=(60,103)); net('',[('U1',29),('U2',29)],w=2)
-    net('/CE0',[('P5',27),('U1',22)],at=(56,118))
-    net('/CE1',[('P5',29),('U2',22)],at=(56,121))
-    net('/AS',[('P5',17),('U3',14)],at=(86,112))
-    net('/DS',[('P5',15),('U3',17)],at=(86,115))
-    net('R/W',[('P5',13),('U3',15)],at=(86,118))
-    net('/CS',[('P5',11),('U3',13)],at=(86,121))
-    net('/RST',[('R1',2),('U3',18)],at=(230,126))
+        net('', [('RAM1',sp),('CLOCK0',rp)], w=2)
+    net('/WE',[('P5',16),('RAM0',29)],at=(60,103)); net('',[('RAM0',29),('RAM1',29)],w=2)
+    net('/CE0',[('P5',27),('RAM0',22)],at=(56,118))
+    net('/CE1',[('P5',29),('RAM1',22)],at=(56,121))
+    net('/AS',[('P5',17),('CLOCK0',14)],at=(86,112))
+    net('/DS',[('P5',15),('CLOCK0',17)],at=(86,115))
+    net('R/W',[('P5',13),('CLOCK0',15)],at=(86,118))
+    net('/CS',[('P5',11),('CLOCK0',13)],at=(86,121))
+    net('/RST',[('RRST',2),('CLOCK0',18)],at=(230,126))
     # ---- boot DIP / 74LS245 ----
     outline('SW3','SW3 8x2 DIP')
     for i in range(8): plab(('SW3',i+1)); plab(('SW3',16-i))
-    outline('U4','U4 74LS245')
-    for n in range(1,21): plab(('U4',n))
-    outline('RN2','RN2 10k x8')
-    for i in range(1,10): plab(('RN2',i))
-    outline('R2','R2 10k')
-    plab(('R2',1)); plab(('R2',2))
-    # A nets: U4 A1-A8 (2-9), SW3 top 1-8, RN2 1-8
+    outline('BUF0','BUF0 74LS245')
+    for n in range(1,21): plab(('BUF0',n))
+    outline('RPDIP','RPDIP 10k x8')
+    for i in range(1,10): plab(('RPDIP',i))
+    outline('ROE','ROE 10k')
+    plab(('ROE',1)); plab(('ROE',2))
+    # A nets: BUF0 A1-A8 (2-9), SW3 top 1-8, RN2 1-8
     for i in range(8):
-        net('A%d'%i,[('U4',2+i),('SW3',1+i),('RN2',1+i)],w=2,
+        net('A%d'%i,[('BUF0',2+i),('SW3',1+i),('RPDIP',1+i)],w=2,
             at=(216.0,63.0+i*4.0) if i%2==0 else None)
     # SW3 bottom row (9-16) to GND; RN2-9 to 5V
     for i in range(8): pwr(('SW3',16-i),'GND')
-    pwr(('RN2',9),'5V')
-    # B nets: U4 B1-B8 (18-11) -> P19 D0-D7
+    pwr(('RPDIP',9),'5V')
+    # B nets: BUF0 B1-B8 (18-11) -> P19 D0-D7
     for i in range(8):
-        net('D%d'%i,[('U4',18-i),('P19',1+i)],w=2,
+        net('D%d'%i,[('BUF0',18-i),('P19',1+i)],w=2,
             at=(222.0,110.0-i*3.0) if i==0 else None)
     # control pins
-    pwr(('U4',1),'5V'); pwr(('U4',20),'5V'); pwr(('U4',10),'GND')
-    net('DIP_OE_n',[('U4',19),('P7',18)],w=3,at=(120,112))
-    net('',[('U4',19),('R2',1)],w=2)
-    pwr(('R2',2),'3V3')
+    pwr(('BUF0',1),'5V'); pwr(('BUF0',20),'5V'); pwr(('BUF0',10),'GND')
+    net('DIP_OE_n',[('BUF0',19),('P7',18)],w=3,at=(120,112))
+    net('',[('BUF0',19),('ROE',1)],w=2)
+    pwr(('ROE',2),'3V3')
 elif GROUP == 'io':
     for i in range(8):
-        net(f'VI{i}',[('J1',2*i+2),('P12',i+1),('RN1',i+1)],w=2,
+        net(f'VI{i}',[('VICONN',2*i+2),('P12',i+1),('RPVI',i+1)],w=2,
             at=(184,62) if i==0 else None)
     net('TXD',[('CP','TXD'),('P6',12)],at=(150,60))
     net('RXD',[('CP','RXD'),('P6',10)],at=(150,57))
@@ -260,12 +260,12 @@ elif GROUP == 'io':
                 (a[0]+(b[0]-a[0])*t1,a[1]+(b[1]-a[1])*t1)],fill=RED,width=3)
     tb(78,148,'16-pin ribbon: P3 even -> J1 even')
 else:
-    for n in (32,): pwr(('U1',n),'5V'); pwr(('U2',n),'5V')
-    pwr(('U3',24),'5V'); pwr(('R1',1),'5V')
+    for n in (32,): pwr(('RAM0',n),'5V'); pwr(('RAM1',n),'5V')
+    pwr(('CLOCK0',24),'5V'); pwr(('RRST',1),'5V')
     for c in CAPS: pwr((c,1),'5V'); pwr((c,2),'GND')
-    pwr(('U1',16),'GND'); pwr(('U2',16),'GND')
-    pwr(('U3',12),'GND'); pwr(('U3',16),'GND'); pwr(('U3',1),'GND')
-    pwr(('CP','GND'),'GND'); pwr(('RN1',9),'3V3')
+    pwr(('RAM0',16),'GND'); pwr(('RAM1',16),'GND')
+    pwr(('CLOCK0',12),'GND'); pwr(('CLOCK0',16),'GND'); pwr(('CLOCK0',1),'GND')
+    pwr(('CP','GND'),'GND'); pwr(('RPVI',9),'3V3')
     pwr(('P33',40),'5V'); pwr(('P33',1),'GND'); pwr(('P33',2),'3V3')
     net('pHLDA',[('U11',3),('U17',9)],w=4,at=(108,118))
     net('pHLDA',[('U17',11),('JP2',1)],w=4,at=(124,146))
@@ -284,67 +284,3 @@ else:
 out = os.path.join(here, f'proto-wiring-{GROUP}.png')
 im.save(out); print('wrote', out)
 
-# ---------------------------------------------------------------
-# legend sheet
-# ---------------------------------------------------------------
-if GROUP == 'pwr':
-    lg=Image.new('RGB',(2550,3300),'white'); g=ImageDraw.Draw(lg)
-    def t(x,y,s,col=BLACK,f=FS): g.text((x,y),s,fill=col,font=f)
-    t(80,70,'V1.1a PROTO WIRING - pin maps and notes',RED,FB)
-    t(80,130,'Sheets: proto-wiring-addr.png, -data.png, -io.png, -pwr.png.',BLACK,F)
-    t(80,165,'Every wire end on those sheets is a proto hole circle.  These tables are the authority.',
-      BLACK,F)
-    y=230
-    def sect(title,rows):
-        global y
-        t(80,y,title,RED,F); y+=34
-        for r in rows: t(110,y,r,BLACK,FS); y+=27
-        y+=18
-    sect('POWER (P33-1 GND, P33-2 3V3, P33-40 5V)',[
-     '5V  : P33-40 -> U1-32, U2-32, U3-24, C1-1, C2-1, C3-1, C4-1, C6-1, R1-1',
-     'GND : P33-1  -> U1-16, U2-16, U3-12, U3-16, U3-1, CP-GND, J1 odd 1-15,',
-     '                  C1-2, C2-2, C3-2, C4-2, C6-2',
-     '3V3 : P33-2  -> RN1-9'])
-    sect('ADDRESS',[
-     'A0  P15-1 -> U1-12  U2-12      A8  P16-1 -> U1-27  U2-27',
-     'A1  P15-2 -> U1-11  U2-11      A9  P16-2 -> U1-26  U2-26',
-     'A2  P15-3 -> U1-10  U2-10      A10 P16-3 -> U1-23  U2-23',
-     'A3  P15-4 -> U1-9   U2-9       A11 P16-4 -> U1-25  U2-25',
-     'A4  P15-5 -> U1-8   U2-8       A12 P16-5 -> U1-4   U2-4',
-     'A5  P15-6 -> U1-7   U2-7       A13 P16-6 -> U1-28  U2-28',
-     'A6  P15-7 -> U1-6   U2-6       A14 P16-7 -> U1-3   U2-3',
-     'A7  P15-8 -> U1-5   U2-5       A15 P16-8 -> U1-31  U2-31',
-     'A16 P11-2 -> U1-2   U2-2       A17 P11-4 -> U1-30  U2-30',
-     'A18 P11-6 -> U1-1   U2-1       /OE P11-8 -> U1-24  U2-24'])
-    sect('DATA',[
-     'D0 P19-1 -> U1-13 U2-13 U3-4 (AD0)    D4 P19-5 -> U1-18 U2-18 U3-8 (AD4)',
-     'D1 P19-2 -> U1-14 U2-14 U3-5 (AD1)    D5 P19-6 -> U1-19 U2-19 U3-9 (AD5)',
-     'D2 P19-3 -> U1-15 U2-15 U3-6 (AD2)    D6 P19-7 -> U1-20 U2-20 U3-10 (AD6)',
-     'D3 P19-4 -> U1-17 U2-17 U3-7 (AD3)    D7 P19-8 -> U1-21 U2-21 U3-11 (AD7)'])
-    sect('CONTROL',[
-     '/WE  P5-16 -> U1-29 U2-29        /AS  P5-17 -> U3-14',
-     '/CE0 P5-27 -> U1-22              /DS  P5-15 -> U3-17',
-     '/CE1 P5-29 -> U2-22              R/W  P5-13 -> U3-15',
-     '/RST R1-2 -> U3-18; R1-1 -> 5V   /CS  P5-11 -> U3-13'])
-    sect('VI0-VI7 (P3 even -> J1 even -> P12 -> RN1)',[
-     'VI0 P3-2  J1-2  P12-1 RN1-1     VI4 P3-10 J1-10 P12-5 RN1-5',
-     'VI1 P3-4  J1-4  P12-2 RN1-2     VI5 P3-12 J1-12 P12-6 RN1-6',
-     'VI2 P3-6  J1-6  P12-3 RN1-3     VI6 P3-14 J1-14 P12-7 RN1-7',
-     'VI3 P3-8  J1-8  P12-4 RN1-4     VI7 P3-16 J1-16 P12-8 RN1-8',
-     'J1 odd pins 1,3,5,7,9,11,13,15 = GND.  Do not use the P3 odd contacts.'])
-    sect('CONSOLE / SD / BODGES',[
-     'CP2102N GND -> P33-1   TXD -> P6-12   RXD -> P6-10',
-     'SD: P6-2 -> P6-7 CLK   P6-4 -> P6-1 DO   P6-6 -> P6-9 DI   P6-8 -> P11-10 CS',
-     'Bodge 1: lift U11-3; U11-3 pad -> U17-9; U17-11 -> JP2-1; board R1 OUT;',
-     '         no JP2 jumper; 10k U17-9 -> GND.',
-     'Bodge 2: P5-31 -> P21-2; P21 2-4 jumper fitted.',
-     'Buzzer: P5-2 -> JP15 (fit) -> Q1/SP1.  SW2 = 0-F FPGA display selector.'])
-    sect('NOTES',[
-     'P63 F_V0/F_V1 straps: do not fit (P6-7/9 are the SD CLK/MOSI pins).',
-     'U13 (P65) and U22 (P17) buffers stay disabled.',
-     'U3 pins 2,3,19,20,21,22,23: leave alone (RCL 5V / EXTRAM GND if fitted).',
-     'The MPZ80 switch register is the 0x402 BOOT_DIP strap, not SW2.',
-     'U1/U2: DIP-32, pin 1 top-left, 1-16 down left, 17-32 up right.',
-     'U3: DIP-24, pin 1 top-left, 1-12 down left, 13-24 up right.'])
-    lg.save(os.path.join(here,'proto-wiring-legend.png'))
-    print('wrote legend')
