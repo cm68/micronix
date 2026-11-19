@@ -89,7 +89,7 @@ for k, (x0, y0, x1, y1) in HDR.items():
 
 text(d, 47.0, 28.5, 'P11  A16-2, A17-4, A18-6, /OE-8', BLUE)
 text(d, 43.0, 121.0, 'P5  /WE-16, /CE1-29, /CE0-27', BLUE)
-text(d, 43.0, 124.5, '    RTC 17/15/13/11  DIP 19/21/23/25', BLUE)
+text(d, 43.0, 124.5, '    RTC 17/15/13/11', BLUE)
 text(d, 66.0, 160.5, 'P3  VI0-VI7 on even pins', BLUE)
 text(d, 151.0, 29.0, 'P20 microSD adaptor (onboard)', BLUE)
 text(d, 178.0, 34.5, 'P33  1 GND   2 3V3   40 5V', GREEN)
@@ -102,7 +102,6 @@ parts = {
     'J1': (178.0, 67.0, 198.4, 77.0),
     'RN1': (178.0, 84.0, 201.0, 87.0),
     'CP2102N': (230.0, 29.0, 260.8, 47.0),
-    'SW1': (178.0, 104.0, 188.0, 110.0),
     'R1': (240.0, 128.0, 243.0, 131.0),
     'C1': (231.0, 50.0, 234.0, 55.0),
     'C2': (231.0, 80.0, 234.0, 85.0),
@@ -126,7 +125,6 @@ text(d, 179.0, 73.0, 'VI ribbon', RED)
 text(d, 179.0, 84.6, 'RN1 10k x8', RED)
 text(d, 231.0, 31.0, 'CP2102N Friend', RED)
 text(d, 231.0, 34.0, 'USB-C at top edge', RED)
-text(d, 179.0, 101.5, 'SW1 boot DIP', RED)
 text(d, 244.0, 128.0, 'R1 10k', RED)
 text(d, 256.0, 100.0, 'C6', RED)
 
@@ -151,8 +149,6 @@ text(d, 168.0, 75.0, 'VI0-VI7', PURPLE)
 wire(d, [(75.2, 108.0), (205.0, 108.0), (205.0, 110.0), (238.0, 110.0)],
      RED, 2, dash=7)
 text(d, 205.5, 112.0, '/AS /DS R/W /CS', RED)
-# boot DIP: SW1 -> P5 19-25
-wire(d, [(178.0, 107.0), (75.2, 107.0)], PURPLE, 2, dash=7)
 # UART: P6 -> CP2102N at the top edge
 wire(d, [(64.2, 48.0), (200.0, 48.0), (200.0, 44.0), (230.0, 44.0)],
      GREEN, 2, dash=7)
@@ -169,7 +165,9 @@ rows = [
     ('A16, A17, A18, /OE', '-> P11 pins 2, 4, 6, 8', BLUE),
     ('/WE, /CE0, /CE1',    '-> P5 pins 16, 27, 29', BLUE),
     ('RTC /AS, /DS, R/W, /CS', '-> P5 pins 17, 15, 13, 11', RED),
-    ('Boot DIP 1-4',       '-> P5 pins 19, 21, 23, 25', PURPLE),
+    ('pHLDA',              'P7-10+U11-3 lift -> U17-9/11 -> JP2-1', BLUE),
+    ('  bodge note',       'R1 out; no JP2 jumper; 10k on U17-9', BLUE),
+    ('SD adaptor',         'P6 2/4/6/8 -> 7/1/9, P11-10', ORANGE),
     ('CP2102N TXD / RXD',  '-> P6 pins 12 / 10', GREEN),
 ]
 for i, (a, b, c) in enumerate(rows):
@@ -197,7 +195,7 @@ groups = [
     ('P19 pins 1-8', 'D0-D7, bidirectional (U15); U3 AD0-7 tap here'),
     ('P12 pins 1-8', 'VI0-VI7, in (U32)'),
     ('P5', '/WE-16, /CE0-27, /CE1-29; RTC 17/15/13/11; DIP 19/21/23/25'),
-    ('P6', 'UART RX-12, TX-10; SD on 2/4/6/8 (onboard)'),
+    ('P6', 'UART RX-12, TX-10; SD 2/4/6/8 -> 7/1/9, P7-18'),
 ]
 for i, (a, b) in enumerate(groups):
     y = ly + 14 + i * 6

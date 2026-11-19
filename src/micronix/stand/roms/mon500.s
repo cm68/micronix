@@ -63,6 +63,9 @@
 tempstk equ	0200h		;temporary stack
 nop	equ	0
 gobuff	equ	01b0h		;location of task switch routine on 'RESET'
+dbgport	equ	0C00h		;FPGA debug latch: the LED bar while the monitor
+				;runs, the console byte after the first task
+				;register write.  Local to task 0, no bus cycle.
 ;
 ; The free window in the on-board ram, and mon5.0's two resident blocks
 ; in it.  It runs from 132h, the byte after the monitor's bounce buffer,
@@ -388,9 +391,15 @@ getsw:	jp	reset0
 
 
 reset0: call	reset1
+	ld	a,01h		;debug bar: the maps are initialized
+	ld	(dbgport),a
 	call	ramdown		;resident copy loop
+	ld	a,02h		;debug bar: selector copy loop resident
+	ld	(dbgport),a
 	call	findcon
 	call	setup
+	ld	a,09h		;debug bar: PIC initialized, signon next
+	ld	(dbgport),a
 	jp	gobuff
 
 reset1:	ld	hl,super		;initialize 'super' to the monitor...
@@ -428,7 +437,9 @@ fmap:	ld	b,a			;fill all the tasks' maps
 	ret
 
 	
-setup:	xor	a
+setup:	ld	a,06h		;debug bar: checking the ram
+	ld	(dbgport),a
+	xor	a
 	ld	(mapram + 2),a		;a window for DMA device commands
 	ld	(ersav),a		;null the error save byte
 	ld	a,hstrap		;initialize the mask register
@@ -454,7 +465,9 @@ nexchk:	cpl
 	dec	hl			;try next location
 	jr	ramchk
 
-badram: ld	hl,0badh
+badram: ld	a,0eeh		;debug bar: no ram worth the name
+	ld	(dbgport),a
+	ld	hl,0badh
 	ld	(ersav + 1),hl
 	ld	a,'M'
 	ld	(ersav),a
@@ -473,7 +486,9 @@ badram: ld	hl,0badh
 
 boot	equ	ramhome		;the resident copy loop
 
-tstsw:	ld	a,(switch)
+tstsw:	ld	a,07h		;debug bar: the ram test passed
+	ld	(dbgport),a
+	ld	a,(switch)
 	and	swboot
 	jp	nz,boot			;a boot bit is enabled: the level 1 rom
 
@@ -523,7 +538,9 @@ nutask: ld	hl,gobuff		;Write a routine to switch to new task
 ;*								*
 ;****************************************************************
 
-picset:	ld	a,(concon)
+picset:	ld	a,08h		;debug bar: initializing the interrupt controller
+	ld	(dbgport),a
+	ld	a,(concon)
 	or	a
 	jr	nz,picss1		;not a Wunderbus console
 
@@ -772,18 +789,26 @@ credy	equ	6		;its entry for asking whether one waits
 ;*							*
 ;********************************************************
 
-findcon: call	findwb
+findcon: ld	a,03h		;debug bar: probing the console
+	ld	(dbgport),a
+	call	findwb
 	jr	z,fconwb
+	ld	a,04h		;debug bar: no Wunderbus, trying the SS1
+	ld	(dbgport),a
 	call	findss1
 	jr	z,fconss
 	jr	nocon
 
-fconwb:	xor	a			;0: the Wunderbus 8250 answered
+fconwb:	ld	a,0dh		;debug bar: the Wunderbus 8250 answered
+	ld	(dbgport),a
+	xor	a			;0: the Wunderbus 8250 answered
 	ld	hl,cdwb
 	ld	bc,cdwend - cdwb
 	jr	fconcp
 
-fconss:	ld	a,1			;1: the System Support 1's 2651
+fconss:	ld	a,05h		;debug bar: the SS1 2651 answered
+	ld	(dbgport),a
+	ld	a,1			;1: the System Support 1's 2651
 	ld	hl,cdsb
 	ld	bc,cdsend - cdsb
 

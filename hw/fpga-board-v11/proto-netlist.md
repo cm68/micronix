@@ -19,18 +19,21 @@ them there.
 
 | ref | part | top-left (mm) | notes |
 |---|---|---|---|
-| U1 | 32-pin DIP socket, IS61C5128AS-25TLI | 214.0, 48.0 | /CE = /CE0 |
-| U2 | 32-pin DIP socket, IS61C5128AS-25TLI | 238.0, 48.0 | /CE = /CE1 |
-| U3 | 24-pin DIP socket, nwX287 (BQ3285ES) | 238.0, 96.0 | RTC on the SRAM data bus |
-| J1 | 2×8 IDC box header | 178.0, 67.0 | VI ribbon landing |
-| RN1 | 10 kΩ ×8 bussed SIP-9 | 178.0, 84.0 | VI pull-ups to 3.3 V |
+| U1 | 32-pin DIP socket, IS61C5128AS-25TLI | 178.0, 101.0 | /CE = /CE0; memory/clock band |
+| U2 | 32-pin DIP socket, IS61C5128AS-25TLI | 178.0, 121.0 | /CE = /CE1; memory/clock band |
+| U3 | 24-pin DIP socket, nwX287 (BQ3285ES) | 178.0, 81.0 | RTC, beside U1; memory/clock band |
+| J1 | 2×8 IDC box header | 243.0, 58.0 | VI ribbon landing |
+| RN1 | 10 kΩ ×8 bussed SIP-9 | 243.0, 72.0 | VI pull-ups to 3.3 V |
 | CP2102N | Adafruit CP2102N Friend (30.8 × 18 mm) | 230.0, 29.0 | USB-C over the top edge; SS1 2651 console |
-| SW1 | 4-position DIP switch | 178.0, 104.0 | boot select |
-| R1 | 10 kΩ | 240.0, 128.0 | nwX287 /RST pull-up |
-| C1, C2 | 0.1 µF | 231.0, 50.0 / 231.0, 80.0 | at U1 |
-| C3 | 0.1 µF | 255.0, 50.0 | at U2 |
-| C4 | 10 µF | 255.0, 80.0 | bulk 5 V; + to 5 V |
-| C6 | 0.1 µF | 255.0, 100.0 | at U3 |
+| R1 | 10 kΩ | 240.0, 120.0 | nwX287 /RST pull-up |
+| C1, C2 | 0.1 µF | 240.0, 100.0 / 245.0, 100.0 | at the memory band |
+| C3 | 0.1 µF | 250.0, 100.0 | at the memory band |
+| C4 | 10 µF | 255.0, 100.0 | bulk 5 V; + to 5 V |
+| C6 | 0.1 µF | 260.0, 100.0 | at the memory band |
+| U4 | 74LS245 | 178.0, 66.0 | boot DIP buffer onto P19 |
+| SW3 | 8-position DIP | 178.0, 51.0 | boot DIP, common GND |
+| RN2 | 10 kΩ ×8 SIP-9 | 178.0, 44.0 | DIP pull-ups to 5 V |
+| R2 | 10 kΩ | 222.0, 69.0 | U4 /OE pull-up to 3.3 V |
 
 ## 1. Power and ground
 
@@ -50,7 +53,6 @@ top edge and tap at each part.  P33-1 = GND, P33-2 = 3.3 V, P33-40 =
 | GND | P33-1 | U3-12, U3-16, U3-1 (MOT) |
 | GND | P33-1 | CP2102N GND |
 | GND | P33-1 | J1-1, J1-3, J1-5, J1-7, J1-9, J1-11, J1-13, J1-15 |
-| GND | P33-1 | SW1-1, SW1-2, SW1-3, SW1-4 |
 | GND | P33-1 | C1-2, C2-2, C3-2, C4-2, C6-2 |
 | 3V3 | P33-2 | RN1-9 |
 
@@ -166,19 +168,66 @@ edge of the board.  The 6-pin header is labeled on the board.
 
 The Friend's logic is 3.3 V (5 V compliant), matching the P6 pins.
 
-## 8. Boot DIP (SW1)
+## 8. Switch register and diagnostic selector
 
-Common the 1–4 side to GND; the 8/7/6/5 side goes to the four P5 pins.
-The MPZ80 register is negated: a class is enabled with its position
-**off**.  Leave only position 4 off for the HDCA boot; all four on
-enters the monitor.
+The MPZ80 switch register is the memory byte at **0x402 in supervisor
+mode** (lsel 2, `a[1:0] = 2`).  Six bits are defined, bits 7–2:
 
-| position | SW1 pins | to | register bit |
-|---|---|---|---|
-| 1 | 8 (common 1) | P5-19 | 0x04 multiuser |
-| 2 | 7 (common 2) | P5-21 | 0x08 floppy |
-| 3 | 6 (common 3) | P5-23 | 0x10 hdcdma/disk3 |
-| 4 | 5 (common 4) | P5-25 | 0x80 hdca/disk2 |
+| bit | value | meaning |
+|---|---|---|
+| 7 | 0x80 | hdca/disk2 |
+| 6 | 0x40 | scsi |
+| 5 | 0x20 | ide |
+| 4 | 0x10 | hdcdma/disk3 |
+| 3 | 0x08 | floppy |
+| 2 | 0x04 | multiuser |
+| 1–0 | — | unused |
+
+The eight-position boot DIP (**SW3**) is on the P19 data bus through
+a 74LS245 (**U4**).  SW3's common is GND; positions 1-8 drive U4
+A1-A8, pulled to 5 V by **RN2** (10k x8).  U4: DIR (1) tied 5 V,
+/OE (19) is **DIP_OE_n on P7-18 (K15)**, B1-B8 (18-11) drive P19
+D0-D7.  **R2** (10k) pulls /OE to 3.3 V so the buffer stays off while
+the FPGA configures.  Position 1 = bit 0 ... position 8 = bit 7; a
+switch ON reads 0 and OFF reads 1, so bits 2-7 are the monitor's
+0x04/0x08/0x10/0x20/0x40/0x80.  The FPGA holds the CPU, enables U4,
+waits for the RTC bridge to be idle, samples P19 through U15, and
+latches the byte as the MPZ80 switch register.  The DIP is read at
+reset; change it and reset to reboot with a different class.
+
+The FPGA board's four-position **SW2** (P5-19/21/23/25) is not the boot
+switch; it is the binary-encoded **diagnostic selector** for the LED
+bar.  It is FPGA-side only: the CPU/Micronix sees the 0x402 strap,
+never SW2.  ON = 1, so all four ON is `F`; it selects the source from
+the first task register write on:
+
+| code | bar shows |
+|---|---|
+| F | console: the last 2651 transmit byte (the status byte before the first character) |
+| E | the task register (low nibble = task, 0 = supervisor; high nibble = bank) |
+| D | console |
+| C | the last trap status |
+| B | console |
+| A | CPU bus state (m1/mreq/iorq/rd/wr/rfsh/halt/busak, asserted = lit) |
+| 9 | A23–A16 (the bank) |
+| 8 | lamp test, 0xAA |
+| 7 | console |
+| 6 | the trap address register |
+| 5 | the last console receive byte |
+| 4 | interrupt state |
+| 3 | the MPZ80 switch register as the monitor reads it (the BOOT_DIP strap) |
+| 2 | the raw SW2 pins (ON = lit) |
+| 1 | SD state |
+| 0 | all LEDs on |
+
+Before that first task register write the bar shows the monitor's
+status byte: 01 maps, 02 copy loop resident, 03 console probe, 04
+trying the SS1, 05 SS1 console, 06 RAM test, 07 RAM passed, 08 PIC
+init, 09 PIC done, 0D Wunderbus console, EE no RAM.
+
+The buzzer (SP1/Q1) is driven by **P5-2**: a constant 200 ms tone on
+every task register write, pitched by the task nibble (16 chromatic
+tones); remove **JP15** to silence it.
 
 ## 9. Decoupling
 
@@ -210,15 +259,34 @@ card's memory cycles from the SRAM.
 
 | bodge | from | to | note |
 |---|---|---|---|
-| direction control | P21-2 (/DIRECTION) | P21-4 (/F_DIRECTION_SET) | fit the P21/K2 2-4 jumper; the FPGA then drives /DIRECTION (1 master, 0 slave) |
-| pHLDA drive | P5-2 | the /pHLDA net: P13-26, or the board's R1-1/JP2-1 | the FPGA is the permanent master; it drives pHLDA high while BUSAK is granted |
+| direction control | P21-2 (/DIRECTION) | P21-4 (/F_DIRECTION_SET) | fit the P21 2-4 jumper; the FPGA then drives /DIRECTION (1 master, 0 slave) |
+| pHLDA drive | FPGA ball **T15** (P7-10) via the **lifted U11 pin 3 pad** | **U17 pin 9 (A8)**; **U17 pin 11 (B8)** → **JP2 pin 1** (/pHLDA at P13-26) | lift U11 pin 3; remove the board's R1 (150 Ω); do not fit the JP2 jumper; U17's spare channel is the 3→5 stage, already enabled A→B |
 | direction readback | P5-31 (the spare header pin) | P21-2 (/DIRECTION) | the RTL's `dir_ok` compares F_DIRECTION with F_DIRECTION_SET; without it DMA silently never engages |
 
-- pHLDA is **active high** and a push-pull master output — not open
-  collector.  P5-2 drives it directly; the board's R1 is a 150 Ω series
-  resistor into U11's read path (F_pHLDA).  JP2 can tie in the RR9
-  pull-up, but check the RR9 rail is 3.3 V first: P5-2 is not 5 V
-  tolerant.
+- pHLDA is **active high** and a push-pull master output, always
+  driven.  Its source is the FPGA ball **T15** (P7-10), which used to
+  be the buffered `F_pHLDA` input.  **Lift U11 pin 3** (A2, the
+  /F_pHLDA output) so the buffer no longer drives that trace; the
+  trace/pad is now the FPGA's output.
+- **Remove the board's R1** (the 150 Ω series resistor into U11 pin
+  17).  That takes U11's input and C12 off the bus, so the only load
+  on /pHLDA is the edge connector and the U17 output.
+- **U17 pins 9 and 11 are the unused eighth channel** (A8 → B8).
+  U17's DIR is tied A→B and /OE is grounded, so it is enabled.  Wire
+  the lifted U11-3 pad to **U17 pin 9**, and **U17 pin 11** to **JP2
+  pin 1** — the /pHLDA net at the edge connector (P13-26).  Add a
+  **10 kΩ pull-down** on U17 pin 9 so pHLDA is low and inactive while
+  the FPGA is unconfigured.
+- **Do not fit the JP2 jumper**: its other side is the RR9 pull-up,
+  which must not be on pHLDA.
+- U17 is a 3.3 V part; its B side drives the board's "5 V side" at
+  3.3 V, like every other `/5V_*` signal here, which the TTL
+  receivers accept.
+- The `F_pHLDA` readback is lost with pin 3 lifted and R1 out; the
+  RTL does not use it, and the FPGA is the permanent master, so
+  nothing else drives pHLDA.
+- **P5-2 is the buzzer** (ball D11, JP15 → Q1).  Do not wire it to
+  pHLDA; it is the BUZZER output.
 - HOLD* is the open-collector line, driven by the temporary masters;
   the FPGA reads it on F_HOLD_n.  No bodge.
 - Remove any P21 1-2/3-4 master strap; the 2-4 jumper is the only
@@ -232,9 +300,18 @@ card's memory cycles from the SRAM.
 | A16, A17, A18, /OE | P11-2, P11-4, P11-6, P11-8 |
 | /WE, /CE0, /CE1 | P5-16, P5-27, P5-29 |
 | nwX287 /AS, /DS, R/W, /CS | P5-17, P5-15, P5-13, P5-11 |
-| boot DIP positions 1–4 | P5-19, P5-21, P5-23, P5-25 |
+| pHLDA | P7-10 (T15) → lifted U11-3 pad → U17-9; U17-11 → JP2-1 (R1 out, no JP2) |
+| microSD | P6-2→P6-7, P6-4→P6-1, P6-6→P6-9, P6-8→P11-10 |
 | CP2102N TXD / RXD | P6-12 / P6-10 |
 | VI0–VI7 | P3 even pins 2–16 (ribbon) |
+
+The diagnostic selector needs no flying wires: the board's SW2 drives
+P5-19/21/23/25 directly.
+
+The microSD move frees F_BAR0–7 for the debug bar.  Do **not** fit the
+P63 F_V0/F_V1 straps; P6-7/9 are the F_V0/F_V1 module pins, and P6-1
+is the P65 direction pin (U13 stays disabled).  P11-10 (ball P16) is
+the card's /CS; D9 (P7-18, K15) is the board-active heartbeat.
 
 ## Pin maps
 

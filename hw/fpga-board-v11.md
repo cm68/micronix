@@ -69,9 +69,13 @@ pins for the whole machine are:
 | direction readback | **P5-31** | see the DMA bodges |
 | VI0–VI7 | **P12** pins 1–8 | the U32 input group; 16-pin ribbon from P3 |
 | UART TX/RX | **P6** pins 12/10 | the Adafruit CP2102N Friend at the top edge |
-| microSD | **P6** pins 2/4/6/8 | the onboard P20 adaptor |
+| microSD | **P6-7/1/9** and **P11-10** | adaptor nets P6-2/4/6/8 jumped off the LED bar; P11-10 is /CS |
 | nwX287 RTC | 8 AD on the SRAM data nets + 4 controls on **P5-17/15/13/11** | 5 V module; the SRAM /CE and the module /CS are the data mux |
-| boot DIP | **SW1–SW4** (4) | mon5.0 bits 0x04, 0x08, 0x10, 0x80; a class is enabled with its position **off** |
+| switch register | **0x402**, supervisor; six bits (7–2) | the CPU board's DIP is a build-time strap (`BOOT_DIP`), default no boot (monitor) |
+| diagnostic selector | the on-board **SW2** (P5-19/21/23/25) | binary code, ON = 1; from the first task register write it selects the LED bar's source |
+| debug LED bar | **F_BAR0–7** (P6 18/20/22/24/26/28/30/32) | D1–D8, active low; moved off the SD |
+| buzzer | **P5-2** (ball D11) | SP1/Q1 through JP15; a constant 200 ms tone on task register writes, pitched by the task nibble |
+| pHLDA | **T15** (P7-10, U11-3 lifted) | U17's spare channel (pin 9 → pin 11) to JP2-1; R1 out, no JP2 jumper; permanent master, always driven, no readback |
 
 That is 31 memory + 8 VI + 2 UART + 4 SD + 4 RTC controls + 4 switches
 = **53 new I/O** (the RTC's eight AD lines ride the SRAM data nets).
@@ -82,7 +86,9 @@ uses its own dedicated buffers on P7/P8 (A0–A23, DI/DO,
 control/status) and is unaffected.  The allocation uses
 P5-17/15/13/11 (or P6-31/29/27/25) for the RTC's four controls (the
 U13/U22 buffers stay disabled); P5-31 is the direction readback; the
-P11's P16 pin, F_BAR4–7 and F_V0/1 remain spare.
+SD moved to the F_V0/F_V1/P65_DIR pins with /CS on P16, pHLDA is the
+T15 output through the lifted U11-3 pad and U17's spare channel, and
+the F_BAR4–7 are now part of the debug bar.
 
 The FPGA is the only master of the SRAM (CPU port at the CPU rate;
 the DMA port at the 6 MHz bus with the V1.1's bidirectional buffers,
@@ -129,9 +135,10 @@ monitor and the 4 KB level 1 boot selector.  Level 0 probes the console
 2651's `condrv` in the on-board 1 KB, and, when a boot bit is set,
 copies the selector from physical 0xFF0000 down to 0x0F000 and runs it.
 The selector probes the enabled disk classes and boots the first that
-answers; the boot DIP selects the class.  The machine is the SS1 set
-only - the MultIO/Wunderbus devices are not emulated.  The selector is
-a block ROM at the 0xFF0000 bank, decoded locally; no S-100 cycle is
+answers; the 0x402 switch-register strap selects the class.  The
+machine is the SS1 set only - the MultIO/Wunderbus devices are not
+emulated.  The selector
+is a block ROM at the 0xFF0000 bank, decoded locally; no S-100 cycle is
 made there.
 
 
@@ -158,11 +165,11 @@ made there.
   grounded for Intel mode, /RST is tied high, and INT/SQW are unused.
   The bridge holds the CPU and gates the SRAM off while it owns P19.
 - **The HDCA** at 0x50–0x53, port-mapped and non-DMA, backed by the
-  microSD on the onboard P20 adaptor.  The four SD nets are already on
-  the module and are brought out on the P6 header pins 2/4/6/8; no
-  proto wiring is needed for the card.  Implement the SD SPI block
-  engine on those pins; the SPI bus is the card's alone.
-  mon5.0 boots the HDCA with its 0x80 boot bit (SW4 off).
+  microSD on the onboard P20 adaptor.  The adaptor's four nets are on
+  P6-2/4/6/8; they are jumped to P6-7 (CLK, T11), P6-1 (DO/MISO, N12),
+  P6-9 (DI/MOSI, T10) and P11-10 (CS, P16) so the LED bar is free for
+  debug.  Do not fit the P63 F_V0/F_V1 straps.
+  mon5.0 boots the HDCA with its 0x80 boot bit (`BOOT_DIP` bit 7).
 - **The monitor** mon5.0: the 2 KB level 0 monitor in `rom2k_v11`
   (a MIF from `mon500.bin`) and the 4 KB level 1 boot selector in
   `rom4k_sel` (a MIF from `l1boot.bin`), decoded at the 0xFF0000 bank.
@@ -170,7 +177,8 @@ made there.
 ## 5. The complete machine
 
 The board plus the proto memory, the VI ribbon, the CP2102N Friend, the
-microSD, the nwX287 RTC and the boot DIP is the whole machine:
+microSD, the nwX287 RTC, the 0x402 switch-register strap and the SW2
+diagnostic selector is the whole machine:
 
 - MPZ80 CPU, MMU, trap and task engine (`mpz80_seq.v`);
 - 1 MB main memory (the two SRAMs);
@@ -287,16 +295,20 @@ given PCB.
   against the data direction.  The proto wiring uses only P19's eight
   pins.
 - The DMA-in bodges (`fpga-board-v11/proto-netlist.md` section 10):
-  P21 2-4, P5-2 → /pHLDA, P5-31 → /DIRECTION.  pHLDA is active high and
-  driven only by the permanent master; P5-2 is its push-pull driver
-  (the RTL drives it from BUSAK).
+  P21 2-4, **U11 pin 3 lifted** and **R1 removed**, with T15 (P7-10)
+  driving the freed /F_pHLDA pad into **U17 pin 9** and **U17 pin 11**
+  to **JP2-1** (the /pHLDA edge net, no JP2 jumper), P5-31 →
+  /DIRECTION, and a 10 kΩ pull-down on U17 pin 9.  pHLDA is active
+  high and driven only by the permanent master; there is no readback.
+  P5-2 is the buzzer.
 - Verify the nwX287 bridge: the UIP check, the 1 Hz read, the SET-bit
   write-back (all seven time registers including the year), and that
   the CPU WAIT and SRAM chip-select gating never collide with a
   half-finished CPU memory cycle.
-- The boot DIP's values and the mon5.0 selector policy: only SW4 off
-  boots the HDCA, and all four on enters the monitor.  The 0x80 class
-  probes Disk 2 before the HDCA, and no Disk 2 is fitted.
+- The switch-register strap's values and the mon5.0 selector policy:
+  only bit 7 set (0x80) boots the HDCA, and no bits enters the
+  monitor.  The 0x80 class probes Disk 2 before the HDCA, and no
+  Disk 2 is fitted.
 - The FPGA pin plan must hold **U22's /FPGA_P17_OE* high** whenever
   the P5 pins 16/27/29/31 are outputs: those four pins are also U22's
   A side, and enabling that buffer would contend with the memory

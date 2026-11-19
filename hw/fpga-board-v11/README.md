@@ -47,18 +47,21 @@ only.
 
 | ref | part | position (mm, top-left) | notes |
 |---|---|---|---|
-| U1 | DIP-32 socket, IS61C5128AS-25TLI on a 1.27 mm adapter | 214.0, 48.0 | 512K×8, 5 V; /CE = /CE0 |
-| U2 | DIP-32 socket, IS61C5128AS-25TLI on a 1.27 mm adapter | 238.0, 48.0 | /CE = /CE1; 1 MB total |
-| J1 | 2×8 IDC box header | 178.0, 67.0 | VI ribbon landing |
-| RN1 | 10 kΩ ×8 bussed SIP-9 | 178.0, 84.0 | VI pull-ups to 3.3 V |
+| U1 | DIP-32 socket, IS61C5128AS-25TLI on a 1.27 mm adapter | 178.0, 101.0 | 512K×8, 5 V; /CE = /CE0; memory band |
+| U2 | DIP-32 socket, IS61C5128AS-25TLI on a 1.27 mm adapter | 178.0, 121.0 | /CE = /CE1; 1 MB total; memory band |
+| U3 | 24-pin DIP socket, nwX287 module | 178.0, 81.0 | BQ3285 RTC, beside U1 |
+| J1 | 2×8 IDC box header | 243.0, 58.0 | VI ribbon landing |
+| RN1 | 10 kΩ ×8 bussed SIP-9 | 243.0, 72.0 | VI pull-ups to 3.3 V |
 | CP2102N | Adafruit CP2102N Friend (30.8 × 18 mm) | 230.0, 29.0 | USB-C over the top edge; SS1 2651 console |
-| U3 | 24-pin DIP socket, nwX287 module | 238.0, 96.0 | BQ3285 RTC on the SRAM data bus |
-| SW1 | 4-position DIP switch | 178.0, 104.0 | boot select; common GND |
-| R1 | 10 kΩ | 240.0, 128.0 | nwX287 /RST pull-up to 5 V |
-| C1, C2 | 0.1 µF | 231.0, 50.0 / 231.0, 80.0 | at U1 VCC |
-| C3 | 0.1 µF | 255.0, 50.0 | at U2 VCC |
-| C4 | 10 µF | 255.0, 80.0 | bulk, 5 V |
-| C6 | 0.1 µF | 255.0, 100.0 | at U3 VCC |
+| R1 | 10 kΩ | 240.0, 120.0 | nwX287 /RST pull-up to 5 V |
+| C1, C2 | 0.1 µF | 240.0, 100.0 / 245.0, 100.0 | memory-band 5 V decoupling |
+| C3 | 0.1 µF | 250.0, 100.0 | memory-band 5 V decoupling |
+| C4 | 10 µF | 255.0, 100.0 | bulk, 5 V |
+| C6 | 0.1 µF | 260.0, 100.0 | memory-band 5 V decoupling |
+| U4 | 74LS245 | 178.0, 66.0 | boot DIP buffer onto P19 |
+| SW3 | 8-position DIP | 178.0, 51.0 | boot DIP, common GND |
+| RN2 | 10 kΩ ×8 SIP-9 | 178.0, 44.0 | DIP pull-ups to 5 V |
+| R2 | 10 kΩ | 222.0, 69.0 | U4 /OE pull-up to 3.3 V |
 
 Do not overlap P61/P62 (y 53.4–64.1) or P43 (y 137.8–143.1); the table
 above stays clear of them.
@@ -187,51 +190,123 @@ Pins 2/3/20 carry the module's crystal and cell and are cut on the
 nwX287 build; leave them unconnected.  The four controls are also on
 P6 pins 31/29/27/25; use one header's instance.
 
-## Boot DIP (mon5.0)
+## microSD (moved off the LED bar)
 
-A 4-position DIP switch selects the level 1 boot class.  Common one
-side to GND (P33-1) and wire the four positions to P5-19, P5-21, P5-23
-and P5-25.  The FPGA's weak pull-ups hold each line high when its
-position is open; no external pull-ups are needed.
+The adaptor's nets are on **P6-2/4/6/8**.  F_BAR0–7 are now the debug
+bar, so the four adaptor nets move to spare module pins:
 
-The MPZ80 switch register is negated: a switch that is on reads as a
-clear bit, so a class is enabled with its DIP position **off**.
-
-| position | P5 pin | bit | class |
+| adaptor net | P6 pin | to | module ball |
 |---|---|---|---|
-| 1 | 19 | 0x04 | multiuser after the idle timeout |
-| 2 | 21 | 0x08 | floppy (DJ-DMA/Disk 1) |
-| 3 | 23 | 0x10 | hdcdma/disk3 |
-| 4 | 25 | 0x80 | hdca/disk2 |
+| /SD_CLK | 2 | P6-7 | T11 (F_V0) |
+| /SD_DO (MISO) | 4 | P6-1 | N12 (P65_DIR) |
+| /SD_DI (MOSI) | 6 | P6-9 | T10 (F_V1) |
+| /SD_CS | 8 | P11-10 | P16 |
 
-IDE (0x20) and SCSI (0x40) are tied off.  Leave only position 4 off
-for the HDCA boot; all four on enters the monitor.
+Do **not** fit the P63 F_V0/F_V1 straps: P6-7/9 are those module pins.
+U13 (P65) stays disabled, so its DIR pin on P6-1 is harmless.  The
+SD_MISO input has a weak pull-up in the FPGA.  D9 (P7-18, K15) is the
+board-active heartbeat.
+
+## Switch register and diagnostic selector
+
+The MPZ80 switch register is the memory byte at **0x402 in supervisor
+mode** (six defined bits, 7–2):
+
+| bit | value | class |
+|---|---|---|
+| 7 | 0x80 | hdca/disk2 |
+| 6 | 0x40 | scsi |
+| 5 | 0x20 | ide |
+| 4 | 0x10 | hdcdma/disk3 |
+| 3 | 0x08 | floppy (DJ-DMA/Disk 1) |
+| 2 | 0x04 | multiuser after the idle timeout |
+| 1–0 | — | unused |
+
+The eight-position boot DIP (**SW3**) is on the P19 data bus through
+a 74LS245 (**U4**).  SW3's common is GND; positions 1-8 drive U4
+A1-A8, pulled to 5 V by **RN2** (10k x8).  U4: DIR (1) tied 5 V,
+/OE (19) is **DIP_OE_n on P7-18 (K15)**, B1-B8 (18-11) drive P19
+D0-D7.  **R2** (10k) pulls /OE to 3.3 V so the buffer stays off while
+the FPGA configures.  Position 1 = bit 0 ... position 8 = bit 7; a
+switch ON reads 0 and OFF reads 1, so bits 2-7 are the monitor's
+0x04/0x08/0x10/0x20/0x40/0x80.  The FPGA holds the CPU, enables U4,
+waits for the RTC bridge to be idle, samples P19 through U15, and
+latches the byte as the MPZ80 switch register.  The DIP is read at
+reset; change it and reset to reboot with a different class.
+
+The FPGA board's four-position **SW2** (P5-19/21/23/25) is not the boot
+switch; it is the binary-encoded **diagnostic selector** for the LED
+bar.  It is FPGA-side only: the CPU/Micronix sees the 0x402 strap,
+never SW2.  ON = 1; all four ON = F = the console.  It selects the
+source once the first task register is written:
+
+| code | bar shows |
+|---|---|
+| F | console: the last 2651 transmit byte (status byte until the first character) |
+| E | the task register (low nibble = task, 0 = supervisor; high nibble = bank) |
+| D | console |
+| C | the last trap status |
+| B | console |
+| A | CPU bus state (m1/mreq/iorq/rd/wr/rfsh/halt/busak, asserted = lit) |
+| 9 | A23–A16 (the bank) |
+| 8 | lamp test, 0xAA |
+| 7 | console |
+| 6 | the trap address register |
+| 5 | the last console receive byte |
+| 4 | interrupt state |
+| 3 | the MPZ80 switch register as the monitor reads it |
+| 2 | the raw SW2 pins (ON = lit) |
+| 1 | SD state |
+| 0 | all LEDs on |
+
+Before the first task register write the bar shows the monitor's
+status byte (01 maps, 02 copy loop, 03 console probe, 04 SS1 probe,
+05 SS1 console, 06 RAM test, 07 RAM passed, 08 PIC init, 09 PIC done,
+0D Wunderbus console, EE no RAM).  The bar is active low; a 1 in the
+value lights its LED.
+
+The buzzer (SP1/Q1 on P5-2) plays a constant 200 ms tone on every task
+register write, pitched by the task nibble: 16 chromatic tones, C4–D#5.
+Remove **JP15** to silence it.  (An active self-drive buzzer will gate
+its own frequency instead of following the pitch; a passive
+speaker/piezo plays the 16 tones.)
 
 ## S-100 DMA-in bodges
 
 A DMA master needs three changes the bare board does not provide;
 the point-to-point is `proto-netlist.md` section 10:
 
-- Fit the **P21/K2 2-4 jumper** (P21-2 /DIRECTION ↔ P21-4
+- Fit the **P21 2-4 jumper** (P21-2 /DIRECTION ↔ P21-4
   /F_DIRECTION_SET) so the FPGA drives the board direction.
-- Wire **P5-2** to the **/pHLDA** net (P13-26, or the board's
-  R1-1/JP2-1).  The FPGA is the permanent master; pHLDA is
-  **active high**, push-pull, and no one else drives it.
+- **Lift U11 pin 3** (its A-side pHLDA readback output) and use the
+  freed `/F_pHLDA` trace at **P7-10 (ball T15)** as the pHLDA drive.
+  **Remove the board's R1** (150 Ω) so U11's input and C12 are off the
+  bus.  Wire the lifted pad to **U17 pin 9 (A8)** — U17's unused
+  eighth channel, already enabled A→B — and **U17 pin 11 (B8)** to
+  **JP2 pin 1**, the /pHLDA net at the edge connector.  Add a
+  **10 kΩ pull-down** on U17 pin 9.  Do **not** fit the JP2 jumper
+  (its other side is the RR9 pull-up).  pHLDA is active high; the
+  FPGA is the permanent master and drives it at all times, so there is
+  no readback and no other driver.
+- U17 is 3.3 V: its B side drives the board's "5 V side" at 3.3 V like
+  every other `/5V_*` signal, which the TTL receivers accept.
 - Wire **P5-31** (the spare) to **/DIRECTION** (P21-2) so the RTL's
   `dir_ok` can see the flip.
+
+**P5-2 is the buzzer** (ball D11, JP15 → Q1), not a spare: the
+firmware-driven BUZZER output uses it.  Do not wire it to pHLDA.
 
 ## Routing notes
 
 - The A0–A15 and D0–D7 bundles are short (P15/P16/P19 are at x 163–171,
   beside the sockets).  Keep them tight to the board.
 - The A16–A18 and /OE run to **P11** (x 48–64, y 34–42), the /WE,
-  chip selects, the four boot-DIP lines and the RTC's four controls to
-  **P5** (x 44–75, y 106–110), and the CP2102N's TXD/RXD to **P6**
-  (x 33–64, y 46–50).  These are 150–220 mm flying wires across the module and
-  buffer area; install each as a taped bundle with its
-  own ground return, and keep the 6 MHz bus timing in mind.  This is
-  the one place the V1.1's header placement, not the FPGA, sets the
-  limit.
+  chip selects and the RTC's four controls to **P5** (x 44–75,
+  y 106–110), and the CP2102N's TXD/RXD to **P6** (x 33–64, y 46–50).
+  These are 150–220 mm flying wires across the module and buffer area;
+  install each as a taped bundle with its own ground return, and keep
+  the 6 MHz bus timing in mind.  This is the one place the V1.1's
+  header placement, not the FPGA, sets the limit.
 - Do not route the 5 V SRAM data pins anywhere except P19 (U15's B
   side, 5 V tolerant).  The raw 3.3 V header pins (P5/P6/P11) are 3.3 V
   only.
@@ -254,8 +329,12 @@ the point-to-point is `proto-netlist.md` section 10:
 | 1 | CP2102N | Adafruit CP2102N Friend (PID 5335) |
 | 1 | U3 | 24-pin DIP socket, 15.24 mm rows |
 | 1 | U3 | nwX287 module (BQ3285ES, CR1220/CR1225 cell) |
-| 1 | SW1 | 4-position DIP switch, 2.54 mm |
 | 1 | R1 | 10 kΩ resistor |
+| 1 | — | 10 kΩ resistor (U17-9 pHLDA pull-down) |
+| 1 | U4 | 74LS245 octal buffer (boot DIP onto P19) |
+| 1 | SW3 | 8-position DIP switch |
+| 1 | RN2 | 10 kΩ ×8 bussed SIP-9 |
+| 1 | R2 | 10 kΩ resistor (U4 /OE pull-up to 3.3 V) |
 | 4 | C1, C2, C3, C6 | 0.1 µF ceramic |
 | 1 | C4 | 10 µF |
 | — | — | 5 V/3.3 V/GND hookup wire and ground returns |

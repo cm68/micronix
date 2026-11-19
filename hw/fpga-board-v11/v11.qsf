@@ -103,7 +103,6 @@ set_location_assignment PIN_T12 -to F_XRDY
 set_location_assignment PIN_T13 -to F_RDY
 set_location_assignment PIN_T14 -to F_INT_n
 set_location_assignment PIN_N15 -to F_HOLD_n
-set_location_assignment PIN_T15 -to F_pHLDA
 set_location_assignment PIN_N5  -to F_S100_PHI
 set_location_assignment PIN_L15 -to F_TMAx
 set_location_assignment PIN_L13 -to F_SIXTN_n
@@ -120,8 +119,9 @@ set_location_assignment PIN_G16 -to F_DIRECTION_SET
 set_location_assignment PIN_P6  -to F_FPGA_MASTER_OE_n
 set_location_assignment PIN_N16 -to F_FPGA_PHI
 
-# --- HOLD/HLDA bodge: pHLDA on P5-2, direction readback on P5-31 ---
-set_location_assignment PIN_D11 -to PHLDA
+# --- HOLD/HLDA bodge: pHLDA out on T15 (P7-10, U11-3 lifted),
+# --- direction readback on P5-31 (ball A7) ---
+set_location_assignment PIN_T15 -to PHLDA
 set_location_assignment PIN_A7 -to F_DIRECTION
 
 # --- local SRAM (proto area) ---
@@ -168,11 +168,28 @@ set_location_assignment PIN_T3  -to "P19_D[7]"
 set_location_assignment PIN_R8 -to UART_RX
 set_location_assignment PIN_R9 -to UART_TX
 
-# --- microSD (P6 jumpers) ---
-set_location_assignment PIN_R5 -to SD_CLK
-set_location_assignment PIN_R4 -to SD_MOSI
-set_location_assignment PIN_R3 -to SD_MISO
-set_location_assignment PIN_M9 -to SD_CS_n
+# --- debug LED bar D1-D8 on F_BAR0-7 (P6 18/20/22/24/26/28/30/32), active low ---
+set_location_assignment PIN_R5 -to "F_BAR[0]"
+set_location_assignment PIN_R4 -to "F_BAR[1]"
+set_location_assignment PIN_R3 -to "F_BAR[2]"
+set_location_assignment PIN_M9 -to "F_BAR[3]"
+set_location_assignment PIN_K9 -to "F_BAR[4]"
+set_location_assignment PIN_L8 -to "F_BAR[5]"
+set_location_assignment PIN_M7 -to "F_BAR[6]"
+set_location_assignment PIN_M6 -to "F_BAR[7]"
+
+# --- debug buzzer (P5-2, fit JP15) and D9 board-active heartbeat ---
+set_location_assignment PIN_D11 -to BUZZER
+set_location_assignment PIN_K15 -to DIP_OE_n
+
+# --- microSD, moved off the LED bar ---
+# P6-2/4/6/8 are the adaptor nets; jumper them to P6-7 (CLK), P6-1 (DO),
+# P6-9 (DI) and P11-10 (CS).  Do not fit the P63 F_V0/F_V1 straps.
+set_location_assignment PIN_T11 -to SD_CLK
+set_location_assignment PIN_N12 -to SD_MISO
+set_location_assignment PIN_T10 -to SD_MOSI
+set_location_assignment PIN_P16 -to SD_CS_n
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to SD_MISO
 
 # --- nwX287 RTC controls on the free P65/P17 balls ---
 set_location_assignment PIN_L7 -to RTC_AS_n

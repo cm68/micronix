@@ -39,7 +39,6 @@ module v11_top (
     input  wire        F_RDY,
     input  wire        F_INT_n,
     input  wire        F_HOLD_n,
-    input  wire        F_pHLDA,
     input  wire        F_S100_PHI,
     input  wire        F_TMAx,
     input  wire        F_SIXTN_n,
@@ -79,6 +78,11 @@ module v11_top (
     output wire        SD_MOSI,
     input  wire        SD_MISO,
     output wire        SD_CS_n,
+
+    output wire [7:0]  F_BAR,          // D1-D8, visible debug bar
+    output wire        BUZZER,         // P5-2 / JP15, active low
+    output wire        DIP_OE_n,       // K15/D9: DIP buffer /OE, active low
+
     output wire        RTC_AS_n,
     output wire        RTC_DS_n,
     output wire        RTC_RW,
@@ -122,6 +126,7 @@ module v11_top (
     wire [7:0]  sram_q;
     wire        mio_inta;
     wire [7:0]  switches;
+    wire [7:0]  dbg_taskreg, dbg_trapstat, dbg_trapreg;
     wire        int_n, int_req;
     wire        im0_read_sel, im0_write_sel, im0_extra;
     wire [7:0]  im0_read_byte, im0_write_byte;
@@ -231,7 +236,9 @@ module v11_top (
         .bus_iorq(bus_iorq), .bus_m1(bus_m1), .bus_inta(bus_inta),
         .bus_do(bus_do),
         .int_n(int_n), .switches(switches),
-        .t80_int_n(t80_int_n), .t80_nmi_n(t80_nmi_n));
+        .t80_int_n(t80_int_n), .t80_nmi_n(t80_nmi_n),
+        .taskreg_o(dbg_taskreg), .trapstat_o(dbg_trapstat),
+        .trapreg_o(dbg_trapreg));
 
     ram1k u_local (
         .address(ram_addr), .clock(clk4), .data(ram_dout),
@@ -260,7 +267,45 @@ module v11_top (
     // IDE (020h) and SCSI (040h) are tied off.  A boot class is
     // enabled with its DIP position OFF; all four on selects the
     // monitor.  See mon500.s's switch equates.
-    assign switches = {~SW[3], 1'b1, 1'b1, ~SW[2], ~SW[1], ~SW[0], 2'b11};
+    // The MPZ80 switch register: 0x402 in supervisor mode, six defined
+    // bits (7..2) standing for the CPU board's DIP switch.  The FPGA
+    // board's SW2 is the 0-F diagnostic selector, so the emulated DIP
+    // is a build-time strap:
+    //   bit 7  0x80  hdca/disk2
+    //   bit 6  0x40  scsi
+    //   bit 5  0x20  ide
+    //   bit 4  0x10  hdcdma/disk3
+    //   bit 3  0x08  floppy
+    //   bit 2  0x04  multiuser
+    // Default 6'b000000: no boot, the monitor.  Set 6'b100000 for the
+    // HDCA boot, 6'b001000 floppy, 6'b010000 hdcdma, 6'b000001
+    // multiuser.
+    // The physical 8-position boot DIP sits on the P19 data bus through
+    // a 74LS245 (U4).  The FPGA drives U4's /OE on K15, waits for the
+    // RTC bridge to be idle, and samples the bus through U15 before the
+    // CPU is released.  The sampled byte is the MPZ80 switch register
+    // (a switch on reads clear).  The two low bits are unused.
+    reg [3:0]  dip_cnt;
+    reg [7:0]  dip_val;
+    reg        dip_done;
+    always @(posedge clk4) begin
+        if (!reset_n) begin
+            dip_cnt  <= 4'd0;
+            dip_val  <= 8'hFF;
+            dip_done <= 1'b0;
+        end else if (!dip_done) begin
+            if (rtc_busy)
+                dip_cnt <= 4'd0;
+            else if (dip_cnt != 4'hF)
+                dip_cnt <= dip_cnt + 4'd1;
+            else begin
+                dip_val  <= sram_q;
+                dip_done <= 1'b1;
+            end
+        end
+    end
+    assign DIP_OE_n = dip_done ? 1'b1 : 1'b0;
+    assign switches = ~dip_val;
 
     // ---------------------------------------------------------------
     // local 1 MB SRAM
@@ -311,8 +356,9 @@ module v11_top (
 
     // The RTC bridge holds the CPU for its shared-bus cycle.
     assign cpu_wait_n = rtc_busy ? 1'b0 :
-                        ((local_sel || trap_win || mem_sel || ext_sel ||
-                          !bus_enable) ? 1'b1 : (ready || timeout));
+                        (!dip_done ? 1'b0 :
+                         ((local_sel || trap_win || mem_sel || ext_sel ||
+                           !bus_enable) ? 1'b1 : (ready || timeout)));
 
     always @(posedge clk4) begin
         if (!reset_n)
@@ -536,6 +582,145 @@ module v11_top (
         .is_receiving(), .is_transmitting(ss1_tx_busy),
         .recv_error(), .data_ready(ss1_rx_valid),
         .data_read(ss1_rx_ack));
+
+    // ---------------------------------------------------------------
+    // Debug: the LED bar, the buzzer and the switch register
+    // ---------------------------------------------------------------
+    // F_BAR0-7 are D1-D8 (anodes to 3.3 V through RR1), so the bar is
+    // active low; the values below are positive logic (a 1 lights an
+    // LED).  Before the first task register write the bar shows the
+    // monitor's status byte.  At that write the bar becomes the source
+    // the board's SW2 diagnostic selector picks.  The MPZ80 switch
+    // register is the separate 0x402 strap above.
+    //
+    // The monitor writes its status to the FPU hole of the local page,
+    // 0C00h, which is local to task 0 from anywhere in the 64K and
+    // never makes an S-100 cycle.  The task register decode is the
+    // sequencer's: lsel 2, a[1:0] = 2.
+    wire dbg_wr = local_sel && (wr_n == 1'b0) && (cpu_a[11:0] == 12'hC00);
+    wire tsk_wr = local_sel && (wr_n == 1'b0) &&
+                  (cpu_a[11:9] == 3'd2) && (cpu_a[1:0] == 2'd2);
+
+    reg  [7:0] dbg_status;
+    reg  [7:0] dbg_char;
+    reg        dbg_char_mode;     // 1 after the first task register write
+    reg        dbg_char_seen;     // 1 after the first console character
+
+    always @(posedge clk4) begin
+        if (!reset_n) begin
+            dbg_status    <= 8'hA5;   // FPGA configured, CPU not yet running
+            dbg_char      <= 8'h00;
+            dbg_char_mode <= 1'b0;
+            dbg_char_seen <= 1'b0;
+        end else begin
+            if (dbg_wr)
+                dbg_status <= cpu_do;
+            if (ss1_tx_stb) begin
+                dbg_char      <= ss1_tx_data;
+                dbg_char_seen <= 1'b1;
+            end
+            if (tsk_wr)
+                dbg_char_mode <= 1'b1;
+        end
+    end
+
+    // Display sources.  sel is the on-board SW2 diagnostic selector
+    // with ON = 1, so all four ON is F.
+    wire [3:0] dbg_sel = ~SW[3:0];
+    wire [7:0] dbg_auto = dbg_char_seen ? dbg_char : dbg_status;
+    wire [7:0] dbg_bus  = {~m1_n, ~mreq_n, ~iorq_n, ~rd_n,
+                           ~wr_n, ~rfsh_n, ~halt_n, ~busak_n};
+    wire [7:0] dbg_int  = {ss1_int_req, ss1_timer, ss1_uart_tx_irq,
+                           ss1_uart_rx_irq, hdca_int_op, hdca_int_seek,
+                           trap_win, 1'b1};
+    wire [7:0] dbg_sd   = {sd_busy50, sd_err50, spi_sd_cs, 5'b0};
+
+    reg [7:0] dbg_src;
+    always @* begin
+        case (dbg_sel)
+            4'hF: dbg_src = dbg_auto;      // console / status
+            4'hE: dbg_src = dbg_taskreg;   // task + bank
+            4'hD: dbg_src = dbg_auto;      // floppy boot pattern
+            4'hC: dbg_src = dbg_trapstat;  // last trap type
+            4'hB: dbg_src = dbg_auto;      // hdcdma boot pattern
+            4'hA: dbg_src = dbg_bus;       // CPU bus state
+            4'h9: dbg_src = phys_addr[23:16];
+            4'h8: dbg_src = 8'hAA;         // lamp test
+            4'h7: dbg_src = dbg_auto;      // hdca boot pattern
+            4'h6: dbg_src = dbg_trapreg;   // trap address
+            4'h5: dbg_src = ss1_rx_data;   // last console receive byte
+            4'h4: dbg_src = dbg_int;       // interrupt state
+            4'h3: dbg_src = ~switches;        // MPZ80 switch register
+            4'h2: dbg_src = {4'b0, ~SW[3:0]}; // raw DIPs, ON = 1
+            4'h1: dbg_src = dbg_sd;        // SD state
+            default: dbg_src = 8'h00;      // all LEDs on
+        endcase
+    end
+
+    wire [7:0] dbg_disp = dbg_char_mode ? dbg_src : dbg_status;
+    assign F_BAR = ~dbg_disp;
+
+    // The buzzer plays a 200 ms tone on every task register write.  It
+    // is not switch-conditioned: pull JP15 to silence it.  The tone is
+    // chosen by the task nibble of the value written, so the sixteen
+    // tasks get sixteen pitches (C4..D#5 chromatic), constant duration.
+    reg [13:0] tone_div;
+    reg        tone_phase;
+    reg [19:0] tone_len;
+    reg        tone_active;
+    reg [13:0] tone_half;
+
+    function [13:0] half_period;
+        input [3:0] n;
+        begin
+            case (n)
+                4'd0:  half_period = 14'd7645;  // 261.6 Hz
+                4'd1:  half_period = 14'd7216;  // 277.2
+                4'd2:  half_period = 14'd6812;  // 293.7
+                4'd3:  half_period = 14'd6430;  // 311.1
+                4'd4:  half_period = 14'd6070;  // 329.6
+                4'd5:  half_period = 14'd5729;  // 349.2
+                4'd6:  half_period = 14'd5408;  // 370.0
+                4'd7:  half_period = 14'd5104;  // 392.0
+                4'd8:  half_period = 14'd4818;  // 415.3
+                4'd9:  half_period = 14'd4547;  // 440.0
+                4'd10: half_period = 14'd4292;  // 466.2
+                4'd11: half_period = 14'd4051;  // 493.9
+                4'd12: half_period = 14'd3824;  // 523.3
+                4'd13: half_period = 14'd3609;  // 554.4
+                4'd14: half_period = 14'd3407;  // 587.3
+                default: half_period = 14'd3216; // 622.3
+            endcase
+        end
+    endfunction
+
+    always @(posedge clk4) begin
+        if (!reset_n) begin
+            tone_div    <= 14'd0;
+            tone_phase  <= 1'b0;
+            tone_len    <= 20'd0;
+            tone_active <= 1'b0;
+            tone_half   <= 14'd0;
+        end else if (tsk_wr) begin
+            tone_half   <= half_period(cpu_do[3:0]);
+            tone_div    <= 14'd0;
+            tone_phase  <= 1'b0;
+            tone_len    <= 20'd800000;   // 200 ms at 4 MHz
+            tone_active <= 1'b1;
+        end else if (tone_active) begin
+            if (tone_div >= tone_half - 14'd1) begin
+                tone_div   <= 14'd0;
+                tone_phase <= ~tone_phase;
+            end else
+                tone_div <= tone_div + 14'd1;
+            if (tone_len == 20'd0)
+                tone_active <= 1'b0;
+            else
+                tone_len <= tone_len - 20'd1;
+        end
+    end
+    assign BUZZER = ~(tone_active & tone_phase);   // active low into Q1
+
 
     // ---------------------------------------------------------------
     // interrupts and IM0

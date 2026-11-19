@@ -26,9 +26,9 @@ cycle.  See `stand/roms/mon500.s` and `l1boot.s`.
 
 The selector's boot policy uses the software-defined switch bits:
 0x04 multiuser, 0x08 floppy, 0x10 hdcdma/disk3, 0x20 ide, 0x40 scsi,
-0x80 hdca/disk2.  The board exposes four on the boot DIP (SW1-SW4):
-multiuser, floppy, hdcdma/disk3 and hdca/disk2; IDE and SCSI are tied
-off.  The HDCA boot is the one this machine uses.
+0x80 hdca/disk2.  They are the six bits of the 0x402 switch register,
+which the FPGA straps with `BOOT_DIP`; the default is no boot (the
+monitor).  The HDCA boot is the one this machine uses.
 
 The machine is the **System Support 1**: a properly CAS-cascaded pair
 of 8259s at 0x70-0x73 (master IR0-6 = VI0-6 and IR7 = the slave;
@@ -81,23 +81,29 @@ headers, not the package.  The S-100 interface uses the board's own `74LVC245` b
 - `F_A0-23` through U5/U6/U7, `F_D0-7` out through U4, `F_D8-15` in
   through U3, control through U20, status through U14;
 - `F_DATA_HIGH_DIR = 0` (U3 reads the bus), `F_DATA_LOW_DIR = 1` (U4
-  drives the bus), `F_DIRECTION_SET = 1` with the P21/K2 2-4 jumper
+  drives the bus), `F_DIRECTION_SET = 1` with the P21 2-4 jumper
   fitted (master), `F_FPGA_MASTER_OE_n = 0`;
 - `F_sINTA`, `F_S100_PHI`, `F_TMAx`, `F_SIXTN_n` are inputs on this
-  board (U11 is a fixed B-to-A buffer).  pHLDA is an input too (U11
-  reads it), so the grant is driven from the **P5-2 header pin** as the
-  permanent master's active-high pHLDA, and the board's /DIRECTION is
-  read back on **P5-31** (the spare); the P21/K2 2-4 jumper lets the
-  FPGA flip the board to slave.  See `../proto-netlist.md` section 10
-  for the three bodges.
+  board (U11 is a fixed B-to-A buffer).  pHLDA is now an **output**:
+  lift U11 pin 3, remove the board's R1, drive the freed `/F_pHLDA`
+  trace from **T15 (P7-10)**, and use **U17's unused channel (pin 9
+  A8 → pin 11 B8)** to **JP2-1**, the /pHLDA edge net (no JP2 jumper).
+  There is no pHLDA readback; the FPGA is the permanent master and
+  always drives it.  The board's
+  /DIRECTION is read back on **P5-31** (the spare); the P21 2-4 jumper
+  lets the FPGA flip the board to slave.  See `../proto-netlist.md`
+  section 10 for the three bodges.  P5-2 is the buzzer.
 
 The prototype-area memory uses P15/P16 (addresses), P19 (data, through
 U15) and the 2mm header pins on P11/P5/P6; see `../README.md` for the
 wiring.
 
-- SD: `SD_CLK`/`SD_MOSI`/`SD_MISO` are F_BAR0/1/2 and `SD_CS_n` is
-  F_BAR3.  The microSD adaptor's nets are on P6 pins 2/4/6/8, so jumper
-  P6-2..8 to P6-18/20/22/24.
+- SD: `SD_CLK`/`SD_MISO`/`SD_MOSI`/`SD_CS_n` no longer use the LED
+  bar.  The adaptor's nets are on P6 pins 2/4/6/8; jumper P6-2 → P6-7
+  (T11), P6-4 → P6-1 (N12), P6-6 → P6-9 (T10) and P6-8 → P11-10
+  (P16).  Do not fit the P63 F_V0/F_V1 straps.  pHLDA is the T15
+  (P7-10) output through the lifted U11-3 pad and U17's spare channel
+  to JP2-1; R1 is out and JP2 is not fitted.
 - Console: the CP2102N Friend's TXD/RXD to P6-12 (R8) / P6-10 (R9); the 2651 is
   the only front end.
 - nwX287 RTC: the 24-pin module's AD0-AD7 share the SRAM data nets
@@ -108,23 +114,63 @@ wiring.
 - VI0-VI7: P12 pins 1-8 (the U32 group).  The SS1 pair uses all eight;
   the HDCA interrupt is ORed onto VI0 internally.
 
-## Switches and boot
+## Switch register and diagnostic selector
 
-SW1-SW4 (P5-19/21/23/25) are the boot DIP.  The MPZ80 register is
-negated - a switch that is on reads as a clear bit - so a boot class is
-enabled with its position **off**:
+The MPZ80 switch register is the memory byte at **0x402 in supervisor
+mode**, six defined bits (7-2):
 
-| DIP | register bit | boot class |
+| bit | value | boot class |
 |---|---|---|
-| SW1 | 0x04 | multiuser after the single-user idle timeout |
-| SW2 | 0x08 | floppy (DJ-DMA/Disk 1) |
-| SW3 | 0x10 | hdcdma/disk3 |
-| SW4 | 0x80 | hdca/disk2 |
+| 7 | 0x80 | hdca/disk2 |
+| 6 | 0x40 | scsi |
+| 5 | 0x20 | ide |
+| 4 | 0x10 | hdcdma/disk3 |
+| 3 | 0x08 | floppy (DJ-DMA/Disk 1) |
+| 2 | 0x04 | multiuser after the single-user idle timeout |
 
-IDE (0x20) and SCSI (0x40) are tied off.  Leave only SW4 off for the
-HDCA boot; all four on reads a zero register and mon5.0 enters the
-monitor.  The pins have weak pull-ups.  The F_V0/F_V1 straps are not
-part of this design.
+The eight-position boot DIP (**SW3**) is on the P19 data bus through
+a 74LS245 (**U4**).  SW3's common is GND; positions 1-8 drive U4
+A1-A8, pulled to 5 V by **RN2** (10k x8).  U4: DIR (1) tied 5 V,
+/OE (19) is **DIP_OE_n on P7-18 (K15)**, B1-B8 (18-11) drive P19
+D0-D7.  **R2** (10k) pulls /OE to 3.3 V so the buffer stays off while
+the FPGA configures.  Position 1 = bit 0 ... position 8 = bit 7; a
+switch ON reads 0 and OFF reads 1, so bits 2-7 are the monitor's
+0x04/0x08/0x10/0x20/0x40/0x80.  The FPGA holds the CPU, enables U4,
+waits for the RTC bridge to be idle, samples P19 through U15, and
+latches the byte as the MPZ80 switch register.  The DIP is read at
+reset; change it and reset to reboot with a different class.
+
+The FPGA board's four-position **SW2** (P5-19/21/23/25) is not the
+boot switch; it is the binary-encoded diagnostic selector for the LED
+bar.  It is FPGA-side only: the CPU/Micronix sees the 0x402 strap,
+never SW2.  ON = 1; all four ON = F = the console.  Once the first task
+register is written it selects the source:
+
+| code | bar shows |
+|---|---|
+| F | console: the last 2651 transmit byte (status byte before the first) |
+| E | the task register (low nibble = task, 0 = supervisor; high = bank) |
+| D | console |
+| C | the last trap status |
+| B | console |
+| A | CPU bus state (m1/mreq/iorq/rd/wr/rfsh/halt/busak, asserted = lit) |
+| 9 | A23-A16 |
+| 8 | lamp test, 0xAA |
+| 7 | console |
+| 6 | the trap address register |
+| 5 | the last console receive byte |
+| 4 | interrupt state |
+| 3 | the MPZ80 switch register as the monitor reads it |
+| 2 | the raw SW2 pins (ON = lit) |
+| 1 | SD state |
+| 0 | all LEDs on |
+
+Before that write the bar shows the monitor's status byte: 01 maps,
+02 copy loop, 03 console probe, 04 SS1 probe, 05 SS1 console, 06 RAM
+test, 07 RAM passed, 08 PIC init, 09 PIC done, 0D Wunderbus console,
+EE no RAM.  The buzzer on P5-2 plays a constant 200 ms tone on every
+task register write, pitched by the task nibble (16 chromatic tones);
+remove JP15 to silence it.
 
 ## The disk image
 
@@ -144,18 +190,25 @@ write a prepared image to the card.
    no disk).  If not, check the module's 50 MHz oscillator, the board
    reset polarity and the console wiring.
 3. The board's reset must be released (`F_BOARD_RESET_n`).
-4. The selector's HDCA boot needs the SD jumpers and a card that
-   initialises; the SD engine starts at 390 kHz and switches to 2 MHz.
-5. LED bar: F_BAR0-3 carry the SD chip selects, so the bar flickers
-   with disk activity.  That is expected.
+4. The selector's HDCA boot needs the SD jumpers, a card that
+   initialises, `BOOT_DIP = 6'b100000` in `v11_top`, and JP15 removed
+   if the task-switch clicks are not wanted; the SD engine starts at
+   390 kHz and switches to 2 MHz.
+5. LED bar: 0xA5 at reset (the FPGA is configured).  The monitor then
+   walks the status codes 01-09 as it runs; all four SW2 positions on
+   leaves it on F, the console mirror, so the signon appears.  From
+   the first task register write the SW2 positions select the display
+   source (see above); D9 is the board-active heartbeat.  The buzzer
+   plays a 200 ms task-pitched tone on task register writes while JP15
+   is fitted.
 
 ## Resource use and known limits
 
-The design fits the EP4CE10 at **8,499 / 10,320 logic elements (82%)**,
-4,342 registers, 133 pins and 65,536 of 423,936 memory bits (15%).
+The design fits the EP4CE10 at **8,750 / 10,320 logic elements (85%)**,
+4,432 registers, 142 pins and 65,536 of 423,936 memory bits (15%).
 The T80 and the MPZ80 sequencer are most of it.  The exact-MPZ80 bank
 mode (`EXT_PTE_BANK = 0`), the block-ROM selector, the SS1-only device
-set and the nwX287 calendar are the current build; it leaves 1,821
+set and the nwX287 calendar are the current build; it leaves 1,570
 logic elements free.
 
 - Quartus reports "inferred latch" notes for `hdca.v`'s `psr`/`ssr`;
@@ -163,10 +216,11 @@ logic elements free.
   the clocked block.  Treat as a tool note, verify in simulation.
 - S-100 DMA-in is implemented but not hardware-verified: the FPGA
   tri-states the master drivers on BUSAK, drives pHLDA (active high)
-  from the P5-2 header pin, flips the board's /DIRECTION to slave
-  through P21/K2,
-  and serves the card's memory cycles from the local SRAM.  The three
-  bodges are in `../proto-netlist.md` section 10.
+  from **T15 (P7-10)** through the lifted U11-3 pad and **U17's spare
+  channel**, flips the board's /DIRECTION to slave through P21, and
+  serves the card's memory cycles from the local SRAM.  The three
+  bodges are in `../proto-netlist.md` section 10.  There is no pHLDA
+  readback; P5-2 is the buzzer.
 - The MSM5832 is a digit mirror of the nwX287 (DS1287): `ds1287` waits
   on UIP, reads the seven time registers (0x00/02/04/06/07/08/09) once
   a second, and sets register B's SET bit around a set-clock write

@@ -67,7 +67,12 @@ module mpz80_seq (
     input  wire        int_n,
     input  wire [7:0]  switches,
     output reg         t80_int_n,
-    output reg         t80_nmi_n
+    output reg         t80_nmi_n,
+
+    // debug: the LED display sources
+    output wire [7:0]  taskreg_o,
+    output wire [7:0]  trapstat_o,
+    output wire [7:0]  trapreg_o
 );
 
     // Common MPZ80 contract definitions.  The same names and values are
@@ -422,6 +427,12 @@ module mpz80_seq (
                 trapreg <= {a[15:12], trapreg[7:4]};
         end
     end
+
+    // debug: the current task register, the last trap type and the
+    // trap address, for the LED bar's display sources.
+    assign taskreg_o  = taskreg;
+    assign trapstat_o = trapstat;
+    assign trapreg_o  = trapreg;
 
 endmodule
 
