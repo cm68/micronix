@@ -63,7 +63,7 @@ module hdca (
                CMD_WRITESEC = 8'd5, CMD_WRITEHDR = 8'd7,
                CMD_RAMHDR = 8'd8;
 
-    reg [7:0]  control, func, psr, ssr, track;
+    reg [7:0]  func, psr, ssr, track;
     reg        step_d, indextoggle, rampage;
     reg [8:0]  ramptr;
     reg        wr_d, rd_d;
@@ -71,7 +71,6 @@ module hdca (
     reg [1:0]  hl_idx, hdr_idx;
     reg [31:0] op_lba;
     reg [5:0]  op_cmd;
-    reg        op_wr;
 
     wire do_wr = cs && !wr_n && !wr_d;
     wire do_rd = cs && !rd_n && !rd_d;
@@ -83,15 +82,16 @@ module hdca (
     wire [9:0] hdr_addr = 10'd512 + {8'b0, hdr_idx};
 
     assign buf_addr = hl_req ? hl_addr : (hdr_req ? hdr_addr : cpu_addr);
-    assign buf_din  = hdr_req ? hdr_byte(hdr_idx) : din;
+    assign buf_din  = hdr_req ? hdr_byte(hdr_idx, func) : din;
     assign buf_we   = cpu_data_w || (hdr_req && !hl_req);
     assign sd_rot   = 10'd2;
 
     function [7:0] hdr_byte;
         input [1:0] i;
+        input [7:0] f;
         begin
             case (i)
-                2'd0: hdr_byte = ((func & 8'hF0) >> 4) ^ 8'h0F;
+                2'd0: hdr_byte = ((f & 8'hF0) >> 4) ^ 8'h0F;
                 2'd1: hdr_byte = track;
                 2'd2: hdr_byte = 8'h01;
                 default: hdr_byte = 8'h00;
@@ -107,7 +107,6 @@ module hdca (
 
     always @(posedge clk or negedge reset_n) begin
         if (!reset_n) begin
-            control <= 8'h00;
             func <= 8'h00;
             track <= 8'h00;
             // The step line idles high (the driver writes FUNC_STEP as
@@ -128,7 +127,6 @@ module hdca (
             hl_idx <= 2'd0;
             op_lba <= 32'd0;
             op_cmd <= 6'd0;
-            op_wr <= 1'b0;
             hdr_req <= 1'b0;
             hdr_idx <= 2'd0;
             sd_start <= 1'b0;
@@ -136,8 +134,6 @@ module hdca (
             sd_lba <= 32'd0;
             dout <= 8'hFF;
         end else begin
-            psr <= psr;
-            ssr <= ssr;
             sd_start <= 1'b0;
             wr_d <= (cs && !wr_n);
             rd_d <= (cs && !rd_n);
@@ -145,7 +141,6 @@ module hdca (
             // ---------------- CPU writes ----------------
             if (do_wr) begin
                 case (addr)
-                2'd0: control <= din;
                 2'd1: begin
                     psr <= psr & ~PSR_OPDONE;
                     int_opdone <= 1'b0;
@@ -166,7 +161,6 @@ module hdca (
                         hl_req <= 1'b1;
                         hl_idx <= 2'd0;
                         op_cmd <= (din == CMD_WRITESEC) ? 6'd24 : 6'd17;
-                        op_wr <= (din == CMD_WRITESEC);
                     end
                     default: ;
                     endcase

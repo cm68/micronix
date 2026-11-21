@@ -27,7 +27,6 @@ module i8253 (
     output wire        out2
 );
 
-    reg [1:0]  sel;
     reg [7:0]  ctrl [0:2];
     reg [15:0] cnt  [0:2];
     reg [15:0] lat  [0:2];
@@ -39,7 +38,6 @@ module i8253 (
     integer i;
     always @(posedge clk or negedge reset_n) begin
         if (!reset_n) begin
-            sel <= 2'd0;
             for (i = 0; i < 3; i = i + 1) begin
                 ctrl[i] <= 8'h00; cnt[i] <= 16'h0000;
                 lat[i] <= 16'h0000; init[i] <= 16'h0000;
@@ -50,7 +48,6 @@ module i8253 (
             dout <= dout;
             if (cs && !wr_n) begin
                 if (addr == 2'd3) begin
-                    sel <= din[7:6];
                     ctrl[din[7:6]] <= din;
                     case (din[5:4])
                     2'd0: begin             // counter latch

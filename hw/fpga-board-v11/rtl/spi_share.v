@@ -54,9 +54,8 @@ module spi_share (
     reg [4:0]  left;                // bits still to shift
     reg [7:0]  halfcnt;
     reg [7:0]  half;                // half-period in clk
-    reg        cs_rtc, cs_sd;
+    reg        cs_rtc;
 
-    wire use_sd = sd_cs | (sd_req & ~owner & ~cs_rtc);
     assign rtc_cs_n = ~cs_rtc;
     assign sd_cs_n  = ~sd_cs;
 
@@ -74,7 +73,6 @@ module spi_share (
             halfcnt <= 8'd0;
             half <= 8'd12;
             cs_rtc <= 1'b0;
-            cs_sd <= 1'b0;
             sclk <= 1'b0;
             mosi <= 1'b1;
         end else begin
@@ -85,7 +83,6 @@ module spi_share (
             S_IDLE: begin
                 sclk <= 1'b0;
                 cs_rtc <= 1'b0;
-                cs_sd <= 1'b0;
                 if (rtc_req && !sd_cs && !sd_req) begin
                     owner <= 1'b0;
                     cs_rtc <= 1'b1;
@@ -97,7 +94,6 @@ module spi_share (
                     state <= S_LOW;
                 end else if (sd_req) begin
                     owner <= 1'b1;
-                    cs_sd <= 1'b1;
                     tx <= {sd_tx, 8'h00};
                     left <= 5'd8;
                     half <= sd_slow ? 8'd64 : 8'd12;
@@ -139,7 +135,6 @@ module spi_share (
                 if (halfcnt == half - 8'd1) begin
                     halfcnt <= 8'd0;
                     cs_rtc <= 1'b0;
-                    cs_sd <= 1'b0;
                     if (owner == 1'b0) begin
                         rtc_rx <= rx;
                         rtc_done <= 1'b1;

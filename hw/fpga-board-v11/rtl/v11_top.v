@@ -103,7 +103,7 @@ module v11_top (
     wire tick2m;
 
     wire [15:0] cpu_a;
-    wire [7:0]  seq_di, cpu_di, cpu_do, seq_do;
+    wire [7:0]  seq_di, cpu_di, cpu_do;
     wire m1_n, mreq_n, iorq_n, rd_n, wr_n, rfsh_n, halt_n, busak_n;
     wire cpu_wait_n;
     wire t80_int_n, t80_nmi_n;
@@ -740,7 +740,6 @@ module v11_top (
         .inta_extra(im0_extra));
 
     assign cpu_di = im0_read_sel ? im0_read_byte : seq_di;
-    assign seq_do = im0_write_sel ? im0_write_byte : cpu_do;
 
     assign int_n = int_req ? 1'b0 : F_INT_n;
 

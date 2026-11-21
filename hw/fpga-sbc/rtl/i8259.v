@@ -42,11 +42,10 @@ module i8259 (
     output wire [7:0]  vec_low_o, vec_high_o
 );
 
-    reg [7:0] icw1, icw2, icw3, icw4;
-    reg [7:0] ocw2, ocw3;
+    reg [7:0] icw1, icw2;
+    reg [7:0] ocw3;
     reg [7:0] imr, irr, isr;
-    reg [2:0] priority;
-    reg       auto_eoi, rotate;
+    reg [2:0] prio;
     reg       poll_r;
     reg [2:0] state;                // 0 undef, 1 icw2, 2 icw3, 3 icw4, 4 ready
     reg [1:0] inta_state;
@@ -75,9 +74,9 @@ module i8259 (
         isr_best = 4'hF;
         isr_rank = 4'd8;
         for (i = 0; i < 8; i = i + 1) begin
-            if (isr[i] && (rank(i[2:0], priority) < isr_rank)) begin
+            if (isr[i] && (rank(i[2:0], prio) < isr_rank)) begin
                 isr_best = i[3:0];
-                isr_rank = rank(i[2:0], priority);
+                isr_rank = rank(i[2:0], prio);
             end
         end
 
@@ -85,10 +84,10 @@ module i8259 (
         bestrank = 4'd8;
         for (i = 0; i < 8; i = i + 1) begin
             if (irr[i] && !imr[i] &&
-                (rank(i[2:0], priority) < isr_rank) &&
-                (rank(i[2:0], priority) < bestrank)) begin
+                (rank(i[2:0], prio) < isr_rank) &&
+                (rank(i[2:0], prio) < bestrank)) begin
                 best = i[3:0];
-                bestrank = rank(i[2:0], priority);
+                bestrank = rank(i[2:0], prio);
             end
         end
         service_level = best;
@@ -124,11 +123,11 @@ module i8259 (
     // ---------------------------------------------------------------
     always @(posedge clk or negedge reset_n) begin
         if (!reset_n) begin
-            icw1 <= 8'h00; icw2 <= 8'h00; icw3 <= 8'h00; icw4 <= 8'h00;
-            ocw2 <= 8'h00; ocw3 <= 8'h00;
+            icw1 <= 8'h00; icw2 <= 8'h00;
+            ocw3 <= 8'h00;
             imr <= 8'h00; irr <= 8'h00; isr <= 8'h00;
-            priority <= 3'd0;
-            auto_eoi <= 1'b0; rotate <= 1'b0; poll_r <= 1'b0;
+            prio <= 3'd0;
+            poll_r <= 1'b0;
             state <= 3'd0; inta_state <= 2'd0;
             vec_low_l <= 8'h00; vec_high_l <= 8'h00;
             inta_byte <= 8'hFF;
@@ -150,21 +149,15 @@ module i8259 (
                         state <= 3'd1;
                         irr <= 8'h00;
                         isr <= 8'h00;
-                        priority <= 3'd0;
+                        prio <= 3'd0;
                         poll_r <= 1'b0;
-                        auto_eoi <= 1'b0;
-                        rotate <= 1'b0;
                     end else if (din[3]) begin        // OCW3
                         ocw3 <= din;
                         if (din[2])
                             poll_r <= 1'b1;
                     end else begin                    // OCW2
-                        ocw2 <= din;
                         case (din[7:5])
-                            3'b000: begin             // rotate clear
-                                auto_eoi <= 1'b0;
-                                rotate <= 1'b0;
-                            end
+                            3'b000: ;                 // rotate clear
                             3'b001: begin             // non-specific EOI
                                 if (isr_best != 4'hF)
                                     isr[isr_best] <= 1'b0;
@@ -175,19 +168,16 @@ module i8259 (
                             3'b101: begin             // non-specific EOI + rotate
                                 if (isr_best != 4'hF) begin
                                     isr[isr_best] <= 1'b0;
-                                    priority <= (isr_best[2:0] + 3'd1) & 3'd7;
+                                    prio <= (isr_best[2:0] + 3'd1) & 3'd7;
                                 end
                             end
                             3'b111: begin             // specific EOI + rotate
                                 isr[din[2:0]] <= 1'b0;
-                                priority <= (din[2:0] + 3'd1) & 3'd7;
+                                prio <= (din[2:0] + 3'd1) & 3'd7;
                             end
-                            3'b100: begin             // rotate set
-                                auto_eoi <= 1'b1;
-                                rotate <= 1'b1;
-                            end
+                            3'b100: ;                 // rotate set
                             3'b110: begin             // set priority
-                                priority <= (din[2:0] + 3'd1) & 3'd7;
+                                prio <= (din[2:0] + 3'd1) & 3'd7;
                             end
                             default: ;
                         endcase
@@ -204,11 +194,9 @@ module i8259 (
                                 state <= 3'd4;
                         end
                         3'd2: begin                    // ICW3
-                            icw3 <= din;
                             state <= icw1[0] ? 3'd3 : 3'd4;
                         end
                         3'd3: begin                    // ICW4
-                            icw4 <= din;
                             state <= 3'd4;
                         end
                         default:                       // IMR

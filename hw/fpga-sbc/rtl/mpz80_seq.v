@@ -153,7 +153,6 @@ module mpz80_seq (
     wire memwrite   = mem && (wr_n == 1'b0);
     wire io         = (iorq_n == 1'b0) && (rfsh_n == 1'b1);
     wire ioread     = io && (rd_n == 1'b0);
-    wire iowrite    = io && (wr_n == 1'b0);
     wire m1_fetch   = memread && m1;
     wire m1_fetch_p = m1_fetch && !m1_d;
     wire memread_p  = memread && !memread_d;
@@ -166,8 +165,8 @@ module mpz80_seq (
 
     wire       supervisor = (task_eff[3:0] == 4'd0);
     wire [3:0] task_sel   = task_eff[3:0];
-    wire       local      = supervisor && (a[15:12] == 4'h0);
-    wire       local_mem  = local && mem;
+    wire       lpage_sel  = supervisor && (a[15:12] == 4'h0);
+    wire       local_mem  = lpage_sel && mem;
 
     wire [7:0] map_raddr = {task_sel, a[15:12]};
     wire [7:0] seg       = map_seg[map_raddr];

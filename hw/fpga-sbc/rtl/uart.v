@@ -37,27 +37,27 @@ module uart(
 	 input  data_read
 	);
 
-//parameter CLOCK_DIVIDE = 1302; // clock rate (50Mhz) / (baud rate (9600) * 4)
-  parameter CLOCK_DIVIDE = 325;  // clock rate (50Mhz) / (baud rate (38400) * 4)
+//parameter [10:0] CLOCK_DIVIDE = 11'd1302; // clock rate (50Mhz) / (baud rate (9600) * 4)
+  parameter [10:0] CLOCK_DIVIDE = 11'd325;  // clock rate (50Mhz) / (baud rate (38400) * 4)
 
 // States for the receiving state machine.
 // These are just constants, not parameters to override.
-parameter RX_IDLE = 0;
-parameter RX_CHECK_START = 1;
-parameter RX_READ_BITS = 2;
-parameter RX_CHECK_STOP = 3;
-parameter RX_DELAY_RESTART = 4;
-parameter RX_ERROR = 5;
-parameter RX_RECEIVED = 6;
+parameter [2:0] RX_IDLE = 3'd0;
+parameter [2:0] RX_CHECK_START = 3'd1;
+parameter [2:0] RX_READ_BITS = 3'd2;
+parameter [2:0] RX_CHECK_STOP = 3'd3;
+parameter [2:0] RX_DELAY_RESTART = 3'd4;
+parameter [2:0] RX_ERROR = 3'd5;
+parameter [2:0] RX_RECEIVED = 3'd6;
 
-parameter FLAG_HIGH = 1;
-parameter FLAG_LOW = 0;
+parameter FLAG_HIGH = 1'b1;
+parameter FLAG_LOW = 1'b0;
 
 // States for the transmitting state machine.
 // Constants - do not override.
-parameter TX_IDLE = 0;
-parameter TX_SENDING = 1;
-parameter TX_DELAY_RESTART = 2;
+parameter [1:0] TX_IDLE = 2'd0;
+parameter [1:0] TX_SENDING = 2'd1;
+parameter [1:0] TX_DELAY_RESTART = 2'd2;
 
 reg [10:0] rx_clk_divider = CLOCK_DIVIDE;
 reg [10:0] tx_clk_divider = CLOCK_DIVIDE;
@@ -68,7 +68,6 @@ reg [3:0] rx_bits_remaining;
 reg [7:0] rx_data;
 
 reg  my_recv_state = 0;
-reg  my_data_read_state = 0;
 
 reg tx_out = 1'b1;
 reg [1:0] tx_state = TX_IDLE;
@@ -102,15 +101,15 @@ always @(posedge clk) begin
 	// reaches 0, 1/16 of the bit period has elapsed.
    // Countdown timers for the receiving and transmitting
 	// state machines are decremented.
-	rx_clk_divider = rx_clk_divider - 1;
+	rx_clk_divider = rx_clk_divider - 11'd1;
 	if (!rx_clk_divider) begin
 		rx_clk_divider = CLOCK_DIVIDE;
-		rx_countdown = rx_countdown - 1;
+		rx_countdown = rx_countdown - 6'd1;
 	end
-	tx_clk_divider = tx_clk_divider - 1;
+	tx_clk_divider = tx_clk_divider - 11'd1;
 	if (!tx_clk_divider) begin
 		tx_clk_divider = CLOCK_DIVIDE;
-		tx_countdown = tx_countdown - 1;
+		tx_countdown = tx_countdown - 6'd1;
 	end
 	
 	if (data_read) begin
@@ -127,7 +126,7 @@ always @(posedge clk) begin
 				// Wait half the period - should resume in the
 				// middle of this first pulse.
 				rx_clk_divider = CLOCK_DIVIDE;
-				rx_countdown = 2;
+				rx_countdown = 6'd2;
 				recv_state = RX_CHECK_START;
 			end
 		end
@@ -138,8 +137,8 @@ always @(posedge clk) begin
 					// Pulse still there - good
 					// Wait the bit period to resume half-way
 					// through the first bit.
-					rx_countdown = 4;
-					rx_bits_remaining = 8;
+					rx_countdown = 6'd4;
+					rx_bits_remaining = 4'd8;
 					recv_state = RX_READ_BITS;
 				end else begin
 					// Pulse lasted less than half the period -
@@ -154,8 +153,8 @@ always @(posedge clk) begin
 				// Read this bit in, wait for the next if we
 				// have more to get.
 				rx_data = {rx, rx_data[7:1]};
-				rx_countdown = 4;
-				rx_bits_remaining = rx_bits_remaining - 1;
+				rx_countdown = 6'd4;
+				rx_bits_remaining = rx_bits_remaining - 4'd1;
 				recv_state = rx_bits_remaining ? RX_READ_BITS : RX_CHECK_STOP;
 			end
 		end
@@ -180,7 +179,7 @@ always @(posedge clk) begin
 			// cycle while in this state and then waits
 			// 2 bit periods before accepting another
 			// transmission.
-			rx_countdown = 8;
+			rx_countdown = 6'd8;
 			recv_state = RX_DELAY_RESTART;
 		end
 		RX_RECEIVED: begin
@@ -206,24 +205,24 @@ always @(posedge clk) begin
 				// Send the initial, low pulse of 1 bit period
 				// to signal the start, followed by the data
 				tx_clk_divider = CLOCK_DIVIDE;
-				tx_countdown = 4;
+				tx_countdown = 6'd4;
 				tx_out = 0;
-				tx_bits_remaining = 8;
+				tx_bits_remaining = 4'd8;
 				tx_state = TX_SENDING;
 			end
 		end
 		TX_SENDING: begin
 			if (!tx_countdown) begin
 				if (tx_bits_remaining) begin
-					tx_bits_remaining = tx_bits_remaining - 1;
+					tx_bits_remaining = tx_bits_remaining - 4'd1;
 					tx_out = tx_data[0];
 					tx_data = {1'b0, tx_data[7:1]};
-					tx_countdown = 4;
+					tx_countdown = 6'd4;
 					tx_state = TX_SENDING;
 				end else begin
 					// Set delay to send out 2 stop bits.
 					tx_out = 1;
-					tx_countdown = 8;
+					tx_countdown = 6'd8;
 					tx_state = TX_DELAY_RESTART;
 				end
 			end
