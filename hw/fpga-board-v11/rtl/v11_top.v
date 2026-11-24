@@ -67,6 +67,7 @@ module v11_top (
     output wire        P17_OE_n,
     output wire        P12_OE_n,
     output wire        P65_OE_n,
+    output wire        P65_DIR,        // U13 direction; high = A->B
     output wire        P19_OE_n,
     output wire        P19_DIR,
     inout  wire [7:0]  P19_D,
@@ -82,6 +83,7 @@ module v11_top (
     output wire [7:0]  F_BAR,          // D1-D8, visible debug bar
     output wire        BUZZER,         // P5-2 / JP15, active low
     output wire        DIP_OE_n,       // K15/D9: DIP buffer /OE, active low
+    output wire [3:0]  MOD_LED,        // the CoreEP4CE10's own LEDs
 
     output wire        RTC_AS_n,
     output wire        RTC_DS_n,
@@ -333,7 +335,8 @@ module v11_top (
     assign P16_OE_n = 1'b0;
     assign P17_OE_n = 1'b1;     // U22 shares the /WE and /CE balls
     assign P12_OE_n = 1'b0;     // VI inputs through U32
-    assign P65_OE_n = 1'b1;     // U13 shares the P19/P17 balls
+    assign P65_OE_n = 1'b0;     // U13 buffered A16-A18 + /OE onto P65
+    assign P65_DIR  = 1'b1;     // A (module) -> B (P65 header)
     assign P19_OE_n = 1'b0;
 
     // ---------------------------------------------------------------
@@ -627,6 +630,11 @@ module v11_top (
     // Display sources.  sel is the on-board SW2 diagnostic selector
     // with ON = 1, so all four ON is F.
     wire [3:0] dbg_sel = ~SW[3:0];
+
+    // The module's own four LEDs show the SW2 setting, live.  The LED
+    // pins and the switch contacts are both active low, so the value
+    // displays directly: SW2 all on (F) lights all four.
+    assign MOD_LED = SW[3:0];
     wire [7:0] dbg_auto = dbg_char_seen ? dbg_char : dbg_status;
     wire [7:0] dbg_bus  = {~m1_n, ~mreq_n, ~iorq_n, ~rd_n,
                            ~wr_n, ~rfsh_n, ~halt_n, ~busak_n};

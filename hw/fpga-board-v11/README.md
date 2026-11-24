@@ -9,6 +9,7 @@ prototyping field (board coordinates x 175–270 mm, y 37–147 mm):
 | `proto-netlist.md` | **the point-to-point build netlist** (every wire) |
 | `draw_proto_layout.py` | the script that draws the layout (PIL; host-run) |
 | `README.md` | this file: power, placement, rules |
+| `FLASH.md` | programming the module's EPCS16 (the persistent image) |
 
 Header coordinates below are the pad bounding boxes in the V1.1a KiCad
 board; the proto holes are on a 2.54 mm grid, so place each part on the
@@ -78,11 +79,13 @@ is not a choice:
 | P19 pins 1–8 | U15 | bidirectional (DIR/OE from FPGA) | D0–D7 |
 | P12 pins 1–8 | U32 | in (DIR = GND) | VI0–VI7 |
 | P17 pins 1–4 / 5–8 | U22 | in (DIR = GND) | unused; see below |
-| P65 | U13 | bidirectional | unused (all duplicates) |
+| P65 | U13 | A→B (DIR high) | A16–A18, /OE (buffered) |
 
-The **P17/U22 and P65/U13 buffers stay disabled** — the FPGA holds
-`P17_OE_n` and `P65_OE_n` high.  Do not wire the P17 or P65 headers;
-the duplicate pins are used at P5/P6/P11/P19.
+**U22 (P17) stays disabled** — the FPGA holds `P17_OE_n` high; do not
+wire the P17 header.  **U13 (P65) is enabled as an A→B buffer** for
+A16–A18 and /OE: `P65_OE_n` (B12, P5-8) is low and `P65_DIR` (N12,
+P6-1) is high.  P65 pins 1–4 are the buffered outputs; pins 5–8 mirror
+D7–D4 and must be left unconnected.
 
 The eight P12 pins are therefore **inputs** and must not be assigned
 as outputs in the FPGA pin plan.  The P5 pins 16/27/29/31 are also
@@ -98,10 +101,10 @@ disabled.
 |---|---|---|
 | A0–A7 | P15 pins 1–8 | out |
 | A8–A15 | P16 pins 1–8 | out |
-| A16 | P11-2 | |
-| A17 | P11-4 | |
-| A18 | P11-6 | |
-| /OE | P11-8 | |
+| A16 | P65-1 | buffered by U13 |
+| A17 | P65-2 | |
+| A18 | P65-3 | |
+| /OE | P65-4 | |
 | /WE | P5-16 | |
 | /CE0 | P5-27 | RAM0 selected when A19 = 0 |
 | /CE1 | P5-29 | RAM1 selected when A19 = 1 |
@@ -177,35 +180,35 @@ the CPU while it owns the bus.
 | 24 VCC | P33-40 (5 V) | the module is a 5 V part |
 | 12, 16 VSS | P33-1 | |
 | 4–11 AD0–AD7 | RAM0 DQ0–DQ7 (pins 13,14,15,17,18,19,20,21) | the SRAM data nets |
-| 14 /AS | P5-17 | |
-| 17 /DS | P5-15 | |
-| 15 R/W | P5-13 | |
-| 13 /CS | P5-11 | |
+| 14 /AS | P11-2 | |
+| 17 /DS | P11-4 | |
+| 15 R/W | P11-6 | |
+| 13 /CS | P11-8 | |
 | 18 /RST | P33-40 (5 V) via 10 k | power-on reset; not FPGA-driven |
 | 1 MOT | P33-1 (GND) | Intel mode |
 | 19 INT, 23 SQW | — | not used |
 | 21 RCL, 22 EXTRAM | — | the nwX287 build cuts them; tie 22 low if fitted |
 
 Pins 2/3/20 carry the module's crystal and cell and are cut on the
-nwX287 build; leave them unconnected.  The four controls are also on
-P6 pins 31/29/27/25; use one header's instance.
+nwX287 build; leave them unconnected.  The four controls now come from
+the P11 even row (R12–R16); the former P5/P6 pins carry A16–A18 and
+/OE instead.
 
-## microSD (moved off the LED bar)
+## microSD (the board's own adaptor)
 
-The adaptor's nets are on **P6-2/4/6/8**.  F_BAR0–7 are now the debug
-bar, so the four adaptor nets move to spare module pins:
+The P20 adaptor's pins 4–7 are hard-wired on the board to P6-2/4/6/8,
+which are module balls:
 
-| adaptor net | P6 pin | to | module ball |
+| adaptor net | P20 pin | P6 pin | module ball |
 |---|---|---|---|
-| /SD_CLK | 2 | P6-7 | T11 (F_V0) |
-| /SD_DO (MISO) | 4 | P6-1 | N12 (P65_DIR) |
-| /SD_DI (MOSI) | 6 | P6-9 | T10 (F_V1) |
-| /SD_CS | 8 | P11-10 | P16 |
+| /SD_CLK | 4 | 2 | R10 |
+| /SD_DO (MISO) | 5 | 4 | P9 |
+| /SD_DI (MOSI) | 6 | 6 | P11 |
+| /SD_CS | 7 | 8 | R11 |
 
-Do **not** fit the P63 F_V0/F_V1 straps: P6-7/9 are those module pins.
-U13 (P65) stays disabled, so its DIR pin on P6-1 is harmless.  The
-SD_MISO input has a weak pull-up in the FPGA.  D9 (P7-18, K15) is the
-board-active heartbeat.
+No jumpers.  The P63 F_V0/F_V1 straps are not used by the SD and stay
+unfitted.  The SD_MISO input (P9) has a weak pull-up in the FPGA.
+D9 (P7-18, K15) is the board-active heartbeat.
 
 ## Switch register and diagnostic selector
 

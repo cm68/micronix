@@ -1,0 +1,45 @@
+set_global_assignment -name FAMILY "Cyclone IV E"
+set_global_assignment -name DEVICE EP4CE10F17C8
+set_global_assignment -name TOP_LEVEL_ENTITY selftest
+set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
+set_global_assignment -name NUM_PARALLEL_PROCESSORS 4
+set_global_assignment -name RESERVE_ALL_UNUSED_PINS "AS INPUT TRI-STATED"
+set_global_assignment -name RESERVE_ALL_UNUSED_PINS_NO_OUTPUT_GND "AS INPUT TRI-STATED"
+set_global_assignment -name SDC_FILE selftest.sdc
+
+set_global_assignment -name VERILOG_FILE selftest.v
+
+# 50 MHz module oscillator
+set_location_assignment PIN_E16 -to CLK_50
+
+# D1-D8, the board's LED bar, active low
+set_location_assignment PIN_R5 -to "F_BAR[0]"
+set_location_assignment PIN_R4 -to "F_BAR[1]"
+set_location_assignment PIN_R3 -to "F_BAR[2]"
+set_location_assignment PIN_M9 -to "F_BAR[3]"
+set_location_assignment PIN_K9 -to "F_BAR[4]"
+set_location_assignment PIN_L8 -to "F_BAR[5]"
+set_location_assignment PIN_M7 -to "F_BAR[6]"
+set_location_assignment PIN_M6 -to "F_BAR[7]"
+
+# buzzer, P5-2 through JP15 into Q1
+set_location_assignment PIN_D11 -to BUZZER
+
+# SW2, the FPGA-only diagnostic selector
+set_location_assignment PIN_G11 -to "SW[0]"
+set_location_assignment PIN_E8  -to "SW[1]"
+set_location_assignment PIN_D6  -to "SW[2]"
+set_location_assignment PIN_D5  -to "SW[3]"
+
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to "SW[0]"
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to "SW[1]"
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to "SW[2]"
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to "SW[3]"
+
+# the module's own four LEDs
+set_location_assignment PIN_D12 -to "MOD_LED[0]"
+set_location_assignment PIN_C11 -to "MOD_LED[1]"
+set_location_assignment PIN_B10 -to "MOD_LED[2]"
+set_location_assignment PIN_B7  -to "MOD_LED[3]"
+
+set_global_assignment -name LAST_QUARTUS_VERSION "22.1std.2 Lite Edition"

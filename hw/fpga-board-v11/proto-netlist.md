@@ -59,7 +59,8 @@ top edge and tap at each part.  P33-1 = GND, P33-2 = 3.3 V, P33-40 =
 ## 2. Address bus (RAM0 and RAM1 in parallel)
 
 A0–A7 come from P15 pins 1–8; A8–A15 from P16 pins 1–8; A16–A18 and
-/OE from P11.  Each segment is daisy-chained P15/P16/P11 → RAM0 → RAM1.
+/OE from P65 pins 1–4, buffered by U13.  Each segment is daisy-chained
+P15/P16/P65 → RAM0 → RAM1.
 
 | net | from | to |
 |---|---|---|
@@ -79,9 +80,9 @@ A0–A7 come from P15 pins 1–8; A8–A15 from P16 pins 1–8; A16–A18 and
 | A13 | P16-6 | RAM0-28 → RAM1-28 |
 | A14 | P16-7 | RAM0-3 → RAM1-3 |
 | A15 | P16-8 | RAM0-31 → RAM1-31 |
-| A16 | P11-2 | RAM0-2 → RAM1-2 |
-| A17 | P11-4 | RAM0-30 → RAM1-30 |
-| A18 | P11-6 | RAM0-1 → RAM1-1 |
+| A16 | P65-1 | RAM0-2 → RAM1-2 |
+| A17 | P65-2 | RAM0-30 → RAM1-30 |
+| A18 | P65-3 | RAM0-1 → RAM1-1 |
 
 ## 3. Data bus (D0–D7, shared by RAM0, RAM1 and the nwX287)
 
@@ -103,7 +104,7 @@ the same nets; the SRAM /CE and the module /CS are the mux.
 
 | net | from | to |
 |---|---|---|
-| /OE | P11-8 | RAM0-24 → RAM1-24 |
+| /OE | P65-4 | RAM0-24 → RAM1-24 |
 | /WE | P5-16 | RAM0-29 → RAM1-29 |
 | /CE0 | P5-27 | RAM0-22 |
 | /CE1 | P5-29 | RAM1-22 |
@@ -115,10 +116,10 @@ The four controls are on the P5 pins 11/13/15/17 (or the P6 pins
 
 | net | from | to |
 |---|---|---|
-| /AS | P5-17 | CLOCK0-14 |
-| /DS | P5-15 | CLOCK0-17 |
-| R/W | P5-13 | CLOCK0-15 |
-| /CS | P5-11 | CLOCK0-13 |
+| /AS | P11-2 | CLOCK0-14 |
+| /DS | P11-4 | CLOCK0-17 |
+| R/W | P11-6 | CLOCK0-15 |
+| /CS | P11-8 | CLOCK0-13 |
 | /RST | RRST-2 | CLOCK0-18 |
 | /RST pull-up | RRST-1 | 5V |
 | MOT | GND | CLOCK0-1 |
@@ -297,21 +298,23 @@ card's memory cycles from the SRAM.
 
 | signals | header pins |
 |---|---|
-| A16, A17, A18, /OE | P11-2, P11-4, P11-6, P11-8 |
+| A16, A17, A18, /OE | P65-1, P65-2, P65-3, P65-4 (U13 buffered) |
 | /WE, /CE0, /CE1 | P5-16, P5-27, P5-29 |
-| nwX287 /AS, /DS, R/W, /CS | P5-17, P5-15, P5-13, P5-11 |
+| nwX287 /AS, /DS, R/W, /CS | P11-2, P11-4, P11-6, P11-8 |
 | pHLDA | P7-10 (T15) → lifted U11-3 pad → U17-9; U17-11 → JP2-1 (R1 out, no JP2) |
-| microSD | P6-2→P6-7, P6-4→P6-1, P6-6→P6-9, P6-8→P11-10 |
+| microSD | native: P20-4..7 on P6-2/4/6/8 = R10/P9/P11/R11, no jumpers |
 | CP2102N TXD / RXD | P6-12 / P6-10 |
 | VI0–VI7 | P3 even pins 2–16 (ribbon) |
 
 The diagnostic selector needs no flying wires: the board's SW2 drives
 P5-19/21/23/25 directly.
 
-The microSD move frees F_BAR0–7 for the debug bar.  Do **not** fit the
-P63 F_V0/F_V1 straps; P6-7/9 are the F_V0/F_V1 module pins, and P6-1
-is the P65 direction pin (U13 stays disabled).  P11-10 (ball P16) is
-the card's /CS; D9 (P7-18, K15) is the board-active heartbeat.
+The microSD is on the board's own adaptor: P20 pins 4–7 land on
+P6-2/4/6/8 (balls R10/P9/P11/R11), no jumpers.  Do **not** fit the P63
+F_V0/F_V1 straps (not used).  U13 is enabled as an A→B buffer for
+A16–A18//OE: `P65_DIR` (N12, P6-1) is high and `P65_OE_n` (B12, P5-8)
+is low; P65 pins 5–8 mirror D7–D4 and stay unconnected.  D9 (P7-18,
+K15) is the board-active heartbeat.
 
 ## Pin maps
 

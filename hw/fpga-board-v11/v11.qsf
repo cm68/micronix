@@ -125,14 +125,14 @@ set_location_assignment PIN_T15 -to PHLDA
 set_location_assignment PIN_A7 -to F_DIRECTION
 
 # --- local SRAM (proto area) ---
-set_location_assignment PIN_M12 -to "P15[0]"
-set_location_assignment PIN_L14 -to "P15[1]"
-set_location_assignment PIN_L11 -to "P15[2]"
-set_location_assignment PIN_J12 -to "P15[3]"
-set_location_assignment PIN_J11 -to "P15[4]"
-set_location_assignment PIN_F11 -to "P15[5]"
-set_location_assignment PIN_F13 -to "P15[6]"
-set_location_assignment PIN_D16 -to "P15[7]"
+set_location_assignment PIN_D16 -to "P15[0]"
+set_location_assignment PIN_F13 -to "P15[1]"
+set_location_assignment PIN_F11 -to "P15[2]"
+set_location_assignment PIN_J11 -to "P15[3]"
+set_location_assignment PIN_J12 -to "P15[4]"
+set_location_assignment PIN_L11 -to "P15[5]"
+set_location_assignment PIN_L14 -to "P15[6]"
+set_location_assignment PIN_M12 -to "P15[7]"
 set_location_assignment PIN_R7  -to "P16[0]"
 set_location_assignment PIN_R6  -to "P16[1]"
 set_location_assignment PIN_J16 -to "P16[2]"
@@ -141,10 +141,12 @@ set_location_assignment PIN_F15 -to "P16[4]"
 set_location_assignment PIN_M10 -to "P16[5]"
 set_location_assignment PIN_N13 -to "P16[6]"
 set_location_assignment PIN_N14 -to "P16[7]"
-set_location_assignment PIN_R12 -to "P11_HA[0]"
-set_location_assignment PIN_R13 -to "P11_HA[1]"
-set_location_assignment PIN_R14 -to "P11_HA[2]"
-set_location_assignment PIN_R16 -to P11_OE_n
+# The top address bits and /OE go through U13 (P65 group) so they are
+# buffered; the four RTC controls take the P11 even row instead.
+set_location_assignment PIN_L7  -to "P11_HA[0]"
+set_location_assignment PIN_M8  -to "P11_HA[1]"
+set_location_assignment PIN_K8  -to "P11_HA[2]"
+set_location_assignment PIN_L9  -to P11_OE_n
 set_location_assignment PIN_C8  -to P5_WE_n
 set_location_assignment PIN_B9  -to P5_CE0_n
 set_location_assignment PIN_B8  -to P5_CE1_n
@@ -182,30 +184,39 @@ set_location_assignment PIN_M6 -to "F_BAR[7]"
 set_location_assignment PIN_D11 -to BUZZER
 set_location_assignment PIN_K15 -to DIP_OE_n
 
-# --- microSD, moved off the LED bar ---
-# P6-2/4/6/8 are the adaptor nets; jumper them to P6-7 (CLK), P6-1 (DO),
-# P6-9 (DI) and P11-10 (CS).  Do not fit the P63 F_V0/F_V1 straps.
-set_location_assignment PIN_T11 -to SD_CLK
-set_location_assignment PIN_N12 -to SD_MISO
-set_location_assignment PIN_T10 -to SD_MOSI
-set_location_assignment PIN_P16 -to SD_CS_n
+# --- the CoreEP4CE10's own four LEDs: the SW2 selector, live ---
+set_location_assignment PIN_D12 -to "MOD_LED[0]"
+set_location_assignment PIN_C11 -to "MOD_LED[1]"
+set_location_assignment PIN_B10 -to "MOD_LED[2]"
+set_location_assignment PIN_B7  -to "MOD_LED[3]"
+
+# --- microSD, on the board's own adaptor nets ---
+# The P20 adaptor's pins 4-7 are hard-wired to P6-2/4/6/8, which are
+# module balls R10 (CLK), P9 (DO), P11 (DI) and R11 (CS).  No jumpers.
+set_location_assignment PIN_R10 -to SD_CLK
+set_location_assignment PIN_P9  -to SD_MISO
+set_location_assignment PIN_P11 -to SD_MOSI
+set_location_assignment PIN_R11 -to SD_CS_n
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to SD_MISO
 
-# --- nwX287 RTC controls on the free P65/P17 balls ---
-set_location_assignment PIN_L7 -to RTC_AS_n
-set_location_assignment PIN_M8 -to RTC_DS_n
-set_location_assignment PIN_K8 -to RTC_RW
-set_location_assignment PIN_L9 -to RTC_CS_n
+# --- nwX287 RTC controls on the P11 even row (unbuffered 3.3 V) ---
+set_location_assignment PIN_R12 -to RTC_AS_n
+set_location_assignment PIN_R13 -to RTC_DS_n
+set_location_assignment PIN_R14 -to RTC_RW
+set_location_assignment PIN_R16 -to RTC_CS_n
+
+# --- U13 direction: P6-1 / N12, high = A->B ---
+set_location_assignment PIN_N12 -to P65_DIR
 
 # --- VI0-VI7 (P12) ---
-set_location_assignment PIN_E6  -to "VI[0]"
-set_location_assignment PIN_A8  -to "VI[1]"
-set_location_assignment PIN_A9  -to "VI[2]"
-set_location_assignment PIN_C6  -to "VI[3]"
-set_location_assignment PIN_E7  -to "VI[4]"
-set_location_assignment PIN_F8  -to "VI[5]"
-set_location_assignment PIN_F9  -to "VI[6]"
-set_location_assignment PIN_E10 -to "VI[7]"
+set_location_assignment PIN_E10 -to "VI[0]"
+set_location_assignment PIN_F9  -to "VI[1]"
+set_location_assignment PIN_F8  -to "VI[2]"
+set_location_assignment PIN_E7  -to "VI[3]"
+set_location_assignment PIN_C6  -to "VI[4]"
+set_location_assignment PIN_A9  -to "VI[5]"
+set_location_assignment PIN_A8  -to "VI[6]"
+set_location_assignment PIN_E6  -to "VI[7]"
 
 # --- boot DIP SW1-SW4 (P5-19/21/23/25) ---
 set_location_assignment PIN_G11 -to "SW[0]"
@@ -226,5 +237,9 @@ set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to "VI[5]"
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to "VI[6]"
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to "VI[7]"
 
-set_global_assignment -name LAST_QUARTUS_VERSION "22.1std.2 Lite Edition"
+set_global_assignment -name LAST_QUARTUS_VERSION "25.1std.0 Lite Edition"
 set_global_assignment -name RESERVE_ALL_UNUSED_PINS_NO_OUTPUT_GND "AS INPUT TRI-STATED"
+set_global_assignment -name PARTITION_NETLIST_TYPE SOURCE -section_id Top
+set_global_assignment -name PARTITION_FITTER_PRESERVATION_LEVEL PLACEMENT_AND_ROUTING -section_id Top
+set_global_assignment -name PARTITION_COLOR 16764057 -section_id Top
+set_instance_assignment -name PARTITION_HIERARCHY root_partition -to | -section_id Top

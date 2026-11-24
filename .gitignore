@@ -623,5 +623,24 @@ hw/fpga-board-v11/output_files/
 hw/fpga-board-v11/greybox_tmp/
 hw/fpga-board-v11/*.qws
 
+# The board self-test is a separate Quartus revision in its own folder.
+hw/fpga-board-v11/selftest/db/
+hw/fpga-board-v11/selftest/incremental_db/
+hw/fpga-board-v11/selftest/output_files/
+hw/fpga-board-v11/selftest/greybox_tmp/
+hw/fpga-board-v11/selftest/*.qws
+
+# The bare CoreEP4CE10 module test is another revision.
+hw/fpga-board-v11/modtest/db/
+hw/fpga-board-v11/modtest/incremental_db/
+hw/fpga-board-v11/modtest/output_files/
+hw/fpga-board-v11/modtest/greybox_tmp/
+hw/fpga-board-v11/modtest/*.qws
+
+# Quartus regenerates the assignment-defaults sheet on every compile.
+hw/fpga-board-v11/*_assignment_defaults.qdf
+hw/fpga-board-v11/selftest/*_assignment_defaults.qdf
+hw/fpga-board-v11/modtest/*_assignment_defaults.qdf
+
 # GHDL default library file, if ghdl is run outside hw/cpld.
 work-obj93.cf

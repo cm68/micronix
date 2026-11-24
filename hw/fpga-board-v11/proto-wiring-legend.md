@@ -51,23 +51,73 @@ the second row of each socket is bent to fit.
 |-------|----------|--------------------------|-----------|
 | A0-A7 | P15-1..8 | RAM0-12,11,10,9,8,7,6,5  | RAM1 same |
 | A8-A15 | P16-1..8 | RAM0-27,26,23,25,4,28,3,31 | RAM1 same |
-| A16   | P11-2    | RAM0-2                   | RAM1-2    |
-| A17   | P11-4    | RAM0-30                  | RAM1-30   |
-| A18   | P11-6    | RAM0-1                   | RAM1-1    |
-| /OE   | P11-8    | RAM0-24                  | RAM1-24   |
+| A16   | P65-1    | RAM0-2                   | RAM1-2    |
+| A17   | P65-2    | RAM0-30                  | RAM1-30   |
+| A18   | P65-3    | RAM0-1                   | RAM1-1    |
+| /OE   | P65-4    | RAM0-24                  | RAM1-24   |
+
+A16–A18 and /OE are buffered by U13: `P65_OE_n` (B12, P5-8) is low
+and `P65_DIR` (N12, P6-1) is high, so the module nets drive the P65
+header's pins 1–4 (U13 B1–B4).  U22 stays disabled.  P65 pins 5–8
+mirror D7–D4 (U13's A5–A8 are on T3–T6); leave them unconnected.
+
+The order of A0–A18 among the SRAM address pins is free — see
+**Address and data order**.  The table is the JEDEC reference; /OE is
+not free and must be on pin 24.
+
+Header-to-ball order, from the V1.1a netlist (the FPGA pin plan's
+vector order must follow these rows):
+
+| header | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|--------|---|---|---|---|---|---|---|---|
+| P15 | D16 | F13 | F11 | J11 | J12 | L11 | L14 | M12 |
+| P16 | R7 | R6 | J16 | G15 | F15 | M10 | N13 | N14 |
+| P19 | N9 | D14 | C16 | T7 | T6 | T5 | T4 | T3 |
+| P12 | E10 | F9 | F8 | E7 | C6 | A9 | A8 | E6 |
+
+A reversed vector is invisible on the RAM (the address order is free)
+but swaps the S-100 VI lines, so check this table against `v11.qsf`
+after any pin-plan edit.
 
 ## Data
 
-| net | from  | RAM0    | RAM1    | CLOCK0 (AD) |
-|-----|-------|---------|---------|-------------|
-| D0  | P19-1 | RAM0-13 | RAM1-13 | CLOCK0-4    |
-| D1  | P19-2 | RAM0-14 | RAM1-14 | CLOCK0-5    |
-| D2  | P19-3 | RAM0-15 | RAM1-15 | CLOCK0-6    |
-| D3  | P19-4 | RAM0-17 | RAM1-17 | CLOCK0-7    |
-| D4  | P19-5 | RAM0-18 | RAM1-18 | CLOCK0-8    |
-| D5  | P19-6 | RAM0-19 | RAM1-19 | CLOCK0-9    |
-| D6  | P19-7 | RAM0-20 | RAM1-20 | CLOCK0-10   |
-| D7  | P19-8 | RAM0-21 | RAM1-21 | CLOCK0-11   |
+| net | from  | RAM0    | RAM1    | CLOCK0 (AD) | BUF0 (B1–B8) |
+|-----|-------|---------|---------|-------------|--------------|
+| D0  | P19-1 | RAM0-13 | RAM1-13 | CLOCK0-4    | BUF0-18      |
+| D1  | P19-2 | RAM0-14 | RAM1-14 | CLOCK0-5    | BUF0-17      |
+| D2  | P19-3 | RAM0-15 | RAM1-15 | CLOCK0-6    | BUF0-16      |
+| D3  | P19-4 | RAM0-17 | RAM1-17 | CLOCK0-7    | BUF0-15      |
+| D4  | P19-5 | RAM0-18 | RAM1-18 | CLOCK0-8    | BUF0-14      |
+| D5  | P19-6 | RAM0-19 | RAM1-19 | CLOCK0-9    | BUF0-13      |
+| D6  | P19-7 | RAM0-20 | RAM1-20 | CLOCK0-10   | BUF0-12      |
+| D7  | P19-8 | RAM0-21 | RAM1-21 | CLOCK0-11   | BUF0-11      |
+
+BUF0's B side is the boot-DIP path: B1–B8 are pins 18–11, so the P19
+data lines run D0 → B1 … D7 → B8.  The buffer is enabled only while
+the FPGA samples the DIP (see Boot DIP); its A side is the switch row.
+
+The order of D0–D7 among the SRAM DQ pins is free, but CLOCK0's AD pins
+are not — see **Address and data order**.
+
+## Address and data order
+
+The SRAM sockets are the only devices on this bus whose pin order is
+free.  A RAM does not care which CPU address bit lands on which A pin,
+nor which CPU data line lands on which DQ pin: every write and every
+read uses the same one-to-one mapping, so the byte the CPU stores is
+the byte it loads, and addresses alias exactly as they would in JEDEC
+order.  The tables above give the **JEDEC order as a reference**; the
+board may be wired in any bijection of it.  (An EPROM in those sockets
+would be different: its image is fixed, so an arbitrary address or
+data order would have to be swizzled before burning.)
+
+**CLOCK0 does not have that freedom.**  The nwX287 is a DS1287
+register-compatible part: AD0–AD7 carry both the register address and
+the data, and every bit of every register is defined.  Wire it exactly
+as the tables show — D0–D7 to CLOCK0-4…11, and /AS, /DS, R/W and /CS
+to pins 14, 17, 15 and 13 — or the timekeeper will read and write the
+wrong registers.  The same goes for /RST (pin 18) and MOT (pin 1 to
+GND).
 
 ## SRAM and RTC control
 
@@ -76,10 +126,10 @@ the second row of each socket is bent to fit.
 | /WE   | P5-16 | RAM0-29, RAM1-29 |
 | /CE0  | P5-27 | RAM0-22          |
 | /CE1  | P5-29 | RAM1-22          |
-| /AS   | P5-17 | CLOCK0-14        |
-| /DS   | P5-15 | CLOCK0-17        |
-| R/W   | P5-13 | CLOCK0-15        |
-| /CS   | P5-11 | CLOCK0-13        |
+| /AS   | P11-2 | CLOCK0-14        |
+| /DS   | P11-4 | CLOCK0-17        |
+| R/W   | P11-6 | CLOCK0-15        |
+| /CS   | P11-8 | CLOCK0-13        |
 | /RST  | RRST-2 | CLOCK0-18        |
 | MOT   | GND   | CLOCK0-1         |
 
@@ -104,17 +154,18 @@ contacts.
 
 ## Console and microSD
 
-| net          | from           | to     |
-|--------------|----------------|--------|
-| CP2102N GND  | CP2102N GND    | P33-1  |
-| CP2102N TXD  | CP2102N TXD    | P6-12  |
-| CP2102N RXD  | CP2102N RXD    | P6-10  |
-| SD CLK       | P6-2           | P6-7   |
-| SD DO/MISO   | P6-4           | P6-1   |
-| SD DI/MOSI   | P6-6           | P6-9   |
-| SD CS        | P6-8           | P11-10 |
+| net          | from           | to (ball / P6 pin) |
+|--------------|----------------|--------------------|
+| CP2102N GND  | CP2102N GND    | P33-1              |
+| CP2102N TXD  | CP2102N TXD    | P6-12 (R8)         |
+| CP2102N RXD  | CP2102N RXD    | P6-10 (R9)         |
+| SD CLK       | P20-4          | P6-2 (R10)         |
+| SD DO/MISO   | P20-5          | P6-4 (P9)          |
+| SD DI/MOSI   | P20-6          | P6-6 (P11)         |
+| SD CS        | P20-7          | P6-8 (R11)         |
 
-CP2102N's 5V/3V pins are outputs; leave them open.  Do not fit the P63
+The SD adaptor is hard-wired to P6-2/4/6/8 — no jumpers.  CP2102N's
+5V/3V pins are outputs; leave them open.  Do not fit the P63
 F_V0/F_V1 straps.
 
 ## Boot DIP (SW3, 2×8)
