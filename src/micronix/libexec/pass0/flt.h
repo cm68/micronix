@@ -24,8 +24,8 @@ void flt_try(struct token *t);
 int flt_pull(struct token *t);
 
 /* Parameters of the function whose body is about to start. */
+void fmadd(char *name);
 void flt_padd(char *name);
-void flt_pcom(void);
-void flt_pclr(void);
+void flt_pclear(void);
 
 #endif

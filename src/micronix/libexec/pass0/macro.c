@@ -115,7 +115,9 @@ ndput(unsigned char *p, unsigned char w, int val)
  * stores seventy names and rules.c a hundred and forty two - it takes
  * opcodes.h and lexops.h, which are tables of them - and a bitmap
  * sized for the first is saturated by the second and stops rejecting
- * anything.  A slot per name answers both.
+ * anything.  A slot per name answers both.  Two hundred and fifty six
+ * still holds every name the tree defines; a source past that falls
+ * back to the walk, which is slower but correct.
  *
  * Open addressed, linear probe, holding pointers to the packed
  * entries rather than copies of them.  An empty slot ends a probe and
@@ -127,7 +129,7 @@ ndput(unsigned char *p, unsigned char w, int val)
  * ndifull says so and the old walk answers instead, so the fallback
  * is correctness and not an error.
  */
-#define NDIDX 512
+#define NDIDX 256
 static unsigned char *ndidx[NDIDX];
 static unsigned short ndicount;
 static char ndifull;

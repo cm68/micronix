@@ -513,6 +513,8 @@ struct mframe {
 	unsigned char name;	/* the declarator's name has been seen */
 	unsigned char fn;	/* inside the function's parameter list */
 	unsigned char bad;
+	unsigned char flt;
+	char *mname;
 };
 #define MAXMFR 4
 static struct mframe mfr[MAXMFR];
@@ -537,11 +539,15 @@ mmember(struct mframe *m)
 			m->off = sz;
 	} else
 		m->off += sz;
+	if (flt_active && m->mname && m->flt && !m->ptr && !m->nbrk)
+		fmadd(m->mname);
 	m->ptr = 0;
 	m->arr = 0;
 	m->nbrk = 0;
 	m->name = 0;
 	m->fn = 0;
+	m->flt = 0;
+	m->mname = 0;
 }
 
 static void
@@ -566,6 +572,8 @@ mpush(char *tag, unsigned char isu)
 	m->name = 0;
 	m->fn = 0;
 	m->bad = 0;
+	m->flt = 0;
+	m->mname = 0;
 }
 
 static void
@@ -621,6 +629,7 @@ mtok(struct token *t)
 		/* "struct x" by reference; a pointer member never
 		 * needs the base, mmember flags the ones that do */
 		m->base = stfind(mtag);
+		m->flt = 0;
 		mtag = 0;
 		mkind = 0;
 	}
@@ -654,7 +663,11 @@ mtok(struct token *t)
 		break;
 	case RPAR:	if (m->pd) m->pd--; break;
 	case LBRACK:	if (!m->fn) m->inbrk = 1; break;
-	case SYM:	if (!m->fn) m->name = 1; break;
+	case SYM:	if (!m->fn) {
+				m->mname = t->v.name;
+				m->name = 1;
+			}
+			break;
 	case COMMA:	if (!m->fn && !m->pd) mmember(m); break;
 	case SEMI:	mmember(m);
 			m->base = 0;
@@ -664,8 +677,15 @@ mtok(struct token *t)
 	case BEGIN:	mpush(0, 0); break;	/* anonymous body */
 	case END:	mpop(); break;
 	default:
-		if (!m->fn && szkw(t->type))
+		if (m->fn)
+			break;
+		if (t->type == FLOAT || t->type == DOUBLE) {
+			m->flt = 1;
+			m->base = 4;
+		} else if (szkw(t->type)) {
+			m->flt = 0;
 			m->base = kwsz(t->type, m->base);
+		}
 		break;
 	}
 }
@@ -861,11 +881,12 @@ kscan(struct token *t)
 					ks_name = t->v.name;
 				break;
 		case LPAR:	if (!ks_pd && ks_name) {
-					if (flt_active && ks_flt &&
-					    !ks_stars)
-						vflt(ks_name);
-					fp_in = 1;
-					fp_reset();
+					if (flt_active) {
+						if (ks_flt && !ks_stars)
+							vflt(ks_name);
+						fp_in = 1;
+						fp_reset();
+					}
 					ks_name = 0;	/* a function */
 				}
 				ks_pd++;
@@ -1881,10 +1902,10 @@ norm_init(void)
 	cntpfx = 0;
 	bdepth = 0;
 	inagg = 0;
-	tarr_setup(&cond_a, 48);
-	tarr_setup(&init_a, 16);
-	tarr_setup(&spec_a, 16);
-	tarr_setup(&dini_a, 32);
+	tarr_setup(&cond_a, 8);
+	tarr_setup(&init_a, 8);
+	tarr_setup(&spec_a, 8);
+	tarr_setup(&dini_a, 8);
 	name_cnt = 0;
 	assign_cnt = 0;
 	cur_stars = 0;
@@ -1938,8 +1959,9 @@ norm_run(void)
 		 * or by a ; when it is only a prototype.  Anything but
 		 * the body drops the pending parameters.
 		 */
-		if (t.type != BEGIN && t.type != NEWLINE && t.type != LINENO)
-			flt_pclr();
+		if (flt_active && t.type != BEGIN &&
+		    t.type != NEWLINE && t.type != LINENO)
+			flt_pclear();
 		if (t.type == BEGIN) {
 			if (inagg) {
 				inagg = 0;
@@ -1974,7 +1996,6 @@ norm_run(void)
 				aggrpass();
 				continue;
 			}
-			flt_pcom();
 			stmt(&t);
 			/* the next file-scope token starts a declaration */
 			ks_st = KS_SPECS;

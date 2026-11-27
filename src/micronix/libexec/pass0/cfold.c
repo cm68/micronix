@@ -47,7 +47,7 @@ struct vreg {
 	char *name;			/* interned */
 	unsigned short total, elem, deref;
 	unsigned char depth;
-	unsigned char flt;		/* a scalar of float type */
+	unsigned char flt;
 	struct vreg *next;
 };
 static struct vreg *vregs, *vfree;

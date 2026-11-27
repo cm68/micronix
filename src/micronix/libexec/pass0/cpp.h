@@ -66,7 +66,7 @@ typedef unsigned long dword;
  */
 #define TBSIZE 256
 #define MACBUF 512          /* macro line/expansion buffer - see macbuf_init */
-#define STRBUFSIZE 256      /* string/symbol/identifier buffer */
+#define STRBUFSIZE 128      /* string/symbol/identifier buffer */
 #define MAXSYMLEN 16        /* symbol buffer size (15 chars + null) */
 
 /*

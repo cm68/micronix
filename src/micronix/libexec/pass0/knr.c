@@ -712,8 +712,8 @@ knr2(struct token *t)
 void
 knrinit(void)
 {
-	tarr_setup(&rtype_a, 16);
-	tarr_setup(&ptype_a, 16);
+	tarr_setup(&rtype_a, 8);
+	tarr_setup(&ptype_a, 8);
 	tarr_setup(&tail_a, 8);
 	tarr_setup(&ptail_a, 8);
 	kp_cnt = 0;

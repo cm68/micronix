@@ -33,39 +33,58 @@ static int fused;
 static struct token fcur;
 static unsigned char fbad, fsaw;
 
+#define FM_MAX 16
+static char *fmn[FM_MAX];
+static unsigned char fmnn;
+
+static unsigned char
+fmfind(char *name)
+{
+	unsigned char i;
+
+	for (i = 0; i < fmnn; i++)
+		if (fmn[i] == name)
+			return 1;
+	return 0;
+}
+
+void
+fmadd(char *name)
+{
+	if (!flt_active || !name || fmnn >= FM_MAX)
+		return;
+	fmn[fmnn++] = name;
+}
+
+static unsigned char cflt;
 static char *h_add, *h_sub, *h_mul, *h_div, *h_neg;
 static char *h_eq, *h_ne, *h_lt, *h_le, *h_gt, *h_ge;
 
 static void parse_bin(int, int *);
 static void parse_unary(int *);
 
-static char *fpends[16];
-static unsigned char fpnn;
-
 void
 flt_padd(char *name)
 {
-	if (!flt_active || !name || fpnn >= 16)
+	unsigned char save = scopedep;
+
+	if (!flt_active || !name)
 		return;
-	fpends[(int)fpnn++] = name;
-}
-
-void
-flt_pcom(void)
-{
-	unsigned char i, save = scopedep;
-
-	scopedep++;
-	for (i = 0; i < fpnn; i++)
-		vflt(fpends[(int)i]);
+	scopedep = 1;
+	vflt(name);
 	scopedep = save;
-	fpnn = 0;
 }
 
 void
-flt_pclr(void)
+flt_pclear(void)
 {
-	fpnn = 0;
+	unsigned char save = scopedep;
+
+	if (!flt_active)
+		return;
+	scopedep = 0;
+	vpop();
+	scopedep = save;
 }
 
 /*
@@ -186,11 +205,13 @@ parse_prim(int *f)
 	char *name;
 
 	*f = 0;
+	cflt = 0;
 	switch (t) {
 	case FNUMBER:
 		fget();
 		tarr_push(&fout, &fcur);
 		*f = 1;
+		cflt = 1;
 		fsaw = 1;
 		return;
 	case NUMBER:
@@ -206,6 +227,8 @@ parse_prim(int *f)
 		fget();
 		name = fcur.v.name;
 		tarr_push(&fout, &fcur);
+		cflt = vfltfind(name);
+		*f = cflt;
 		if (fpeek()->type == LPAR) {
 			fget();
 			tarr_push(&fout, &fcur);
@@ -226,15 +249,31 @@ parse_prim(int *f)
 			}
 			fget();
 			tarr_push(&fout, &fcur);
-			*f = 0;
+			*f = cflt = 0;
 			if (vfltfind(name)) {
-				*f = 1;
+				*f = cflt = 1;
 				fsaw = 1;
 			}
 			return;
 		}
+		if (fpeek()->type == DOT || fpeek()->type == ARROW) {
+			fget();
+			tarr_push(&fout, &fcur);
+			if (fpeek()->type != SYM) {
+				fbad = 1;
+				return;
+			}
+			fget();
+			name = fcur.v.name;
+			tarr_push(&fout, &fcur);
+			*f = cflt = fmfind(name);
+			if (*f)
+				fsaw = 1;
+			return;
+		}
 		if (vfltfind(name)) {
 			*f = 1;
+			cflt = 1;
 			fsaw = 1;
 		}
 		return;
@@ -349,6 +388,7 @@ parse_bin(int limit, int *f)
 			oins(le, op, &ref);
 			*f = 0;
 		}
+		cflt = *f;
 		lf = *f;
 		le = fout.count;
 	}
@@ -375,7 +415,8 @@ fltinit(void)
 	fin.buf = 0;
 	fout.buf = 0;
 	fq.buf = 0;
-	fpnn = 0;
+	fmnn = 0;
+	cflt = 0;
 	h_add = 0;
 }
 
