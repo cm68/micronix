@@ -280,8 +280,13 @@ char *fragtab[] = {
  * llo and rlo are never both given - see struct rule - so they pack
  * into one byte, with RP_SUBR marking a right-hand one.
  */
+#ifdef RULEGEN
+#define ROP(o)  o,
+#else
+#define ROP(o)
+#endif
 #define R(o, lo, ro, llo, rlo, sfx, rep, l, r, d, f, tpl, dest) \
-	{tpl, o, lo, ro, (llo) | (rlo), sfx, rep, \
+	{tpl, ROP(o) lo, ro, (llo) | (rlo), sfx, rep, \
 	 (l) | ((r) << 2) | ((d) << 4) | ((rlo) ? RP_SUBR : 0), \
 	 f, dest}
 
@@ -3696,7 +3701,7 @@ struct rule rules[] = {
 	R(INBC,0,0,0,0,8, INBC, P_NONE, P_NONE, P_NONE, 0, RT426, F_NZ),
 
 	/* terminator */
-	{0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+	{0}		/* the end: every field zero, in either struct shape */
 };
 
 /*

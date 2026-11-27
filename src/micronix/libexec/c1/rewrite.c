@@ -65,9 +65,9 @@ dumphits(void)
 	 *
 	 * Printed from the rule itself, this cannot drift.
 	 */
-	for (i = 0; rules[i].op && i < MAXRULES; i++)
+	for (i = 0; i < nrules; i++)
 		fprintf(f, "%d\t%lu\top=%d lop=%d rop=%d sub=%d sfx=%d%s\n",
-		    i, rulehits[i], rules[i].op, rules[i].lop, rules[i].rop,
+		    i, rulehits[i], ruleop[i], rules[i].lop, rules[i].rop,
 		    rules[i].subop, rules[i].sfx,
 		    rules[i].asmtpl ? "" : " (transform)");
 	fclose(f);
@@ -652,7 +652,7 @@ pmatch(struct rule *rp, Expr *e)
 	unsigned char d;
 	Expr *k;
 
-	if (!pnode(rp->op, SFX_W(rp->sfx), e))
+	if (!pnode(e->op, SFX_W(rp->sfx), e))
 		return 0;
 	d = SFX_D(rp->sfx);
 	if (d) {
@@ -677,7 +677,7 @@ pmatch(struct rule *rp, Expr *e)
 	 * number.  Transforms (a null template) still match: they
 	 * rebuild the tree and the result is matched again.
 	 */
-	if (rp->op == ASSIGN && e->dest == DEST_VALUE &&
+	if (e->op == ASSIGN && e->dest == DEST_VALUE &&
 	    rp->destval == 0 && rp->asmtpl != NULL)
 		return 0;
 	if (!rp->lop)
@@ -1128,7 +1128,7 @@ tryrule(struct rule *rp, Expr *e)
 #ifdef DEBUG
 	if (VERBOSE(V_RULES))
 		fprintf(stderr, "rewrite: rule %d (op=%d) -> %c\n",
-		    (int)(rp - rules), rp->op, rp->rep);
+		    (int)(rp - rules), e->op, rp->rep);
 #endif
 
 	oldop = e->op;
@@ -1649,6 +1649,7 @@ step(Expr *e)
 	struct rule *rp;
 	Expr *n;
 	unsigned short first;
+	unsigned char slot, cnt;
 
 	if (!e) return NULL;
 
@@ -1832,11 +1833,13 @@ no_regconv:
 	 * INBC, and each of those used to walk the whole table to learn
 	 * there was nothing for it.  Now it is one failed subscript.
 	 */
-	first = ruleidx[e->op];
-	if (first == NORULE)
+	slot = ruleord[e->op];
+	if (!slot)
 		return NULL;
+	first = rulestart[slot - 1];
+	cnt = rulecount[slot - 1];
 
-	for (rp = &rules[first]; rp->op == e->op; rp++) {
+	for (rp = &rules[first]; cnt; cnt--, rp++) {
 		n = tryrule(rp, e);
 		if (n) {
 #ifdef DEBUG

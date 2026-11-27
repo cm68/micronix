@@ -87,7 +87,7 @@ HOSTCC	?= gcc
 HOSTCFLAGS ?= -w -std=gnu89
 
 mkruleidx: mkruleidx.c rules.c rules.h pass2.h opcodes.h lexops.h
-	$(HOSTCC) $(HOSTCFLAGS) -I. -o $@ mkruleidx.c rules.c
+	$(HOSTCC) $(HOSTCFLAGS) -DRULEGEN -I. -o $@ mkruleidx.c rules.c
 
 ruleidx.c: mkruleidx rules.c
 	./mkruleidx > ruleidx.c || (rm -f ruleidx.c; exit 1)
