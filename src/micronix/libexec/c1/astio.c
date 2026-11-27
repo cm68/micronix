@@ -103,23 +103,35 @@ nidopen(char *f1)
 }
 
 /*
- * Fetch a spelling.  The read overshoots into the following names;
- * the first NUL marks the end.
+ * The tail both name readers share: read up to size-1 bytes and stop
+ * at the terminator, which the sidecar's names always carry.  A read
+ * that overshoots into the next name is cut here.
  */
-void
-nidname(unsigned short id, char *buf, int size)
+static void
+nidtail(char *buf, int size)
 {
-	unsigned char two[2];
 	int n, i;
 
-	NSEEK(nidfd, 2 + 2 * (id - 1));
-	read(nidfd, (char *)two, 2);
-	NSEEK(nidfd, two[0] | (two[1] << 8));
 	n = read(nidfd, buf, size - 1);
 	for (i = 0; i < n; i++)
 		if (!buf[i])
 			return;
 	buf[i] = 0;
+}
+
+/*
+ * Fetch a spelling.  The offset table gives the name's position; the
+ * read overshoots into the following names and nidtail cuts it.
+ */
+void
+nidname(unsigned short id, char *buf, int size)
+{
+	unsigned char two[2];
+
+	NSEEK(nidfd, 2 + 2 * (id - 1));
+	read(nidfd, (char *)two, 2);
+	NSEEK(nidfd, two[0] | (two[1] << 8));
+	nidtail(buf, size);
 }
 
 /*
@@ -131,7 +143,7 @@ void
 nidname2(unsigned short id, char *buf, int size)
 {
 	unsigned char c;
-	int n, i, k;
+	int k;
 
 	if (nidfd < 0 || nid2off < 0)
 		return;
@@ -139,11 +151,7 @@ nidname2(unsigned short id, char *buf, int size)
 	for (k = 0; k < (int)id - 1; k++)
 		while (read(nidfd, (char *)&c, 1) == 1 && c)
 			;
-	n = read(nidfd, buf, size - 1);
-	for (i = 0; i < n; i++)
-		if (!buf[i])
-			return;
-	buf[i] = 0;
+	nidtail(buf, size);
 }
 
 /*
