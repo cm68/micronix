@@ -153,15 +153,10 @@ statement(void)
                 expect(RPAR, ER_S_NP);
                 expect(BEGIN, ER_S_SB);
                 pushSwitch();  /* start new switch table */
-                /* the slot is claimed at ENTRY, matching phase 2's
-                 * read order; the count is patched in at the end */
-                swList[swStack[swDepth - 1]].cslot =
-                    (unsigned char)reserveCount();
                 statement();  /* switch body - adds cases to table */
                 /* Finalize last case using stmt_count stored by END handler */
                 sw = &swList[swStack[swDepth - 1]];
                 finishCase(sw->final_cnt);
-                patchCount(sw->cslot, sw->count);
                 popSwitch();
                 expect(END, ER_S_CC);
                 stmt_count++;

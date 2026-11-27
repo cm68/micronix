@@ -207,99 +207,13 @@ void addDefault(unsigned char stmt_cnt) {
 
 
 /*
- * Count storage for streaming AST emission
- * Phase 1 records counts (arg counts, case counts, stmt counts).
- * Phase 2 retrieves them in FIFO order (same order they were pushed).
- */
-static unsigned char countBuf[MAX_COUNTS];
-static unsigned char countTop = 0;   /* write pointer for pushing */
-static unsigned char countIdx = 0;   /* read pointer for popping (FIFO) */
-
-void
-pushCount(char c)
-{
-	if (countTop < MAX_COUNTS) {
-		countBuf[countTop] = (unsigned char)c;
-#ifdef DEBUG
-		if (VERBOSE(V_PHASE1))
-			fdprintf(2, "pushCount[%d] = %d %p (verify=%d)\n", countTop, c,
-			         &countBuf[countTop], countBuf[countTop]);
-#endif
-		countTop++;
-	}
-}
-
-/*
- * Reserve a slot now, fill it later.  Phase 2 reads the queue at
- * switch ENTRY - pre-order - but a switch's case count is only
- * known at its END.  Pushing at the end wrote nested functions'
- * counts in post-order and every nested switch read its
- * neighbour's: the outer table was built with the inner's count,
- * and the inner's leftover cases spilled into the outer, which is
- * where "duplicate case" came from - or a silent misdispatch when
- * the values happened not to collide.  Blocks solved this with
- * enterBlkCnt/storeBlkCnt; switches now do the same.
- */
-int
-reserveCount(void)
-{
-	if (countTop < MAX_COUNTS)
-		return countTop++;
-	return MAX_COUNTS - 1;
-}
-
-void
-patchCount(int slot, char c)
-{
-	countBuf[slot] = (unsigned char)c;
-}
-
-char
-popCount(void)
-{
-	if (countIdx < countTop) {
-		char c = countBuf[countIdx++];
-#ifdef DEBUG
-		if (VERBOSE(V_PHASE2))
-			fdprintf(2, "popCount[%d] = %d %p (top=%d)\n", countIdx - 1, c, &countBuf[countIdx-1], countTop);
-#endif
-		return c;
-	}
-#ifdef DEBUG
-	fdprintf(2, "popCount: UNDERFLOW! (idx=%d top=%d)\n", countIdx, countTop);
-#endif
-	return 0;
-}
-
-void
-resetCounts(void)
-{
-	countTop = 0;
-	countIdx = 0;
-}
-
-/*
- * Everything the two phases hand between them, emptied.
- *
- * Phase 1 fills these and phase 2 reads them back by entry order, so
- * the read pointers restart while the write pointers stay - which is
- * right when the phases run over the whole file once each.  Run a
- * span at a time and the write pointers have to go back too, or the
- * next span's phase 2 reads the last span's counts: a block that held
- * sixteen statements was emitted as nine, the rest of it dropped.
+ * Reset the per-span switch table.  The statement counts now live in
+ * the emitted blocks themselves, patched as they close.
  */
 void
 resetSpanCnts(void)
 {
-	resetCounts();
 	resetSwitch();
-}
-
-/* Reset read pointer for phase 2 (preserves pushed values) */
-void
-resetCountIdx(void)
-{
-	countIdx = 0;
 }
 
 /* Forward declarations */

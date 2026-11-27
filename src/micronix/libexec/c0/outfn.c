@@ -132,10 +132,10 @@ emitAsmStmt(char *text)
  *
  * That last one is what counting alone kept getting wrong.  stfind
  * and tdfind name their parameter exactly once, inside a loop that
- * rebuilds HL on every pass; pushCount names its own once, an
- * expression after a bounds test has been through HL.  All three were
- * read back off a frame this predicate had already promised was not
- * needed.  Sixteen of the compiler's own functions were that shape.
+ * rebuilds HL on every pass, and a name used after a bounds test has
+ * been through HL too.  Both were read back off a frame this predicate
+ * had already promised was not needed.  Sixteen of the compiler's own
+ * functions were that shape.
  */
 static int
 frameFree(struct name *func, int frm_size, int param_count)

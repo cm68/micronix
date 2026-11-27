@@ -142,7 +142,7 @@ stSwitch2(void)
     e1 = foldTree(e1);
     emit1(SWITCH);
     emit1(0);  /* no label - cpp lowered break to goto */
-    emit1(popCount());
+    emit1(swList[sw_idx].count);
     /*
      * The control is promoted to int, like any other operand that
      * has to meet int-sized company - and the case labels are ints.
