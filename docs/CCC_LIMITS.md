@@ -57,6 +57,90 @@ frame-slot bug below was exactly that shape.
 matters, produced the right answer.  The numbers are boundaries of the
 *tested shapes*, not necessarily the first value that fails.
 
+## Floating point — limited, by design
+
+Limited floating support is now available.  It is not C's floating
+arithmetic: a float is a 32-bit `long` bit pattern and there are no
+implicit conversions between float and integer values.
+
+### Enabling it
+
+`#include <float.h>` supplies
+
+```c
+typedef long float;
+typedef long double;
+```
+
+and the helper prototypes.  `float` and `double` are not reserved
+words; without the header (or a user typedef with one of those names)
+they remain ordinary identifiers.
+
+### Representation
+
+Both types are four bytes, the format in `lib/libc/float.s`: one sign
+bit, seven exponent bits biased at 64, and a normalized 24-bit
+mantissa.  `1.0` is `0x41800000`, and `sizeof(float)` and
+`sizeof(double)` are 4.
+
+A decimal literal such as `3.14` is converted by pass0 at compile time
+to that bit pattern; there is no run-time string parsing.
+
+### What is rewritten
+
+pass0 rewrites these when **both** operands are known floats:
+
+- `+ - * /` to `fadd`, `fsub`, `fmul`, `fdiv`
+- `== != < <= > >=` to `feq`, `fne`, `flt`, `fle`, `fgt`, `fge`
+- unary `-` to `fneg`
+
+A float scalar struct member is known for one `.` or `->` hop, so
+
+```c
+float v;
+struct foo *foop;   /* struct foo { float k; int i; }; */
+
+v = v + foop->k;    /* fadd(v, foop->k) */
+v = v + foop->i;    /* error: mixed float and non-float */
+```
+
+Float scalar parameters and return types are known:
+`float foo(float x, float y)` is emitted as `long foo(long x, long y)`,
+and its body can use the helpers.
+
+### What is not
+
+- **No conversions.**  Mixing a float and a non-float in a binary
+  operation is `mixed float and non-float`.  There is no `itof`/`ftoi`,
+  no promotion, and no assignment or return conversion.  `float x = 1;` stores
+  the long `1`, not `1.0`; write `1.0`.  Function arguments are not
+  checked or converted.
+- **Assignments and initialisers are not type-checked.**  Only binary
+  operations are diagnosed.
+- **Pointers and arrays are not typed.**  `*p`, `a[i]`, pointer/array
+  struct members, and member chains deeper than one hop are ordinary
+  longs; use explicit helper calls there.
+- **Only the listed operators.**  `%`, shifts, bitwise operators and
+  `++`/`--` on a float are not rewritten; with both operands float they
+  are left as long operations, and a mixed one gets the usual
+  mixed-operand error.
+- **Struct-member lookup is by name, not by tag.**  A member name that
+  is a float somewhere is treated as float wherever it appears; two
+  structs with the same member name and different types are not
+  distinguished.
+- **Static/global float initialisers are not converted.**  A single
+  float constant works; an integer constant is stored as its long
+  value, not `1.0`.  An expression such as `static float x = 1.0 +
+  2.0;` becomes a helper call, which c0 rejects as non-constant.
+
+### The helper library
+
+The helpers are ordinary long functions; the compiler emits calls and
+links nothing itself.  `<float.h>` declares them; the program supplies
+the definitions.  The tree's old `lib/libc/float.s` is not built and
+does not provide this ABI.  `<math.h>` remains a stub and declares no
+floating functions; a program that needs a math library supplies it.
+
 ## The limits in detail
 
 ### Block nesting — 32
