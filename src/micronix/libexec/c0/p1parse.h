@@ -13,9 +13,6 @@
 
 /* if-statement bookkeeping: a bit per if, so phase 2 knows which
  * had an else without keeping the tree */
-extern unsigned char ifHasElse[];
-extern unsigned short ifCount;
-extern unsigned short ifEmitIdx;	/* phase 2: next if to emit */
 
 /* statement nesting, for the switch-body test */
 extern unsigned char stmtNest;

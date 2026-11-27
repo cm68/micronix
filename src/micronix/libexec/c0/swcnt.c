@@ -31,8 +31,6 @@ void resetSwitch(void) {
     swDepth = 0;
     swEmitIdx = 0;
     swEmitDepth = 0;
-    ifCount = 0;
-    ifEmitIdx = 0;
 }
 
 void pushSwitch(void) {

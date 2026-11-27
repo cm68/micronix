@@ -49,8 +49,6 @@ stIf2(void)
     struct expr *e1;
 
     for (;;) {
-        hasElse = (ifHasElse[ifEmitIdx >> 3] >> (ifEmitIdx & 7)) & 1;
-        ifEmitIdx++;
         gettoken();
         expect(LPAR, ER_S_NP);
         e1 = parseExpr(PRI_ALL);
@@ -64,6 +62,7 @@ stIf2(void)
         emitExpr(e1);
         FreeExpr(e1);
         parseBlock();
+        hasElse = (cur.type == ELSE);
         emit1(hasElse);  /* has_else comes after then block */
         if (cur.type == ELSE) {
             gettoken();
