@@ -90,13 +90,16 @@ headers, not the package.  The S-100 interface uses the board's own `74LVC245` b
   A8 → pin 11 B8)** to **JP2-1**, the /pHLDA edge net (no JP2 jumper).
   There is no pHLDA readback; the FPGA is the permanent master and
   always drives it.  The board's
-  /DIRECTION is read back on **P5-31** (the spare); the P21 2-4 jumper
+  /DIRECTION is read back on **U22-8** (A7; P5-31 is the same net); the
+  P21 2-4 jumper
   lets the FPGA flip the board to slave.  See `../proto-netlist.md`
   section 10 for the three bodges.  P5-2 is the buzzer.
 
-The prototype-area memory uses P15/P16 (addresses), P19 (data, through
-U15) and the 2mm header pins on P11/P5/P6; see `../README.md` for the
-wiring.
+The prototype-area memory ties at the 0.1" headers first — P15/P16
+(A0–A15), P19 (D0–D7), P65 (A16–A18//OE), P56 (the controls) — then
+the buffer DIPs (U33/U34/U15/U13/U22), then the 2 mm headers
+(P5/P6/P11).  The RTC controls and console are on the 2 mm headers
+(P11/P6); see `../README.md` for the wiring.
 
 - SD: `SD_CLK`/`SD_MISO`/`SD_MOSI`/`SD_CS_n` no longer use the LED
   bar.  The adaptor's nets are on P6 pins 2/4/6/8; jumper P6-2 → P6-7
@@ -107,9 +110,9 @@ wiring.
 - Console: the CP2102N Friend's TXD/RXD to P6-12 (R8) / P6-10 (R9); the 2651 is
   the only front end.
 - nwX287 RTC: the 24-pin module's AD0-AD7 share the SRAM data nets
-  (the 5 V side of U15); /AS, /DS, R/W, /CS are on **P5-17/15/13/11**
-  (also P6-31/29/27/25), with the
-  U13/U22 buffers disabled.  The module is 5 V; the FPGA reaches it
+  (the 5 V side of U15); /AS, /DS, R/W, /CS are on the **P11 even row**
+  pins 2/4/6/8 (R12–R16).  U22 stays disabled; U13 is enabled for
+  A16–A18//OE on P65-1..4 (DIP alternate U13 18–15).  The module is 5 V; the FPGA reaches it
   through U15 and holds the CPU while the bridge owns the bus.
 - VI0-VI7: P12 pins 1-8 (the U32 group).  The SS1 pair uses all eight;
   the HDCA interrupt is ORed onto VI0 internally.

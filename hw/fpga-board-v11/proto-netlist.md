@@ -5,11 +5,12 @@ millimetres (the proto holes are on a 2.54 mm grid; place each part on
 the nearest holes).  Pin 1 of every DIP/socket is the top-left (notch)
 pin; the two nwX287 and DIP-32 pin maps are at the end.
 
-All FPGA connections are made at the **WaveShare module's 2 mm
-headers** — P5, P6, P11, P12, P15, P16 and P19 — or the JTAG header,
-plus the named board pads (P13, P21, JP2, R1).  The module is the unit
-of connection; the FPGA package balls named in `v11.qsf` are internal
-to it and are not access points.
+FPGA connections land on the board's headers in this order: the
+**0.1" headers** (P12, P15, P16, P19, P65; P56 is the free 2x13),
+then the buffer DIPs, then the **2 mm module headers** (P5, P6, P11).
+The named board pads (P13, P21, JP2, R1) and the JTAG header are also
+access points.  The FPGA package balls named in `v11.qsf` are internal
+to the module and are not access points.
 
 **Do not** wire the SRAMs' 5 V data pins to a raw 3.3 V header pin:
 DQ0–DQ7 stay on the U15/P19 5 V side, and the nwX287's AD0–AD7 join
@@ -58,9 +59,11 @@ top edge and tap at each part.  P33-1 = GND, P33-2 = 3.3 V, P33-40 =
 
 ## 2. Address bus (RAM0 and RAM1 in parallel)
 
-A0–A7 come from P15 pins 1–8; A8–A15 from P16 pins 1–8; A16–A18 and
-/OE from P65 pins 1–4, buffered by U13.  Each segment is daisy-chained
-P15/P16/P65 → RAM0 → RAM1.
+A0–A7 come from P15 pins 1–8 (DIP alternate U33 B1–B8, pins 18–11);
+A8–A15 from P16 pins 1–8 (U34 B1–B8); A16–A18 and /OE from P65 pins
+1–4 (U13 B1–B4, pins 18–15; U13 is enabled A→B).  Each segment is
+daisy-chained header → RAM0 → RAM1.  Tie-in order: 0.1" header, then
+DIP, then the 2 mm header.
 
 | net | from | to |
 |---|---|---|
@@ -86,7 +89,8 @@ P15/P16/P65 → RAM0 → RAM1.
 
 ## 3. Data bus (D0–D7, shared by RAM0, RAM1 and the nwX287)
 
-D0–D7 come from P19 pins 1–8 (through U15).  The nwX287's AD0–AD7 join
+D0–D7 come from P19 pins 1–8 (DIP alternate U15 B1–B8, pins 18–11;
+P19 is the 5 V side).  The nwX287's AD0–AD7 join
 the same nets; the SRAM /CE and the module /CS are the mux.
 
 | net | from | to |
@@ -105,14 +109,20 @@ the same nets; the SRAM /CE and the module /CS are the mux.
 | net | from | to |
 |---|---|---|
 | /OE | P65-4 | RAM0-24 → RAM1-24 |
-| /WE | P5-16 | RAM0-29 → RAM1-29 |
-| /CE0 | P5-27 | RAM0-22 |
-| /CE1 | P5-29 | RAM1-22 |
+| /WE | P56 (0.1") or U22-9 | RAM0-29 → RAM1-29 |
+| /CE0 | P56 or U22-6 | RAM0-22 |
+| /CE1 | P56 or U22-7 | RAM1-22 |
+
+P56 is the free 2x13 beside the RAMs (0.1"); assign its pins.  Next is
+the U22 socket's A pins (it is left empty); P5-16/27/29/31 are the 2 mm
+last resort.  Do not use U22 pins 2–5 for A16–A18//OE — those are the
+module side of U13; its buffered outputs are at P65-1..4 / U13 pins
+18–15.
 
 ## 5. nwX287 control
 
-The four controls are on the P5 pins 11/13/15/17 (or the P6 pins
-25/27/29/31); use one header's instance, not both.
+The four controls are on the **P11 even row** pins 2/4/6/8
+(R12/R13/R14/R16).
 
 | net | from | to |
 |---|---|---|
@@ -124,9 +134,10 @@ The four controls are on the P5 pins 11/13/15/17 (or the P6 pins
 | /RST pull-up | RRST-1 | 5V |
 | MOT | GND | CLOCK0-1 |
 
-The **U13 (P65) and U22 (P17) buffers stay disabled**: the FPGA holds
-`P17_OE_n` and `P65_OE_n` high.  Do not wire the P17 or P65 headers;
-the duplicate pins are used at P5/P6/P11/P19.
+**U22 (P17) stays disabled** — the FPGA holds `P17_OE_n` high, and
+this build leaves the socket empty; do not wire the P17 header.
+**U13 (P65) is enabled** (`P65_OE_n` low, `P65_DIR` high) and drives
+A16–A18 and /OE out on P65-1..4 (0.1") / U13 pins 18–15 (DIP).
 
 Not connected: CLOCK0-2 (X1), CLOCK0-3 (X2), CLOCK0-19 (INT), CLOCK0-20 (BC), CLOCK0-23
 (SQW).  The nwX287 build cuts pins 2, 3, 20, 21 and 22; leave them
@@ -262,7 +273,7 @@ card's memory cycles from the SRAM.
 |---|---|---|---|
 | direction control | P21-2 (/DIRECTION) | P21-4 (/F_DIRECTION_SET) | fit the P21 2-4 jumper; the FPGA then drives /DIRECTION (1 master, 0 slave) |
 | pHLDA drive | FPGA ball **T15** (P7-10) via the **lifted U11 pin 3 pad** | **U17 pin 9 (A8)**; **U17 pin 11 (B8)** → **JP2 pin 1** (/pHLDA at P13-26) | lift U11 pin 3; remove the board's R1 (150 Ω); do not fit the JP2 jumper; U17's spare channel is the 3→5 stage, already enabled A→B |
-| direction readback | P5-31 (the spare header pin) | P21-2 (/DIRECTION) | the RTL's `dir_ok` compares F_DIRECTION with F_DIRECTION_SET; without it DMA silently never engages |
+| direction readback | P56 or U22-8 (A7; the P5-31 header is the same net) | P21-2 (/DIRECTION) | the RTL's `dir_ok` compares F_DIRECTION with F_DIRECTION_SET; without it DMA silently never engages |
 
 - pHLDA is **active high** and a push-pull master output, always
   driven.  Its source is the FPGA ball **T15** (P7-10), which used to
@@ -294,12 +305,12 @@ card's memory cycles from the SRAM.
   direction path.
 - The P19 DIR/OE and P15/P16 output enables are FPGA-driven; no bodge.
 
-## 11. Far-header flying wires (summary)
+## 11. Flying wires (summary)
 
-| signals | header pins |
+| signals | solder point |
 |---|---|
-| A16, A17, A18, /OE | P65-1, P65-2, P65-3, P65-4 (U13 buffered) |
-| /WE, /CE0, /CE1 | P5-16, P5-27, P5-29 |
+| A16, A17, A18, /OE | P65-1..4 (0.1") or U13 pins 18–15 |
+| /WE, /CE0, /CE1 | P56 (0.1") or U22 pins 9/6/7; P5 last |
 | nwX287 /AS, /DS, R/W, /CS | P11-2, P11-4, P11-6, P11-8 |
 | pHLDA | P7-10 (T15) → lifted U11-3 pad → U17-9; U17-11 → JP2-1 (R1 out, no JP2) |
 | microSD | native: P20-4..7 on P6-2/4/6/8 = R10/P9/P11/R11, no jumpers |
@@ -335,11 +346,11 @@ K15) is the board-active heartbeat.
 
 | pin | net | pin | net |
 |---|---|---|---|
-| 1 | MOT → GND | 13 | /CS ← P5-11 |
-| 2 | X1 (NC) | 14 | /AS ← P5-17 |
-| 3 | X2 (NC) | 15 | R/W ← P5-13 |
+| 1 | MOT → GND | 13 | /CS ← P11-8 |
+| 2 | X1 (NC) | 14 | /AS ← P11-2 |
+| 3 | X2 (NC) | 15 | R/W ← P11-6 |
 | 4 | AD0 → D0 | 16 | VSS → GND |
-| 5 | AD1 → D1 | 17 | /DS ← P5-15 |
+| 5 | AD1 → D1 | 17 | /DS ← P11-4 |
 | 6 | AD2 → D2 | 18 | /RST ← RRST |
 | 7 | AD3 → D3 | 19 | INT (NC) |
 | 8 | AD4 → D4 | 20 | BC (NC) |

@@ -4,6 +4,9 @@ set_global_assignment -name TOP_LEVEL_ENTITY v11_top
 set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
 set_global_assignment -name NUM_PARALLEL_PROCESSORS 4
 set_global_assignment -name RESERVE_ALL_UNUSED_PINS "AS INPUT TRI-STATED"
+# The WaveShare module's I/O banks run at 3.3 V; the 2.5 V rail is PLL
+# VCCA only.  Without this, Quartus defaults every pin to 2.5-V LVTTL.
+set_global_assignment -name STRATIX_DEVICE_IO_STANDARD "3.3-V LVTTL"
 set_global_assignment -name SDC_FILE v11.sdc
 set_global_assignment -name VHDL_INPUT_VERSION VHDL_2008
 

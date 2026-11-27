@@ -4,6 +4,10 @@ This is the authority for the prototype-area wiring.  The board's own
 designators (U1–U34, R1–R12, C1–C54, SW1/SW2, P1–P67) are **not**
 reused; the proto parts are named by function.
 
+**Tie-in order:** 0.1" headers first (P15, P16, P19, P65; P56 is the
+free 2x13 by the RAMs), then the buffer DIPs, then the 2 mm headers
+(P5/P6/P11).
+
 ## Placement
 
 | name      | part                    | position (mm)      | note                      |
@@ -49,16 +53,17 @@ the second row of each socket is bent to fit.
 
 | net   | from     | RAM0                     | RAM1      |
 |-------|----------|--------------------------|-----------|
-| A0-A7 | P15-1..8 | RAM0-12,11,10,9,8,7,6,5  | RAM1 same |
-| A8-A15 | P16-1..8 | RAM0-27,26,23,25,4,28,3,31 | RAM1 same |
-| A16   | P65-1    | RAM0-2                   | RAM1-2    |
-| A17   | P65-2    | RAM0-30                  | RAM1-30   |
-| A18   | P65-3    | RAM0-1                   | RAM1-1    |
-| /OE   | P65-4    | RAM0-24                  | RAM1-24   |
+| A0-A7 | P15-1..8 (U33 B1-B8) | RAM0-12,11,10,9,8,7,6,5  | RAM1 same |
+| A8-A15 | P16-1..8 (U34 B1-B8) | RAM0-27,26,23,25,4,28,3,31 | RAM1 same |
+| A16   | P65-1 (U13-18) | RAM0-2                   | RAM1-2    |
+| A17   | P65-2 (U13-17) | RAM0-30                  | RAM1-30   |
+| A18   | P65-3 (U13-16) | RAM0-1                   | RAM1-1    |
+| /OE   | P65-4 (U13-15) | RAM0-24                  | RAM1-24   |
 
 A16–A18 and /OE are buffered by U13: `P65_OE_n` (B12, P5-8) is low
-and `P65_DIR` (N12, P6-1) is high, so the module nets drive the P65
-header's pins 1–4 (U13 B1–B4).  U22 stays disabled.  P65 pins 5–8
+and `P65_DIR` (N12, P6-1) is high, so P65-1..4 (0.1") are the buffered
+outputs; the U13 B1–B4 DIP pins 18–15 are the next choice.  U22 stays
+disabled.  P65 pins 5–8
 mirror D7–D4 (U13's A5–A8 are on T3–T6); leave them unconnected.
 
 The order of A0–A18 among the SRAM address pins is free — see
@@ -83,14 +88,14 @@ after any pin-plan edit.
 
 | net | from  | RAM0    | RAM1    | CLOCK0 (AD) | BUF0 (B1–B8) |
 |-----|-------|---------|---------|-------------|--------------|
-| D0  | P19-1 | RAM0-13 | RAM1-13 | CLOCK0-4    | BUF0-18      |
-| D1  | P19-2 | RAM0-14 | RAM1-14 | CLOCK0-5    | BUF0-17      |
-| D2  | P19-3 | RAM0-15 | RAM1-15 | CLOCK0-6    | BUF0-16      |
-| D3  | P19-4 | RAM0-17 | RAM1-17 | CLOCK0-7    | BUF0-15      |
-| D4  | P19-5 | RAM0-18 | RAM1-18 | CLOCK0-8    | BUF0-14      |
-| D5  | P19-6 | RAM0-19 | RAM1-19 | CLOCK0-9    | BUF0-13      |
-| D6  | P19-7 | RAM0-20 | RAM1-20 | CLOCK0-10   | BUF0-12      |
-| D7  | P19-8 | RAM0-21 | RAM1-21 | CLOCK0-11   | BUF0-11      |
+| D0  | P19-1 (U15-18) | RAM0-13 | RAM1-13 | CLOCK0-4    | BUF0-18      |
+| D1  | P19-2 (U15-17) | RAM0-14 | RAM1-14 | CLOCK0-5    | BUF0-17      |
+| D2  | P19-3 (U15-16) | RAM0-15 | RAM1-15 | CLOCK0-6    | BUF0-16      |
+| D3  | P19-4 (U15-15) | RAM0-17 | RAM1-17 | CLOCK0-7    | BUF0-15      |
+| D4  | P19-5 (U15-14) | RAM0-18 | RAM1-18 | CLOCK0-8    | BUF0-14      |
+| D5  | P19-6 (U15-13) | RAM0-19 | RAM1-19 | CLOCK0-9    | BUF0-13      |
+| D6  | P19-7 (U15-12) | RAM0-20 | RAM1-20 | CLOCK0-10   | BUF0-12      |
+| D7  | P19-8 (U15-11) | RAM0-21 | RAM1-21 | CLOCK0-11   | BUF0-11      |
 
 BUF0's B side is the boot-DIP path: B1–B8 are pins 18–11, so the P19
 data lines run D0 → B1 … D7 → B8.  The buffer is enabled only while
@@ -123,9 +128,9 @@ GND).
 
 | net   | from  | to               |
 |-------|-------|------------------|
-| /WE   | P5-16 | RAM0-29, RAM1-29 |
-| /CE0  | P5-27 | RAM0-22          |
-| /CE1  | P5-29 | RAM1-22          |
+| /WE   | P56 (0.1") or U22-9 | RAM0-29, RAM1-29 |
+| /CE0  | P56 or U22-6 | RAM0-22          |
+| /CE1  | P56 or U22-7 | RAM1-22          |
 | /AS   | P11-2 | CLOCK0-14        |
 | /DS   | P11-4 | CLOCK0-17        |
 | R/W   | P11-6 | CLOCK0-15        |
@@ -135,6 +140,11 @@ GND).
 
 CLOCK0 pins 2, 3, 19, 20, 21, 22, 23: leave alone (RCL 5 V / EXTRAM GND
 if fitted).
+
+Tie the controls at P56 (the free 2x13, 0.1") first, then the U22
+socket (left empty) pins 9/6/7/8; P5-16/27/29/31 is the 2 mm last
+resort.  U22 pins 2–5 are the module side of U13 — for A16–A18//OE use
+P65-1..4 (or U13 pins 18–15), not U22 pins 5/4/3/2.
 
 ## VI0–VI7
 
@@ -202,7 +212,7 @@ different class.
 | pHLDA pull-down   | 10 kΩ U17-9 → GND                       |
 | board R1          | **do not fit** (150 Ω pHLDA series)     |
 | JP2               | **do not fit** (RR9 pHLDA pull-up)      |
-| direction readback | P5-31 → P21-2                           |
+| direction readback | P56 or U22-8 → P21-2                   |
 | buzzer            | P5-2 → JP15 (fit) → Q1/SP1              |
 
 ## Notes
@@ -215,6 +225,8 @@ different class.
   register write, then the SW2-selected source (F = console mirror).
 - The buzzer plays a 200 ms tone on each task register write, pitched
   by the task nibble.
-- U13 (P65) and U22 (P17) stay disabled; do not wire those headers.
+- U22 (P17) stays disabled and its socket is left empty; do not wire
+  the P17 header.  U13 (P65) is enabled for A16–A18//OE on P65-1..4
+  (0.1"; DIP alternate U13 pins 18–15).
 - RAM0/RAM1: DIP-32, pin 1 square pad, rows along X; CLOCK0: DIP-24
   likewise.

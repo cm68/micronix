@@ -23,8 +23,8 @@ plus the P5/P6 headers and a large prototyping area, instead of shield
 sockets.
 
 The connection unit is the **WaveShare CoreEP4CE10 module**: its pins
-come out on the 2 mm headers (P5, P6, P11, P12, P15, P16, P19) and the
-JTAG header.  The FPGA package balls named in `v11.qsf` are inside the
+come out on the 2 mm module headers (P5, P6, P11), the board's 0.1"
+group headers (P12, P15, P16, P19, P65), and the JTAG header.  The FPGA package balls named in `v11.qsf` are inside the
 module and are not access points; every build instruction uses the
 header pin numbers.
 
@@ -61,16 +61,17 @@ pins for the whole machine are:
 
 | function | pins | notes |
 |---|---|---|
-| A0–A7 | **P15** pins 1–8 | the U33 output group (DIR strapped out) |
-| A8–A15 | **P16** pins 1–8 | the U34 output group (DIR strapped out) |
-| D0–D7 | **P19** pins 1–8 | the U15 group, DIR/OE from the FPGA |
-| A16–A18 | **P11** pins 2/4/6 | the P11 even row |
-| /OE, /WE, /CE0, /CE1 | **P11-8** + **P5** 16/27/29 | the P17 header itself is input-only |
-| direction readback | **P5-31** | see the DMA bodges |
+| A0–A7 | **P15** pins 1–8 (0.1") | DIP alternate U33 18–11 |
+| A8–A15 | **P16** pins 1–8 (0.1") | DIP alternate U34 18–11 |
+| D0–D7 | **P19** pins 1–8 (0.1") | DIP alternate U15 18–11 |
+| A16–A18 | **P65** pins 1–3 (0.1") | DIP alternate U13 18–16 |
+| /OE | **P65-4** (0.1") | DIP alternate U13-15 |
+| /WE, /CE0, /CE1 | **P56** (0.1") or U22 9/6/7 | P5 16/27/29 is 2 mm last |
+| direction readback | **P56** or U22-8 (A7) | P5-31 is 2 mm last; see the DMA bodges |
 | VI0–VI7 | **P12** pins 1–8 | the U32 input group; 16-pin ribbon from P3 |
 | UART TX/RX | **P6** pins 12/10 | the Adafruit CP2102N Friend at the top edge |
 | microSD | **P6-7/1/9** and **P11-10** | adaptor nets P6-2/4/6/8 jumped off the LED bar; P11-10 is /CS |
-| nwX287 RTC | 8 AD on the SRAM data nets + 4 controls on **P5-17/15/13/11** | 5 V module; the SRAM /CE and the module /CS are the data mux |
+| nwX287 RTC | 8 AD on the SRAM data nets + 4 controls on **P11-2/4/6/8** (R12–R16) | 5 V module; the SRAM /CE and the module /CS are the data mux |
 | switch register | **0x402**, supervisor; six bits (7–2) | the CPU board's DIP is a build-time strap (`BOOT_DIP`), default no boot (monitor) |
 | diagnostic selector | the on-board **SW2** (P5-19/21/23/25) | binary code, ON = 1; from the first task register write it selects the LED bar's source |
 | debug LED bar | **F_BAR0–7** (P6 18/20/22/24/26/28/30/32) | D1–D8, active low; moved off the SD |
@@ -84,8 +85,9 @@ P17∪P19∪P65 16), plus the P11 even-row pins and the P5/P6 extras
 (SD 4, SW 4, F_V0/1 2, F_BAR 8, BOARD_RESET, P65_DIR); the S-100 bus
 uses its own dedicated buffers on P7/P8 (A0–A23, DI/DO,
 control/status) and is unaffected.  The allocation uses
-P5-17/15/13/11 (or P6-31/29/27/25) for the RTC's four controls (the
-U13/U22 buffers stay disabled); P5-31 is the direction readback; the
+the P11 even row pins 2/4/6/8 (R12–R16) for the RTC's four controls
+(U22 stays disabled; U13 is enabled for A16–A18//OE on P65-1..4, DIP
+alternate U13 18–15); the direction readback is P56 or U22-8; the
 SD moved to the F_V0/F_V1/P65_DIR pins with /CS on P16, pHLDA is the
 T15 output through the lifted U11-3 pad and U17's spare channel, and
 the F_BAR4–7 are now part of the debug bar.
@@ -160,8 +162,8 @@ made there.
   and a CR1220/CR1225 cell) in a 24-pin socket.  Its AD0-AD7 bus
   shares the SRAM data nets on the 5 V side of U15: the SRAM's /CE is
   high during the access and the module's /CS selects it, so the chip
-  selects are the data mux.  /AS, /DS, R/W and /CS are on
-  P5-17/15/13/11 (also P6-31/29/27/25).  The module is 5 V; MOT is
+  selects are the data mux.  /AS, /DS, R/W and /CS are on the P11
+  even row pins 2/4/6/8 (R12–R16).  The module is 5 V; MOT is
   grounded for Intel mode, /RST is tied high, and INT/SQW are unused.
   The bridge holds the CPU and gates the SRAM off while it owns P19.
 - **The HDCA** at 0x50–0x53, port-mapped and non-DMA, backed by the
@@ -198,9 +200,10 @@ board profile that maps the SD image and the USB-UART stream, as
 
 ## 6. Build plan
 
-1. Wire the two SRAM sockets in the proto area: A0–A15 from P15/P16,
-   A16–A18 and /OE from P11, /WE and the chip selects from P5, data
-   from P19; add the decoupling and the 5 V rail.  The complete
+1. Wire the two SRAM sockets in the proto area: A0–A15 at P15/P16,
+   A16–A18 and /OE at P65, data at P19, /WE and the chip selects at
+   P56 (or the U22 DIP; the 2 mm headers are last); add the decoupling
+   and the 5 V rail.  The complete
    point-to-point build list is `fpga-board-v11/proto-netlist.md`, and
    the placement drawing is `fpga-board-v11/proto-layout.png`.
 2. Wire the VI ribbon from P3's even pins to P12 pins 1–8, with RPVI
@@ -212,7 +215,7 @@ board profile that maps the SD image and the USB-UART stream, as
    are already wired to the P20 adaptor); boot the mon5.0 selector and
    the HDCA from the SD.
 5. Fit the nwX287 in its 24-pin socket (AD0-7 on the SRAM data nets,
-   controls on P5-17/15/13/11, 5 V); prove the MSM5832 mirror with
+   controls on P11-2/4/6/8, 5 V); prove the MSM5832 mirror with
    `ss1_rtcinit`/`ss1_rtcwrite` and the year digits.
 6. Implement the SS1 PIC pair, the 8253 and the eight VI inputs; run
    the kernel's attach/tickle test on all eight lines.
@@ -224,7 +227,7 @@ board profile that maps the SD image and the USB-UART stream, as
 
 The module-pin names here (T3, L7, ...) are the WaveShare module's
 pins; they are not access points.  The build uses their header
-instances (P5/P6/P11); see `fpga-board-v11/proto-netlist.md`.
+instances (P5/P6/P11/P65); see `fpga-board-v11/proto-netlist.md`.
 
 The V1.1a's module connector (`P7`/`P8`) and its S-100 interface are
 the **same nets as the V2** — verified pin for pin (P7 19-51, the
@@ -267,21 +270,21 @@ Use each module pin once.  A workable allocation for this machine:
 - **P15** (outputs) A0-A7, **P16** (outputs) A8-A15, **P19** D0-D7,
   **P12** (inputs) VI0-VI7.  These groups' pins are on the module
   (P7/P8/P6) and do not overlap.
-- A16-A18 and /OE from the **P11 even row** pins 2/4/6/8; /WE and the
-  two chip selects from **P5** pins 16/27/29.  The P17 *header* is an
-  input-only group, so those four pins are taken from P5, where they
-  also appear raw.
+- A16-A18 and /OE at **P65** pins 1–4 (0.1"; DIP alternate U13
+  18–15); /WE and the two chip selects at **P56** (0.1") or the
+  **U22** DIP.  The P17 *header* is input-only.
 - The UART TX/RX from **P6** pins 12/10.
 - Leave the **P65** group's T3–T6 half and the P11 odd row's UART
-  pins alone.  The RTC's four controls are taken from one header's
-  instance (P5-17/15/13/11 or P6-31/29/27/25); the U13/U22 buffers
-  stay disabled.
+  pins alone.  The RTC's four controls are taken from the **P11 even
+  row** pins 2/4/6/8 (R12–R16); U22 stays disabled, and U13 is enabled
+  for A16–A18//OE.
 - The P5 even row (the P17/P12 pins) is otherwise spare.
 - If a shared pin is needed in two groups, enable only one group's
   buffer at a time.
 - For every duplicated net, configure the **second tied module pin as
-  an input or leave it unused**; never assign it an output.  The P65
-  buffer (OE on P5-8) and the P17 buffer (U22) stay disabled.
+  an input or leave it unused**; never assign it an output.  The P17
+  buffer (U22) stays disabled; U13 (P65) is enabled for the A16–A18//OE
+  outputs.
 
 The board works as the documented configurations do; the single-board
 plan above simply avoids the duplicated pins.  A continuity check of
@@ -297,7 +300,7 @@ given PCB.
 - The DMA-in bodges (`fpga-board-v11/proto-netlist.md` section 10):
   P21 2-4, **U11 pin 3 lifted** and **R1 removed**, with T15 (P7-10)
   driving the freed /F_pHLDA pad into **U17 pin 9** and **U17 pin 11**
-  to **JP2-1** (the /pHLDA edge net, no JP2 jumper), P5-31 →
+  to **JP2-1** (the /pHLDA edge net, no JP2 jumper), P56 or U22-8 →
   /DIRECTION, and a 10 kΩ pull-down on U17 pin 9.  pHLDA is active
   high and driven only by the permanent master; there is no readback.
   P5-2 is the buzzer.

@@ -18,10 +18,12 @@ holes apart, 16 pins at 2.54 mm per row); the nwX287 socket is 24-pin,
 same 15.24 mm rows, 12 pins per row.  **Build from
 `proto-netlist.md`** — this file gives the rules and the pin maps.
 
-All FPGA connections are made at the **WaveShare module's 2 mm
-headers** (P5, P6, P11, P12, P15, P16, P19) or the JTAG header.  The
-module is the unit of connection; the FPGA package balls named in
-`v11.qsf` are internal to it and are not access points.
+FPGA connections land on the board's headers in this order: the
+**0.1" headers** (P12, P15, P16, P19, P65; P56 is the free 2x13),
+then the buffer DIPs, then the **2 mm module headers** (P5, P6, P11).
+The named board pads (P13, P21, JP2, R1) and the JTAG header are also
+access points.  The FPGA package balls named in `v11.qsf` are internal
+to the module and are not access points.
 
 ## Power in the proto field
 
@@ -81,35 +83,60 @@ is not a choice:
 | P17 pins 1–4 / 5–8 | U22 | in (DIR = GND) | unused; see below |
 | P65 | U13 | A→B (DIR high) | A16–A18, /OE (buffered) |
 
-**U22 (P17) stays disabled** — the FPGA holds `P17_OE_n` high; do not
-wire the P17 header.  **U13 (P65) is enabled as an A→B buffer** for
-A16–A18 and /OE: `P65_OE_n` (B12, P5-8) is low and `P65_DIR` (N12,
-P6-1) is high.  P65 pins 1–4 are the buffered outputs; pins 5–8 mirror
-D7–D4 and must be left unconnected.
+**U22 (P17) stays disabled** — this build leaves the socket empty, and
+the FPGA holds `P17_OE_n` high regardless; do not wire the P17 header.
+The socket's A side is the module nets, so its pins are usable wire
+points:
+
+| U22 pin | A | signal | also at |
+|---|---|---|---|
+| 2 | A1 | /OE | P5-11 |
+| 3 | A2 | A18 | P5-13 |
+| 4 | A3 | A17 | P5-15 |
+| 5 | A4 | A16 | P5-17 |
+| 6 | A5 | /CE0 | P5-27 |
+| 7 | A6 | /CE1 | P5-29 |
+| 8 | A7 | /DIRECTION | P5-31 |
+| 9 | A8 | /WE | P5-16 |
+
+Pin 1 (DIR) is grounded, 10 is GND, 19 (`P17_OE_n`) is held high and
+20 is 3.3 V.  The B side (pins 18–11) is P17 pins 1–8 and is unused.
+
+**U13 (P65) is enabled as an A→B buffer** for A16–A18 and /OE:
+`P65_OE_n` (B12, P5-8) is low and `P65_DIR` (N12, P6-1) is high.
+U13 B1–B4 (pins 18–15) are the buffered outputs — solder there; the
+P65 header pins 1–4 are the same nets.  P65 pins 5–8 mirror D7–D4 and
+must be left unconnected.
 
 The eight P12 pins are therefore **inputs** and must not be assigned
-as outputs in the FPGA pin plan.  The P5 pins 16/27/29/31 are also
-U22's A side, so while they carry /WE, the chip selects and the
-direction readback, **/FPGA_P17_OE\* must be kept high** so U22 stays
-disabled.
+as outputs in the FPGA pin plan.  U22 pins 2–5 are A16–A18//OE and
+pins 6–9 are /CE0, /CE1, /DIRECTION and /WE; do not land A16–A18//OE
+on both P65 (or U13 pins 18–15) and U22 pins 5/4/3/2, or U13's input
+and output nets are shorted.
 
 ## Memory wiring
 
 ### Address, control, data
 
-| net | header pin | note |
-|---|---|---|
-| A0–A7 | P15 pins 1–8 | out |
-| A8–A15 | P16 pins 1–8 | out |
-| A16 | P65-1 | buffered by U13 |
-| A17 | P65-2 | |
-| A18 | P65-3 | |
-| /OE | P65-4 | |
-| /WE | P5-16 | |
-| /CE0 | P5-27 | RAM0 selected when A19 = 0 |
-| /CE1 | P5-29 | RAM1 selected when A19 = 1 |
-| direction readback | P5-31 | see the DMA bodges |
-| D0–D7 | P19 pins 1–8 | through U15 |
+| net | first choice (0.1" header) | next (DIP) | last (2 mm) |
+|---|---|---|---|
+| A0–A7 | **P15** pins 1–8 | U33 pins 18→11 | — |
+| A8–A15 | **P16** pins 1–8 | U34 pins 18→11 | — |
+| A16 | **P65-1** | U13-18 (B1) | — |
+| A17 | **P65-2** | U13-17 (B2) | — |
+| A18 | **P65-3** | U13-16 (B3) | — |
+| /OE | **P65-4** | U13-15 (B4) | — |
+| /WE | **P56** (2x13, free) | U22-9 (A8) | P5-16 |
+| /CE0 | **P56** | U22-6 (A5) | P5-27; RAM0 when A19 = 0 |
+| /CE1 | **P56** | U22-7 (A6) | P5-29; RAM1 when A19 = 1 |
+| direction readback | **P56** | U22-8 (A7) | P5-31; see the DMA bodges |
+| D0–D7 | **P19** pins 1–8 | U15 pins 18→11 | — |
+
+Tie-in order: **0.1" headers first** (P15, P16, P19, P65; P56 is the
+free 2x13 beside the RAMs), **buffer DIPs next**, **2 mm headers last**
+(P5, P6, P11).  U33/U34/U15/U13 are populated; U22 is left empty.  P56
+is unconnected on the stock board — bring the four controls to it and
+record the pin assignment, or leave them on the U22 DIP.
 
 A19 is decoded inside the FPGA into /CE0 and /CE1; the 512K×8 parts have
 no A19 pin.
@@ -293,26 +320,29 @@ the point-to-point is `proto-netlist.md` section 10:
   no readback and no other driver.
 - U17 is 3.3 V: its B side drives the board's "5 V side" at 3.3 V like
   every other `/5V_*` signal, which the TTL receivers accept.
-- Wire **P5-31** (the spare) to **/DIRECTION** (P21-2) so the RTL's
-  `dir_ok` can see the flip.
+- Wire **P56** or **U22-8** (A7; P5-31 is the same net) to **/DIRECTION**
+  (P21-2) so the RTL's `dir_ok` can see the flip.
 
 **P5-2 is the buzzer** (ball D11, JP15 → Q1), not a spare: the
 firmware-driven BUZZER output uses it.  Do not wire it to pHLDA.
 
 ## Routing notes
 
-- The A0–A15 and D0–D7 bundles are short (P15/P16/P19 are at x 163–171,
+- The A0–A15 and D0–D7 bundles are short (U33/U34/U15 are at x 160–171,
   beside the sockets).  Keep them tight to the board.
-- The A16–A18 and /OE run to **P11** (x 48–64, y 34–42), the /WE,
-  chip selects and the RTC's four controls to **P5** (x 44–75,
-  y 106–110), and the CP2102N's TXD/RXD to **P6** (x 33–64, y 46–50).
-  These are 150–220 mm flying wires across the module and buffer area;
-  install each as a taped bundle with its own ground return, and keep
-  the 6 MHz bus timing in mind.  This is the one place the V1.1's
-  header placement, not the FPGA, sets the limit.
-- Do not route the 5 V SRAM data pins anywhere except P19 (U15's B
-  side, 5 V tolerant).  The raw 3.3 V header pins (P5/P6/P11) are 3.3 V
-  only.
+- Tie the memory lines in this order: **0.1" header, buffer DIP,
+  2 mm header**.  A0–A7 at **P15**, A8–A15 at **P16**, A16–A18//OE at
+  **P65**, D0–D7 at **P19**; the four controls at **P56** (the free
+  2x13 beside the RAMs) or the **U22** DIP.  The buffer DIPs are
+  U33/U34/U13/U15/U22 (pins in the table above); P5/P6/P11 are the
+  2 mm last resort.  The RTC's four controls have no 0.1" or DIP
+  landing and go to the **P11** even row (x 48–64, y 34–42); the
+  CP2102N's TXD/RXD go to **P6** (x 33–64, y 46–50).  Install each as
+  a taped bundle with its own ground return, and keep the 6 MHz bus
+  timing in mind.
+- Do not route the 5 V SRAM data pins anywhere except the **P19** side
+  of U15 (pins 18–11; 5 V tolerant).  The raw 3.3 V header pins
+  (P5/P6/P11) are 3.3 V only.
 - The P19 group needs its DIR/OE pins (`/FPGA_P19_DIR`,
   `/FPGA_P19_OE*`) driven by the FPGA; they are board nets, not proto
   wiring.
