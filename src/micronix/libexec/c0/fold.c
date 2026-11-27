@@ -16,6 +16,29 @@
 
 extern void freeNode(struct expr *e);
 
+
+/*
+ * A folded value is held in the host's wider arithmetic.  Cut it to
+ * the width of its type and sign-extend, which is the same discipline
+ * the unary and binary folds both need; keeping one copy here is what
+ * stops them drifting apart.
+ */
+static void
+wrapconst(struct expr *n)
+{
+    if (!n->type || (n->type->flags & (TF_POINTER | TF_ARRAY | TF_FUNC)))
+        return;
+    if (n->type->size == 1) {
+        n->v &= 0xff;
+        if (!(n->type->flags & TF_UNSIGNED) && (n->v & 0x80))
+            n->v |= 0xffffff00L;
+    } else if (n->type->size == 2) {
+        n->v &= 0xffff;
+        if (!(n->type->flags & TF_UNSIGNED) && (n->v & 0x8000L))
+            n->v |= 0xffff0000L;
+    }
+}
+
 /*
  * Fold a single node if both operands are constants.
  * Returns folded CONST expr, or original expr if not foldable.
@@ -68,15 +91,7 @@ foldNode(struct expr *e)
         else if (e->op == BANG) uv = !uv;
         left->type = e->type;
         left->v = uv;
-        if (left->type->size == 1) {
-            left->v &= 0xff;
-            if (!(left->type->flags & TF_UNSIGNED) && (left->v & 0x80))
-                left->v |= 0xffffff00L;
-        } else {
-            left->v &= 0xffff;
-            if (!(left->type->flags & TF_UNSIGNED) && (left->v & 0x8000L))
-                left->v |= 0xffff0000L;
-        }
+        wrapconst(left);
         left->flags = E_CONST | (e->flags & E_FUNARG);
         left->next = e->next;
         left->left = NULL;
@@ -360,25 +375,13 @@ foldNode(struct expr *e)
     left->v = lv;
     left->type = rel ? inttype : e->type;
     /*
-     * Wrap the folded value to the width of its type.  Folding runs
-     * in the host's arithmetic, which is wider than the target's:
-     * without this, 3115*31 kept bits sixteen and up that no Z80
-     * int ever holds, and a later cast or comparison read them as
-     * real.  Wrapping here is also what makes a host-built c0 and
-     * a self-hosted one fold identically.
+     * Folding runs in the host's arithmetic, which is wider than the
+     * target's: without the wrap, 3115*31 kept bits sixteen and up
+     * that no Z80 int ever holds, and a later cast or comparison read
+     * them as real.  It is also what makes a host-built c0 and a
+     * self-hosted one fold identically.
      */
-    if (left->type &&
-        !(left->type->flags & (TF_POINTER | TF_ARRAY | TF_FUNC))) {
-        if (left->type->size == 1) {
-            left->v &= 0xff;
-            if (!(left->type->flags & TF_UNSIGNED) && (left->v & 0x80))
-                left->v |= 0xffffff00L;
-        } else if (left->type->size == 2) {
-            left->v &= 0xffff;
-            if (!(left->type->flags & TF_UNSIGNED) && (left->v & 0x8000L))
-                left->v |= 0xffff0000L;
-        }
-    }
+    wrapconst(left);
     left->flags = E_CONST | (e->flags & E_FUNARG);
     left->next = e->next;
     left->left = NULL;
