@@ -170,7 +170,16 @@ extern unsigned char repaltn;
  * one-based slot (0 = no rules); the slot picks the run's start and
  * length.  The op byte is not in the table.
  */
-extern unsigned char ruleord[256];
+/*
+ * The roots are the real operators (0..65) and the synthetic in-stack
+ * forms (INHL..INL), so two small maps cover them and the 256-byte
+ * direct map is not needed.  mkruleidx refuses a root outside them.
+ */
+#define OPMAP_LO	96
+#define OPMAP_BASE	200
+#define OPMAP_HI	40
+extern unsigned char ruleord_lo[OPMAP_LO];
+extern unsigned char ruleord_hi[OPMAP_HI];
 extern unsigned short rulestart[];
 extern unsigned char rulecount[];
 #ifdef DEBUG

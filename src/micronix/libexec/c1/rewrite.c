@@ -1856,7 +1856,13 @@ no_regconv:
 	 * INBC, and each of those used to walk the whole table to learn
 	 * there was nothing for it.  Now it is one failed subscript.
 	 */
-	slot = ruleord[e->op];
+	if (e->op < OPMAP_LO)
+		slot = ruleord_lo[e->op];
+	else if (e->op >= OPMAP_BASE &&
+	    e->op < OPMAP_BASE + OPMAP_HI)
+		slot = ruleord_hi[e->op - OPMAP_BASE];
+	else
+		return NULL;
 	if (!slot)
 		return NULL;
 	first = rulestart[slot - 1];
