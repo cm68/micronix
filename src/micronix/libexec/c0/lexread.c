@@ -62,11 +62,11 @@ char strbuf[STRBUFSIZE];
 /* Globals for error reporting */
 char *filename;
 int lineno = 0;
-static char filenameBuf[256];
+static char filenameBuf[128];
 
 /* Input buffer */
 static int lexFd = -1;
-static unsigned char lexBuf[512];
+static unsigned char lexBuf[256];
 static int lexPos = 0;
 static int lexValid = 0;
 /*
