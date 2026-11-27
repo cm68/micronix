@@ -341,7 +341,7 @@ intern(char *name)
 void
 namWrite(char *o1)
 {
-	static char nf[256];
+	static char nf[128];
 	unsigned char two[2];
 	struct iblock *b;
 	int n, fd, i;
@@ -432,7 +432,7 @@ isPrintable(unsigned char c)
 	return c >= 0x20 && c <= 0x7e && c != '"' && c != '\\';
 }
 
-char asciibuf[128];
+char asciibuf[64];
 /*
  * Emit a string as .db with ASCII literals and hex for non-printable.
  * Groups printable chars up to 60, breaks on non-printable.
