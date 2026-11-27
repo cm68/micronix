@@ -721,7 +721,7 @@ ksdone(void)
 		else if (ks_base && ks_isagg)
 			vadd(ks_name, ks_base, 0, 0);
 	}
-	if (flt_active && ks_name && ks_flt && !ks_stars && !ks_nbrk)
+	if (flt_active && ks_name && ks_flt && !ks_stars && !ks_nbrk && !ks_isagg)
 		vflt(ks_name);
 	ks_name = 0;
 	ks_stars = 0;
@@ -731,11 +731,57 @@ ksdone(void)
 	/* the base type survives a comma: "float a, b;" */
 }
 
+/*
+ * Function parameter types, scanned from the ANSI header the walker
+ * emits (K&R heads are converted to it first).  Only names matter: a
+ * float scalar parameter is flagged, and every named parameter enters
+ * the body's scope so it shadows an outer float.  Nested parentheses
+ * (function pointers) and array brackets are skipped.
+ */
+static unsigned char fp_in, fp_flt, fp_star, fp_arr;
+static char *fp_name;
+
+static void
+fp_reset(void)
+{
+	fp_flt = fp_star = fp_arr = 0;
+	fp_name = 0;
+}
+
+static void
+fp_end(void)
+{
+	if (fp_name && fp_flt && !fp_star && !fp_arr)
+		flt_padd(fp_name);
+	fp_reset();
+}
+
+static void
+fp_tok(struct token *t)
+{
+	if (!fp_in)
+		return;
+	switch (t->type) {
+	case FLOAT:
+	case DOUBLE:	fp_flt = 1; break;
+	case STAR:
+	case TIMES:	fp_star++; break;
+	case LBRACK:	fp_arr = 1; break;
+	case SYM:	if (!fp_name)
+				fp_name = t->v.name;
+			break;
+	case COMMA:	fp_end(); break;
+	case RPAR:	fp_end(); fp_in = 0; break;
+	}
+}
+
 void
 kscan(struct token *t)
 {
 	if (t->type == NEWLINE || t->type == LINENO)
 		return;
+	if (fp_in)
+		fp_tok(t);
 	if (ks_awtag) {
 		ks_awtag = 0;
 		if (t->type == SYM) {
@@ -814,8 +860,14 @@ kscan(struct token *t)
 		case SYM:	if (!ks_pd && !ks_name)
 					ks_name = t->v.name;
 				break;
-		case LPAR:	if (!ks_pd && ks_name)
-					ks_name = 0;  /* a function */
+		case LPAR:	if (!ks_pd && ks_name) {
+					if (flt_active && ks_flt &&
+					    !ks_stars)
+						vflt(ks_name);
+					fp_in = 1;
+					fp_reset();
+					ks_name = 0;	/* a function */
+				}
 				ks_pd++;
 				break;
 		case RPAR:	if (ks_pd) ks_pd--;
@@ -1859,6 +1911,10 @@ norm_init(void)
 	ks_awtag = 0;
 	ks_tag = 0;
 	ks_kind = 0;
+	ks_flt = 0;
+	ks_isagg = 0;
+	fp_in = 0;
+	fp_reset();
 }
 
 /*
@@ -1877,6 +1933,13 @@ norm_run(void)
 		pull(&t);
 		if (t.type == E_O_F)
 			return;
+		/*
+		 * A function's parameter list is followed by its body,
+		 * or by a ; when it is only a prototype.  Anything but
+		 * the body drops the pending parameters.
+		 */
+		if (t.type != BEGIN && t.type != NEWLINE && t.type != LINENO)
+			flt_pclr();
 		if (t.type == BEGIN) {
 			if (inagg) {
 				inagg = 0;
@@ -1911,7 +1974,12 @@ norm_run(void)
 				aggrpass();
 				continue;
 			}
+			flt_pcom();
 			stmt(&t);
+			/* the next file-scope token starts a declaration */
+			ks_st = KS_SPECS;
+			ks_flt = 0;
+			ks_name = 0;
 			continue;
 		}
 		if (t.type == SYM || is_type_tok(&t)) {

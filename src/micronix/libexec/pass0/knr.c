@@ -16,6 +16,7 @@
 #include "cpp.h"
 #include "lexeme.h"
 #include "flt.h"
+#include "flt.h"
 
 /*
  * K&R function normalization (from filtknr) - file scope only.

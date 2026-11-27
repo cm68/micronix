@@ -108,14 +108,25 @@ vfind(char *name)
 	return 0;
 }
 
+static struct vreg *
+vfindd(char *name, unsigned char depth)
+{
+	struct vreg *v;
+
+	for (v = vregs; v; v = v->next)
+		if (v->name == name && v->depth == depth)
+			return v;
+	return 0;
+}
+
 void
 vflt(char *name)
 {
-	struct vreg *v = vfind(name);
+	struct vreg *v = vfindd(name, scopedep);
 
 	if (!v) {
 		vadd(name, 4, 0, 0);
-		v = vfind(name);
+		v = vregs;
 	}
 	if (v)
 		v->flt = 1;

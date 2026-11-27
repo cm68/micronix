@@ -18,6 +18,7 @@
 
 extern void pull(struct token *);
 extern unsigned char cfprev;
+extern unsigned char scopedep;
 extern int cfprio(unsigned char);
 
 unsigned char flt_active;
@@ -37,6 +38,35 @@ static char *h_eq, *h_ne, *h_lt, *h_le, *h_gt, *h_ge;
 
 static void parse_bin(int, int *);
 static void parse_unary(int *);
+
+static char *fpends[16];
+static unsigned char fpnn;
+
+void
+flt_padd(char *name)
+{
+	if (!flt_active || !name || fpnn >= 16)
+		return;
+	fpends[(int)fpnn++] = name;
+}
+
+void
+flt_pcom(void)
+{
+	unsigned char i, save = scopedep;
+
+	scopedep++;
+	for (i = 0; i < fpnn; i++)
+		vflt(fpends[(int)i]);
+	scopedep = save;
+	fpnn = 0;
+}
+
+void
+flt_pclr(void)
+{
+	fpnn = 0;
+}
 
 /*
  * Input: two-token lookahead.  Every pulled token goes into fin;
@@ -87,33 +117,36 @@ ogrow(int n)
 }
 
 static void
+oinst(int pos, struct token *t)
+{
+	int old = fout.count;
+
+	ogrow(1);
+	bmove((char *)&fout.buf[pos + 1], (char *)&fout.buf[pos],
+	    (old - pos) * sizeof(struct token));
+	tokcpy(&fout.buf[pos], t);
+}
+
+static void
 oins(int pos, unsigned char type, struct token *ref)
 {
 	struct token t;
-	int old = fout.count;
 
 	toksynth(&t, type);
 	t.lineno = ref->lineno;
 	t.filename = ref->filename;
-	ogrow(1);
-	bmove((char *)&fout.buf[pos + 1], (char *)&fout.buf[pos],
-	    (old - pos) * sizeof(struct token));
-	tokcpy(&fout.buf[pos], &t);
+	oinst(pos, &t);
 }
 
 static void
 oinsym(int pos, char *name, struct token *ref)
 {
 	struct token t;
-	int old = fout.count;
 
 	toksynthnam(&t, SYM, name);
 	t.lineno = ref->lineno;
 	t.filename = ref->filename;
-	ogrow(1);
-	bmove((char *)&fout.buf[pos + 1], (char *)&fout.buf[pos],
-	    (old - pos) * sizeof(struct token));
-	tokcpy(&fout.buf[pos], &t);
+	oinst(pos, &t);
 }
 
 static void
@@ -163,7 +196,9 @@ parse_prim(int *f)
 	case NUMBER:
 	case INUMBER:
 	case LNUMBER:
-	case STRING:
+		fget();
+		tarr_push(&fout, &fcur);
+		return;
 		fget();
 		tarr_push(&fout, &fcur);
 		return;
@@ -171,6 +206,33 @@ parse_prim(int *f)
 		fget();
 		name = fcur.v.name;
 		tarr_push(&fout, &fcur);
+		if (fpeek()->type == LPAR) {
+			fget();
+			tarr_push(&fout, &fcur);
+			if (fpeek()->type != RPAR) {
+				for (;;) {
+					parse_bin(13, f);
+					if (fbad)
+						return;
+					if (fpeek()->type != COMMA)
+						break;
+					fget();
+					tarr_push(&fout, &fcur);
+				}
+			}
+			if (fpeek()->type != RPAR) {
+				fbad = 1;
+				return;
+			}
+			fget();
+			tarr_push(&fout, &fcur);
+			*f = 0;
+			if (vfltfind(name)) {
+				*f = 1;
+				fsaw = 1;
+			}
+			return;
+		}
 		if (vfltfind(name)) {
 			*f = 1;
 			fsaw = 1;
@@ -201,11 +263,6 @@ parse_unary(int *f)
 	int s;
 
 	switch (t) {
-	case PLUS:
-		fget();
-		tarr_push(&fout, &fcur);
-		parse_unary(f);
-		return;
 	case MINUS:
 		tokcpy(&ref, fpeek());
 		fget();
@@ -219,29 +276,26 @@ parse_unary(int *f)
 		} else
 			oins(s, MINUS, &ref);
 		return;
-	case BANG:
-		fget();
-		tarr_push(&fout, &fcur);
-		parse_unary(f);
-		*f = 0;
-		return;
-	case STAR:
-	case AMPER:
-		fget();
-		tarr_push(&fout, &fcur);
-		parse_unary(f);
-		*f = 0;
-		return;
-	case TWIDDLE:
-	case INCR:
-	case DECR:
-		fget();
-		tarr_push(&fout, &fcur);
-		parse_unary(f);
-		*f = 0;
-		return;
 	}
 	parse_prim(f);
+}
+
+static char *
+hop(unsigned char op)
+{
+	switch (op) {
+	case PLUS:	return h_add;
+	case MINUS:	return h_sub;
+	case STAR:	return h_mul;
+	case DIV:	return h_div;
+	case EQ:	return h_eq;
+	case NEQ:	return h_ne;
+	case LT:	return h_lt;
+	case LE:	return h_le;
+	case GT:	return h_gt;
+	case GE:	return h_ge;
+	}
+	return 0;
 }
 
 static void
@@ -271,65 +325,27 @@ parse_bin(int limit, int *f)
 			return;
 		tokcpy(&ref, &fout.buf[ls]);
 		if (lf && rf) {
-			switch (op) {
-			case PLUS:
-				ohelper(h_add, ls, le, &ref);
-				*f = 1; fsaw = 1;
-				break;
-			case MINUS:
-				ohelper(h_sub, ls, le, &ref);
-				*f = 1; fsaw = 1;
-				break;
-			case STAR:
-				ohelper(h_mul, ls, le, &ref);
-				*f = 1; fsaw = 1;
-				break;
-			case DIV:
-				ohelper(h_div, ls, le, &ref);
-				*f = 1; fsaw = 1;
-				break;
-			case EQ:
-				ohelper(h_eq, ls, le, &ref);
-				*f = 0; fsaw = 1;
-				break;
-			case NEQ:
-				ohelper(h_ne, ls, le, &ref);
-				*f = 0; fsaw = 1;
-				break;
-			case LT:
-				ohelper(h_lt, ls, le, &ref);
-				*f = 0; fsaw = 1;
-				break;
-			case LE:
-				ohelper(h_le, ls, le, &ref);
-				*f = 0; fsaw = 1;
-				break;
-			case GT:
-				ohelper(h_gt, ls, le, &ref);
-				*f = 0; fsaw = 1;
-				break;
-			case GE:
-				ohelper(h_ge, ls, le, &ref);
-				*f = 0; fsaw = 1;
-				break;
-			default:
+			char *hf = hop(op);
+
+			if (hf) {
+				ohelper(hf, ls, le, &ref);
+				*f = op >= EQ ? 0 : 1;
+				fsaw = 1;
+			} else {
 				oins(le, op, &ref);
 				*f = 0;
-				break;
 			}
+		} else if (lf || rf) {
+			/*
+			 * One float and one not.  There is no implicit
+			 * conversion in this language; say so instead of
+			 * quietly doing long arithmetic on a bit pattern.
+			 */
+			fbad = 1;
+			fsaw = 1;
+			gripe(ER_C_FX);
+			return;
 		} else {
-			if (lf || rf) {
-				/*
-				 * One float and one not.  There is no
-				 * implicit conversion in this language;
-				 * say so instead of quietly doing long
-				 * arithmetic on a bit pattern.
-				 */
-				fbad = 1;
-				fsaw = 1;
-				gripe(ER_C_FX);
-				return;
-			}
 			oins(le, op, &ref);
 			*f = 0;
 		}
@@ -359,6 +375,7 @@ fltinit(void)
 	fin.buf = 0;
 	fout.buf = 0;
 	fq.buf = 0;
+	fpnn = 0;
 	h_add = 0;
 }
 
@@ -377,17 +394,9 @@ flt_try(struct token *t)
 	case NUMBER:
 	case INUMBER:
 	case LNUMBER:
-	case STRING:
 	case SYM:
 	case LPAR:
-	case PLUS:
 	case MINUS:
-	case BANG:
-	case TWIDDLE:
-	case STAR:
-	case AMPER:
-	case INCR:
-	case DECR:
 		break;
 	default:
 		return;
