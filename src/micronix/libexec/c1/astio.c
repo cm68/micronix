@@ -62,7 +62,7 @@ nidopen(char *f1)
 	 * filename.  The big-frame layout bug is pass1's to fix; this
 	 * buffer has no reason to be on the stack at all.
 	 */
-	static char nf[256];
+	static char nf[128];
 	unsigned char two[2], c;
 	char *dot;
 	int i;
@@ -168,7 +168,7 @@ nidname2(unsigned short id, char *buf, int size)
 char *
 namex(char *name)
 {
-	static char xbuf[128];
+	static char xbuf[64];
 	char *s, *d, *end;
 	unsigned short id;
 
@@ -375,7 +375,7 @@ outu(int n)
  * batched - a write per character is a syscall per character, and
  * under the simulator those are the whole bill.
  */
-static char cxbuf[128];
+static char cxbuf[64];
 static int cxn;
 
 void

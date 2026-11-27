@@ -1293,17 +1293,6 @@ loadlongd(long v)
 	    (int)(v & 0xffff), (int)((v >> 16) & 0xffff));
 }
 
-/*
- * Move the value in HL':HL to DE':DE, freeing the first accumulator
- * for the other operand.  Four bytes, and the exx pair is what makes
- * it possible at all - ex de,hl reaches only the half of each pair
- * that is currently selected.
- */
-void
-longtode(void)
-{
-	out("\tex de,hl\n\texx\n\tex de,hl\n\texx\n");
-}
 
 /*
  * Park a long on the stack, low word first so it sits the way a long
