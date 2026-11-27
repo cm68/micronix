@@ -93,13 +93,14 @@ typedef int error_t;
 #define ER_C_MA     12      /* macro argument count mismatch */
 #define ER_C_EV     13      /* bad enum */
 #define ER_C_PC     14      /* too many parameters */
+#define ER_C_FX     15      /* mixed float and non-float */
 /*
  * Warnings last, and named as such.  What made one used to be being
  * the highest-numbered code, so the next error added after it quietly
  * turned the warning above it into a failure.
  */
-#define ER_W_FIRST  15
-#define ER_W_SYMTRUNC 15    /* symbol truncated */
+#define ER_W_FIRST  16
+#define ER_W_SYMTRUNC 16    /* symbol truncated */
 #define ER_LAST     ER_W_SYMTRUNC
 
 /*
@@ -324,6 +325,8 @@ unsigned short stfind(char *tag);
 void stadd(char *tag, unsigned short size);
 void vadd(char *name, unsigned short total, unsigned short elem,
     unsigned short deref);
+void vflt(char *name);
+int vfltfind(char *name);
 void vpop(void);
 unsigned short kwsz(unsigned char c, unsigned short base);
 int szkw(unsigned char c);

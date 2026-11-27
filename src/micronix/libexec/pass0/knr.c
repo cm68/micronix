@@ -15,6 +15,7 @@
 #include <string.h>
 #include "cpp.h"
 #include "lexeme.h"
+#include "flt.h"
 
 /*
  * K&R function normalization (from filtknr) - file scope only.
@@ -308,8 +309,18 @@ kflush(struct token *t)
  * Everything through the end of the construct is consumed; on return
  * the next pull starts fresh.
  */
+static void knr2(struct token *t);
+
 void
 knr(struct token *t)
+{
+	flt_decl_guard = 1;
+	knr2(t);
+	flt_decl_guard = 0;
+}
+
+static void
+knr2(struct token *t)
 {
 	struct token cur;
 	int st;

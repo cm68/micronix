@@ -1,13 +1,36 @@
 /*
- * Characteristics of floating types - there are none.
+ * Floating point.
  *
- * ccc has no float or double type, so this header has nothing to
- * describe.  It also could not describe anything: every limit it used
- * to define (FLT_EPSILON, DBL_MIN, DBL_MAX and the rest) is spelled as
- * a float constant, and float constants no longer lex.
+ * A float is a 32-bit long in the format float.s defines: a sign bit,
+ * seven exponent bits biased at 64, and a normalized 24-bit mantissa.
+ * float and double are the same four-byte representation.
  *
- * See math.h for what a program that needs floating point does
- * instead, and why the choice of format is left to it.
+ * There is no conversion between floats and integers and no mixed
+ * arithmetic.  pass0 rewrites a + b to fadd(a, b) only when both
+ * operands are floats, and reports "mixed float and non-float"
+ * otherwise; compare with 0.0, not 0.  A program that wants a numeric
+ * conversion supplies it.
+ *
+ * The helpers are ordinary long functions.  pass0 emits calls to them
+ * and never links them; the program's own library provides them.
  */
+#ifndef _FLOAT_H
+#define _FLOAT_H
 
-/* vim: set tabstop=4 shiftwidth=4 noexpandtab: */
+typedef long float;
+typedef long double;
+
+long fadd(long, long);
+long fsub(long, long);
+long fmul(long, long);
+long fdiv(long, long);
+long fneg(long);
+
+int feq(long, long);
+int fne(long, long);
+int flt(long, long);
+int fle(long, long);
+int fgt(long, long);
+int fge(long, long);
+
+#endif

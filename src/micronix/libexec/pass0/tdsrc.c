@@ -7,6 +7,7 @@
  */
 #include "cpp.h"
 #include "lexeme.h"
+#include "flt.h"
 
 /* cpp.c: the lexer the enum layer draws from */
 extern void lex_get(struct token *);
@@ -180,6 +181,7 @@ struct tdent {
 	struct tdent *next;
 };
 static struct tdent *tdefs;
+static char *tdfloat, *tddouble;	/* interned, for the marker */
 
 /*
  * One set of split arrays per live expansion.  Depth grows only
@@ -646,7 +648,25 @@ capture2(struct token *t)
 		}
 		e = (struct tdent *)permalloc(sizeof(*e));
 		e->name = name.v.name;
-		e->spec = keep(&tdspec, &e->nspec);
+		if (name.v.name == tdfloat || name.v.name == tddouble) {
+			/*
+			 * "typedef long float;" is the switch.  The
+			 * underlying type is the representation and is
+			 * replaced by a marker the walker can see; the
+			 * emitter spells it LONG again.
+			 */
+			struct token *m =
+			    (struct token *)permalloc(sizeof(*m));
+
+			m->type = name.v.name == tdfloat ? FLOAT : DOUBLE;
+			m->v.numeric = 0;
+			m->lineno = name.lineno;
+			m->filename = name.filename;
+			e->spec = m;
+			e->nspec = 1;
+			flt_active = 1;
+		} else
+			e->spec = keep(&tdspec, &e->nspec);
 		e->pre = keep(&pres[0], &e->npre);
 		e->post = keep(&posts[0], &e->npost);
 		/*
@@ -754,6 +774,8 @@ tdinit(void)
 {
 	int i;
 
+	tdfloat = intern("float");
+	tddouble = intern("double");
 	eqn = eqr = 0;
 	pend_setup(&tdq, 16);
 	tarr_setup(&tdspec, 8);

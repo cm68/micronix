@@ -323,6 +323,7 @@ static char *errmsgs[] = {
     "macro argument count mismatch", /* ER_C_MA */
     "bad enum",                     /* ER_C_EV */
     "too many parameters",          /* ER_C_PC */
+    "mixed float and non-float",    /* ER_C_FX */
     "symbol truncated (warning)",   /* ER_W_SYMTRUNC */
 };
 

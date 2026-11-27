@@ -47,6 +47,7 @@ struct vreg {
 	char *name;			/* interned */
 	unsigned short total, elem, deref;
 	unsigned char depth;
+	unsigned char flt;		/* a scalar of float type */
 	struct vreg *next;
 };
 static struct vreg *vregs, *vfree;
@@ -91,6 +92,7 @@ vadd(char *name, unsigned short total, unsigned short elem,
 	v->elem = elem;
 	v->deref = deref;
 	v->depth = scopedep;
+	v->flt = 0;
 	v->next = vregs;
 	vregs = v;
 }
@@ -104,6 +106,27 @@ vfind(char *name)
 		if (v->name == name)
 			return v;
 	return 0;
+}
+
+void
+vflt(char *name)
+{
+	struct vreg *v = vfind(name);
+
+	if (!v) {
+		vadd(name, 4, 0, 0);
+		v = vfind(name);
+	}
+	if (v)
+		v->flt = 1;
+}
+
+int
+vfltfind(char *name)
+{
+	struct vreg *v = vfind(name);
+
+	return v && v->flt;
 }
 
 void
@@ -323,7 +346,12 @@ cfsizeof(void)
 		if (cfstep())
 			return 0;
 	}
-	if (szkw(cfcur.type)) {
+	if (cfcur.type == FLOAT || cfcur.type == DOUBLE) {
+		kind = 1;
+		base = 4;		/* the long representation */
+		if (cfstep())
+			return 0;
+	} else if (szkw(cfcur.type)) {
 		kind = 1;
 		while (szkw(cfcur.type)) {
 			base = kwsz(cfcur.type, base);

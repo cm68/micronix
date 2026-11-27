@@ -29,6 +29,13 @@
  * magnitude the way a spelled literal is.  Same 4-byte record.
  */
 #define INUMBER 23
+/*
+ * A floating constant, already a long bit pattern in the format
+ * float.s defines (see lex.c floatval).  The walker needs the tag to
+ * tell it from an L-suffixed integer; the emitter writes it as
+ * LNUMBER, so c0 and the .x stream never see this code.
+ */
+#define FNUMBER 24
 #define LNUMBER 25
 /*
  * An interned identifier: 26 + 2-byte little-endian id.  Always
@@ -56,13 +63,15 @@
 #define INT         128
 #define CHAR        129
 /*
- * 130 and 131 held FLOAT and DOUBLE (23, once FNUMBER, is INUMBER
- * now).  ccc has no floating
- * point, and float and double are deliberately not reserved words so a
- * program can typedef them.  The numbers stay vacant rather than being
- * reused: token_props is a positional table and .x streams carry these
- * codes, so renumbering would silently reinterpret both.
+ * FLOAT and DOUBLE are internal type markers, never emitted.  The
+ * typedef layer makes them when it captures a typedef named float or
+ * double; the emitter spells both LONG, so c0 sees the four-byte
+ * representation and never a float type.  They are not lexer
+ * keywords: float and double stay ordinary identifiers until a
+ * program declares them with "typedef long float;".
  */
+#define FLOAT       130
+#define DOUBLE      131
 #define STRUCT      132
 #define SIGNED      133
 #define LONG        134

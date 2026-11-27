@@ -517,8 +517,8 @@ top:
  *   None (reads from character stream)
  *
  * Returns:
- *   1 for an int constant, 3 for a long (L suffix or floating), 0 if
- *   not a number; the value is stored in next.v.numeric
+ *   1 for an int constant, 3 for a long (L suffix), 4 for a floating
+ *   constant, 0 if not a number; the value is in next.v.numeric
  *
  * Side effects:
  *   - Consumes numeric characters from input
@@ -610,7 +610,7 @@ isnumber()
         c = curchar | 0x20;
         if (c == 'f' || c == 'l')
             advance();
-        return 3;
+        return 4;               /* floating: FNUMBER */
     }
 
     if ((curchar < '0') || (curchar > '9')) {
@@ -1507,9 +1507,11 @@ gettoken()
         {
             char numtype = isnumber();
             if (numtype) {
-                /* 3 is an L suffix or a floating constant; both are
-                 * longs.  A float is already its bit pattern. */
-                next.type = (numtype == 3) ? LNUMBER : NUMBER;
+                /* 3 is an L suffix, 4 a floating constant.  Both are
+                 * four-byte longs; FNUMBER only tells the walker the
+                 * value is a float bit pattern. */
+                next.type = (numtype == 4) ? FNUMBER :
+                    (numtype == 3) ? LNUMBER : NUMBER;
                 break;
             }
         }

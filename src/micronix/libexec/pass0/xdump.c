@@ -276,6 +276,7 @@ usage:
         case NUMBER:
         case INUMBER:
         case LNUMBER:
+        case FNUMBER:
             val = fgetc(f) & 0xff;
             val |= (fgetc(f) & 0xff) << 8;
             val |= (long)(fgetc(f) & 0xff) << 16;

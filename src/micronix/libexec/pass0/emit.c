@@ -303,6 +303,8 @@ emit1tok(struct token *t)
             emitToken(SIZEOF);
         else if (t->type == CONST || t->type == VOLATILE)
             ;  /* Skip const/volatile - not supported */
+        else if (t->type == FLOAT || t->type == DOUBLE)
+            emitToken(LONG);        /* the four-byte representation */
         else
             emitToken(t->type);
     } else switch (t->type) {
@@ -320,6 +322,7 @@ emit1tok(struct token *t)
         emit4(INUMBER, (unsigned long)t->v.numeric);
         break;
     case LNUMBER:
+    case FNUMBER:
         emitLNumber(t->v.numeric);
         break;
     case STRING:

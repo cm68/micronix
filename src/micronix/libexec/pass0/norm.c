@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include "cpp.h"
 #include "lexeme.h"
+#include "flt.h"
 
 /* cpp.c: the lexer wrapper the source layer draws from */
 extern void lex_get(struct token *);
@@ -100,7 +101,7 @@ extern int cfprio(unsigned char t);
  */
 struct token szq[SZQ_MAX];
 unsigned char szqr, szqw;
-static unsigned char cfprev;	/* last token type delivered by pull */
+unsigned char cfprev;	/* last token type delivered by pull */
 unsigned char cflimit;	/* how much may fold here: after a
 				 * binary op only tighter operators
 				 * may - folding "3 + 2" inside
@@ -120,7 +121,7 @@ static int
 atoperand(unsigned char p)
 {
 	if (p == SYM || p == RPAR || p == RBRACK || p == NUMBER ||
-	    p == INUMBER || p == LNUMBER || p == STRING ||
+	    p == INUMBER || p == FNUMBER || p == LNUMBER || p == STRING ||
 	    p == INCR || p == DECR)
 		return 0;
 	return 1;
@@ -135,6 +136,8 @@ pull(struct token *t)
 		tokcpy(t, &backtok);
 		goto track;
 	}
+	if (flt_pull(t))
+		goto track;
 	if (szqr < szqw) {
 		/* replaying: no re-interception, but the context
 		 * still advances - a stale one once turned a binary
@@ -145,7 +148,7 @@ pull(struct token *t)
 		goto track;
 	}
 	srcget(t);
-	if (!incf && t->type != NEWLINE && t->type != LINENO) {
+	if (!incf && !fltguard && t->type != NEWLINE && t->type != LINENO) {
 		/*
 		 * The paren after if/while/for/switch is structure the
 		 * walker parses, not an expression's - folding
@@ -156,9 +159,13 @@ pull(struct token *t)
 		    cfprev == WHILE || cfprev == FOR ||
 		    cfprev == SWITCH)))
 			dofold(t);
+		if (flt_active && atoperand(cfprev) &&
+		    (!flt_decl_guard || cfprev == ASSIGN) &&
+		    cfprev != DOT && cfprev != ARROW)
+			flt_try(t);
 	}
 track:
-	if (!incf && t->type != NEWLINE && t->type != LINENO) {
+	if (!incf && !fltguard && t->type != NEWLINE && t->type != LINENO) {
 		cfprev = t->type;
 		if (t->type == QUES || t->type == COLON)
 			cflimit = 12;
@@ -382,6 +389,7 @@ save_name(char *name)
 
 
 static unsigned char spec_isagg;
+static unsigned char spec_flt;
 
 static unsigned short
 specbase(void)
@@ -390,18 +398,25 @@ specbase(void)
 	int i;
 
 	spec_isagg = 0;
+	spec_flt = 0;
 	for (i = 0; i < spec_a.count; i++) {
 		unsigned char c = spec_a.buf[i].type;
 
 		if (c == STRUCT || c == UNION) {
 			spec_isagg = 1;
 			if (i + 1 < spec_a.count &&
-			    spec_a.buf[i+1].type == SYM)
+			    spec_a.buf[i+1].type == SYM) {
 				return stfind(spec_a.buf[i+1].v.name);
+			}
 			return 0;
 		}
 		if (c == ENUM)
 			return 0;
+		if (c == FLOAT || c == DOUBLE) {
+			spec_flt = 1;
+			base = 4;
+			continue;
+		}
 		if (szkw(c))
 			base = kwsz(c, base);
 	}
@@ -423,6 +438,8 @@ sizedecl(void)
 			    st > 1 ? 2 : base);
 		else if (base && spec_isagg)
 			vadd(names[i].name, base, 0, 0);
+		if (flt_active && spec_flt && !st)
+			vflt(names[i].name);
 	}
 }
 
@@ -647,7 +664,7 @@ mtok(struct token *t)
 	case BEGIN:	mpush(0, 0); break;	/* anonymous body */
 	case END:	mpop(); break;
 	default:
-		if (szkw(t->type) && !m->fn)
+		if (!m->fn && szkw(t->type))
 			m->base = kwsz(t->type, m->base);
 		break;
 	}
@@ -683,6 +700,7 @@ static unsigned char ks_pd;
 static unsigned char ks_id;
 static unsigned char ks_awtag;
 static unsigned char ks_isagg;
+static unsigned char ks_flt;
 static char *ks_tag;		/* aggregate head, for norm_run */
 static unsigned char ks_kind;
 
@@ -703,12 +721,14 @@ ksdone(void)
 		else if (ks_base && ks_isagg)
 			vadd(ks_name, ks_base, 0, 0);
 	}
+	if (flt_active && ks_name && ks_flt && !ks_stars && !ks_nbrk)
+		vflt(ks_name);
 	ks_name = 0;
 	ks_stars = 0;
 	ks_cnt = 0;
 	ks_nbrk = 0;
 	ks_bad = 0;
-	ks_isagg = 0;
+	/* the base type survives a comma: "float a, b;" */
 }
 
 void
@@ -722,6 +742,7 @@ kscan(struct token *t)
 			ks_tag = t->v.name;
 			ks_base = stfind(ks_tag);
 			ks_isagg = 1;
+			ks_flt = 0;
 			return;
 		}
 		/*
@@ -744,6 +765,7 @@ kscan(struct token *t)
 		ks_kind = (t->type == UNION) ? 2 : 1;
 		ks_base = 0;
 		ks_isagg = 0;
+		ks_flt = 0;
 		if (ks_st == KS_INIT)
 			return;
 		ks_st = KS_SPECS;
@@ -753,11 +775,17 @@ kscan(struct token *t)
 		ks_kind = 0;
 		ks_base = 0;
 		ks_isagg = 0;
+		ks_flt = 0;
 		ks_bad = 1;
 		return;
 	}
 	switch (ks_st) {
 	case KS_SPECS:
+		if (t->type == FLOAT || t->type == DOUBLE) {
+			ks_flt = 1;
+			ks_base = 4;
+			return;
+		}
 		if (szkw(t->type)) {
 			ks_base = kwsz(t->type, ks_base);
 			return;
@@ -774,6 +802,8 @@ kscan(struct token *t)
 		}
 		if (t->type == SEMI) {
 			ks_base = 0;
+			ks_flt = 0;
+			ks_isagg = 0;
 			ks_bad = 0;
 		}
 		return;
@@ -821,6 +851,7 @@ kscan(struct token *t)
 					ks_base = 0;
 					ks_bad = 0;
 					ks_isagg = 0;
+					ks_flt = 0;
 				}
 				break;
 		case LBRACK:	if (!ks_pd) ks_st = KS_BRK; break;
@@ -832,6 +863,8 @@ kscan(struct token *t)
 		case COMMA:	if (!ks_pd) ksdone(); break;
 		case SEMI:	ksdone();
 				ks_base = 0;
+				ks_flt = 0;
+				ks_isagg = 0;
 				ks_st = KS_SPECS;
 				break;
 		}
@@ -860,6 +893,8 @@ kscan(struct token *t)
 		case COMMA:	if (!ks_id) ks_st = KS_DECL; break;
 		case SEMI:	if (!ks_id) {
 					ks_base = 0;
+					ks_flt = 0;
+					ks_isagg = 0;
 					ks_st = KS_SPECS;
 				}
 				break;
@@ -963,8 +998,21 @@ aggprime(void)
  * (the statement is over), 0 when it flushed mid-stream and the
  * caller should keep going.
  */
+static int decl2(struct token *t);
+
 int
 decl(struct token *t)
+{
+	int r;
+
+	flt_decl_guard = 1;
+	r = decl2(t);
+	flt_decl_guard = 0;
+	return r;
+}
+
+static int
+decl2(struct token *t)
 {
 	struct token cur;
 	int st = D_DECL;
@@ -1791,6 +1839,7 @@ norm_init(void)
 	knrinit();
 	tdinit();
 	reginit();
+	fltinit();
 	mtop = -1;
 	mfeed = 0;
 	msawtag = 0;
