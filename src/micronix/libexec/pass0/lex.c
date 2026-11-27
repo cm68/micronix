@@ -278,6 +278,107 @@ getint(unsigned char base)
 }
 
 /*
+ * floatval - the bit pattern of a decimal floating constant.
+ *
+ * This is the whole of pass0's float awareness.  c0 is handed a long
+ * in the format float.s already defines: a sign bit, seven exponent
+ * bits biased at 64, and a normalized 24-bit mantissa, so no float
+ * type, operator or helper ever reaches c0, c1 or peep.  The tree's
+ * deff encodings are the vectors - 1.0 is 0x41800000, 10.0 is
+ * 0x44A00000, 0.1 is 0x3DCCCCCD.
+ *
+ * Integer arithmetic only, so the host pass0 and the Z80 pass0 agree
+ * on the bits.  Nine digits are kept and the decimal exponent is
+ * applied one factor of ten at a time; that can be a few units in the
+ * last place away from a correctly rounded conversion.
+ */
+static long
+floatval(char *s)
+{
+    unsigned long m = 0;
+    int e = 88;                 /* value is m * 10^e10; m is an integer */
+    int e10 = 0;
+    int nd = 0;
+
+    while (*s == '0')
+        s++;
+    while (*s >= '0' && *s <= '9') {
+        if (nd < 9) {
+            m = m * 10 + (*s - '0');
+            nd++;
+        } else
+            e10++;
+        s++;
+    }
+    if (*s == '.') {
+        s++;
+        while (*s >= '0' && *s <= '9') {
+            if (nd < 9) {
+                if (nd || *s != '0') {
+                    m = m * 10 + (*s - '0');
+                    nd++;
+                }
+                e10--;
+            }
+            s++;
+        }
+    }
+    if ((*s | 0x20) == 'e') {
+        int neg = 0;
+        int v = 0;
+        s++;
+        if (*s == '+' || *s == '-')
+            neg = *s++ == '-';
+        while (*s >= '0' && *s <= '9') {
+            if (v < 1000)
+                v = v * 10 + (*s - '0');
+            s++;
+        }
+        e10 += neg ? -v : v;
+    }
+    if (e10 > 200)
+        e10 = 200;
+    else if (e10 < -200)
+        e10 = -200;
+    if (m == 0)
+        return 0;
+    while (m < 0x800000L) {
+        m <<= 1;
+        e--;
+    }
+    while (m >= 0x1000000L) {
+        m = (m >> 1) + (m & 1);
+        e++;
+    }
+    while (e10 > 0) {
+        m *= 10;
+        while (m >= 0x1000000L) {
+            m = (m >> 1) + (m & 1);
+            e++;
+        }
+        e10--;
+    }
+    while (e10 < 0) {
+        unsigned long q, r;
+        m *= 16;
+        q = m / 10;
+        r = m - q * 10;
+        m = q + (r >= 5);
+        e -= 4;
+        if (m >= 0x1000000L) {
+            m = (m >> 1) + (m & 1);
+            e++;
+        }
+        e10++;
+    }
+    if (e > 127 || e < 0) {
+        gripe(ER_C_CD);
+        return 0;
+    }
+    return (long)(((unsigned long)e << 24) | m);
+}
+
+/*
  * Parse character literal with escape sequence handling
  *
  * Processes a single character from a character or string literal, handling
@@ -380,11 +481,12 @@ top:
 }
 
 /*
- * Parse numeric constant (character or integer literal)
+ * Parse numeric constant (character, integer or floating literal)
  *
- * Detects and parses character literals ('x') and integer constants
- * (decimal, octal, hex, binary) from the input stream. Stores result
- * in next.v.numeric for token processing.
+ * Detects and parses character literals ('x'), integer constants
+ * (decimal, octal, hex, binary) and decimal floating constants from
+ * the input stream. Stores the result in next.v.numeric for token
+ * processing.
  *
  * Character literals:
  *   - Format: 'x' or '\\n' (with escape sequences)
@@ -398,6 +500,12 @@ top:
  *   - Binary: 0b1010
  *   - Long suffix: 123L, 0xFFL (suffix consumed but ignored)
  *
+ * Floating literals:
+ *   - Decimal point or exponent: 1.5, .5, 1., 1e10, 0x not allowed
+ *   - f/F/l/L suffix consumed but ignored (there is one format)
+ *   - Value is a long bit pattern in the format float.s defines; see
+ *     floatval() above.  Always a long, so c0 never sees a float type.
+ *
  * Base detection:
  *   - 0x/0X prefix -> hexadecimal (base 16)
  *   - 0b/0B prefix -> binary (base 2)
@@ -409,12 +517,14 @@ top:
  *   None (reads from character stream)
  *
  * Returns:
- *   1 if number parsed (value stored in next.v.numeric), 0 if not a number
+ *   1 for an int constant, 3 for a long (L suffix or floating), 0 if
+ *   not a number; the value is stored in next.v.numeric
  *
  * Side effects:
  *   - Consumes numeric characters from input
  *   - Sets next.v.numeric to parsed value
- *   - May report error for malformed character literal
+ *   - May report error for malformed character literal or a floating
+ *     constant outside the seven-bit exponent's range
  */
 char
 isnumber()
@@ -423,6 +533,7 @@ isnumber()
     unsigned char c;
     unsigned char nc;
     char *p;
+    int isflt;
 
     if (charmatch('\'')) {
         termin = '\'';  /* Tell getlit() what terminates this literal */
@@ -434,15 +545,50 @@ isnumber()
         return 1;
     }
 
-    /* Check for float starting with . (e.g., .5) */
-    if (curchar == '.' && nextchar >= '0' && nextchar <= '9') {
+    /*
+     * A decimal point or a decimal exponent makes the token a
+     * floating constant.  Decide before getint() reads the digits:
+     * they are copied as spelled, so 077.5 is decimal 77.5 and not
+     * octal 63.5, and an integer part too large for a long does not
+     * wrap.  The lookahead is over the current read buffer; a token
+     * that straddles a buffer refill falls through to the integer
+     * path and is diagnosed there rather than read as a wrong value.
+     */
+    isflt = 0;
+    if (curchar >= '0' && curchar <= '9' && tbtop) {
+        char *q = tbtop->storage + tbtop->offset;
+        int n = tbtop->valid - tbtop->offset;
+
+        while (n > 0 && *q >= '0' && *q <= '9')
+            q++, n--;
+        if (n > 0 && *q == '.') {
+            nc = n > 1 ? q[1] : 0;
+            if ((nc >= '0' && nc <= '9') || (nc | 0x20) == 'e' ||
+                !((nc >= 'a' && nc <= 'z') || nc == '_'))
+                isflt = 1;
+        } else if (n > 0 && (*q | 0x20) == 'e') {
+            q++, n--;
+            if (n > 0 && (*q == '+' || *q == '-'))
+                q++, n--;
+            isflt = n > 0 && *q >= '0' && *q <= '9';
+        }
+    }
+    if (isflt || (curchar == '.' && nextchar >= '0' && nextchar <= '9')) {
         p = strbuf;
-        *p++ = '0';  /* Prepend 0 for atof */
-        *p++ = '.';
-        advance();
-        while ((c = curchar) >= '0' && c <= '9') {
-            *p++ = c;
+        if (curchar == '.')
+            *p++ = '0';         /* .5 is 0.5 */
+        else
+            while ((c = curchar) >= '0' && c <= '9') {
+                *p++ = c;
+                advance();
+            }
+        if (curchar == '.') {
+            *p++ = '.';
             advance();
+            while ((c = curchar) >= '0' && c <= '9') {
+                *p++ = c;
+                advance();
+            }
         }
         c = curchar | 0x20;
         if (c == 'e') {
@@ -452,19 +598,19 @@ isnumber()
                 *p++ = curchar;
                 advance();
             }
+            if (curchar < '0' || curchar > '9')
+                gripe(ER_C_CD);
             while ((c = curchar) >= '0' && c <= '9') {
                 *p++ = c;
                 advance();
             }
         }
         *p = '\0';
-        gripe(ER_C_CD);
-        next.v.numeric = 0;
+        next.v.numeric = floatval(strbuf);
         c = curchar | 0x20;
-        if (c == 'f' || c == 'l') {
+        if (c == 'f' || c == 'l')
             advance();
-        }
-        return 2;
+        return 3;
     }
 
     if ((curchar < '0') || (curchar > '9')) {
@@ -487,51 +633,10 @@ isnumber()
         }
     }
     next.v.numeric = getint(base);
-
-    /* Check for float literal (decimal point or exponent) */
-    /* Treat . as float if followed by: digit, e/E, or non-identifier char */
-    /* This allows: 1.5, 1.e5, 1. but NOT 1.foo (member access) */
     c = curchar | 0x20;
-	nc = nextchar | 0x20;
-	if (base == 10 && ((curchar == '.' && (
-			(nextchar >= '0' && nextchar <= '9') ||
-			nc == 'e' ||
-			!((nc >= 'a' && nc <= 'z') || nextchar == '_')))
-				   || c == 'e')) {
-
-		/* Build float string: integer part + optional . + frac + optional exp */
-		p = fmtlong(strbuf, next.v.numeric);
-		if (curchar == '.') {
-			*p++ = '.';
-			advance();
-			while ((c = curchar) >= '0' && c <= '9') {
-				*p++ = c;
-				advance();
-			}
-		}
-		c = curchar | 0x20;
-		if (c == 'e') {
-			*p++ = curchar;
-			advance();
-			if (curchar == '+' || curchar == '-') {
-				*p++ = curchar;
-				advance();
-			}
-			while ((c = curchar) >= '0' && c <= '9') {
-				*p++ = c;
-				advance();
-			}
-		}
-		*p = '\0';
-		gripe(ER_C_CD);
-		next.v.numeric = 0;
-		/* Skip optional f/F/l/L suffix */
-		c = curchar | 0x20;
-		if (c == 'f' || c == 'l') {
-			advance();
-		}
-		return 2;  /* Return 2 for float */
-	}
+    /* "1e" is one invalid pp-number, not the integer 1 and a name. */
+    if (base == 10 && c == 'e')
+        gripe(ER_C_CD);
 
     /*
      * An L suffix is what makes a constant a long, and the only thing
@@ -1402,9 +1507,8 @@ gettoken()
         {
             char numtype = isnumber();
             if (numtype) {
-                /* isnumber() returns 2 for a float literal; it has
-                 * already griped, so treat the zero it left as an
-                 * ordinary number and keep parsing. */
+                /* 3 is an L suffix or a floating constant; both are
+                 * longs.  A float is already its bit pattern. */
                 next.type = (numtype == 3) ? LNUMBER : NUMBER;
                 break;
             }
