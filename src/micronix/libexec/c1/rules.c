@@ -282,12 +282,15 @@ char *fragtab[] = {
  */
 #ifdef RULEGEN
 #define ROP(o)  o,
+#define REPF(r) r,
 #else
 #define ROP(o)
+#define REPF(r)
 #endif
 #define R(o, lo, ro, llo, rlo, sfx, rep, l, r, d, f, tpl, dest) \
-	{tpl, ROP(o) lo, ro, (llo) | (rlo), sfx, rep, \
-	 (l) | ((r) << 2) | ((d) << 4) | ((rlo) ? RP_SUBR : 0), \
+	{tpl, ROP(o) lo, ro, (llo) | (rlo), sfx, REPF(rep) \
+	 (l) | ((r) << 2) | ((d) << 4) | ((rlo) ? RP_SUBR : 0) | \
+	 (((rep) != (o)) ? REPALT : 0), \
 	 f, dest}
 
 

@@ -1073,6 +1073,28 @@ ccflag(unsigned char op, int signed_)
 	}
 	return F_NZ;
 }
+/*
+ * The replacement op for a rule whose rule's rep is not its op.  Only
+ * REPALT rules call this, and repalt[] is sorted by rule index, so the
+ * lookup is a binary search over the few exceptions.
+ */
+static unsigned char
+repof(unsigned short idx)
+{
+	unsigned char lo = 0, hi = repaltn;
+
+	while (lo < hi) {
+		unsigned char mid = (unsigned char)((lo + hi) >> 1);
+
+		if (repalt[mid].idx < idx)
+			lo = (unsigned char)(mid + 1);
+		else
+			hi = mid;
+	}
+	return repalt[lo].rep;
+}
+
+
 
 /*
  * Try to apply a rule
@@ -1128,11 +1150,12 @@ tryrule(struct rule *rp, Expr *e)
 #ifdef DEBUG
 	if (VERBOSE(V_RULES))
 		fprintf(stderr, "rewrite: rule %d (op=%d) -> %c\n",
-		    (int)(rp - rules), e->op, rp->rep);
+		    (int)(rp - rules), e->op,
+		    (rp->paths & REPALT) ? repof((unsigned short)(rp - rules)) : e->op);
 #endif
 
 	oldop = e->op;
-	newop = rp->rep;
+	newop = (rp->paths & REPALT) ? repof((unsigned short)(rp - rules)) : e->op;
 	changed = 0;
 
 	/* Get replacement children */

@@ -48,10 +48,13 @@ main(int argc, char **argv)
 	static unsigned char ord[NOPS];
 	static unsigned char closed[NOPS];
 	static unsigned char ruleops[MAXRULES];
+	static unsigned short repidx[MAXRULES];
+	static unsigned char repval[MAXRULES];
 	unsigned short i, n;
-	unsigned char prev, op, nops;
+	unsigned char prev, op, nops, nrep;
 	int bad = 0;
 
+	nrep = 0;
 	for (i = 0; i < NOPS; i++) {
 		first[i] = 0;
 		count[i] = 0;
@@ -79,6 +82,22 @@ main(int argc, char **argv)
 			first[op] = n;
 		}
 		ruleops[n] = op;
+		/*
+		 * The replacement op is the matched op unless this rule
+		 * says otherwise; the table spells the difference with
+		 * REPALT and keeps the exceptions here.  The R macro sets
+		 * the bit from this same comparison, so it cannot drift.
+		 */
+		if (rules[n].rep != rules[n].op) {
+			if (nrep >= MAXRULES) {
+				fprintf(stderr, "mkruleidx: too many replacement exceptions\n");
+				bad = 1;
+			} else {
+				repidx[nrep] = n;
+				repval[nrep] = rules[n].rep;
+				nrep++;
+			}
+		}
 	}
 	if (prev) {
 		count[prev] = (unsigned char)(n - first[prev]);
@@ -139,6 +158,17 @@ main(int argc, char **argv)
 			}
 	}
 	printf("\n};\n\n");
+
+	printf("struct repalt repalt[%u] = {", (unsigned)(nrep ? nrep : 1));
+	if (!nrep)
+		printf("\n\t{0, 0}");
+	for (i = 0; i < nrep; i++) {
+		if (i % 4 == 0)
+			printf("\n\t");
+		printf("{%4u, %3u}, ", (unsigned)repidx[i], (unsigned)repval[i]);
+	}
+	printf("\n};\n");
+	printf("unsigned char repaltn = %u;\n\n", (unsigned)nrep);
 
 	printf("#ifdef DEBUG\n");
 	printf("unsigned short nrules = %u;\n", (unsigned)n);
