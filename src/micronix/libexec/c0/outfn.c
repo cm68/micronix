@@ -19,6 +19,8 @@ extern unsigned short curFuncId;
 extern int analyzeFunc(struct name *func);  /* regalloc.c */
 extern int frameSaveBase;                   /* regalloc.c */
 
+long funcBodyCntOff;	/* where the function body's count goes */
+
 /* Emit function parameter declarations */
 void
 emitPrmDecls(struct name *func, struct local *locals)
@@ -230,10 +232,11 @@ emitFuncPre(struct name *func)
 	emitPrmDecls(func, func->u.locals);
 	emitLocals(func->u.locals);
 
-	/* Block header */
+	/* Block header; the count is patched when the body ends */
 	emit1(AST_BLOCK);
 	emit1(0);
-	emit1(popFuncCnt());
+	funcBodyCntOff = astTell();
+	emit1(0);
 }
 
 /*

@@ -29,15 +29,7 @@ void finishCase(unsigned char stmt_cnt);           /* finalize current case stmt
 void pushCount(char c);
 char popCount(void);
 void resetCounts(void);
+void resetSpanCnts(void);
 void resetCountIdx(void);
-void resetSpanCnts(void);  /* Reset read pointer for phase 2 */
-void enterBlkCnt(void);  /* call when entering block in phase 1 */
-void pushBlkCnt(unsigned char n);
-unsigned char popBlkCnt(void);
-void flipBlkCnts(void);  /* prepare for phase 2 */
-void resetBlkCnts(void);
-void pushFuncCnt(unsigned char n);
-unsigned char popFuncCnt(void);
-void resetFuncIdx(void);
 
 #endif

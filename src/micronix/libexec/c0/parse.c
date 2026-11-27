@@ -46,11 +46,12 @@ unsigned char swEmitDepth = 0;              /* emit stack depth */
 #ifdef DEBUG
 #endif
 
-void
+char
 statement(void)
 {
     unsigned char block = 1;
-    char stmt_count = 0;       /* Count statements for streaming (phase 1) */
+    char stmt_count = 0;       /* statements at this level, for the emitter */
+    char cnt;                  /* a nested block's count */
     char *text;                /* Text pointer for ASM */
     struct swcase *sc;         /* CASE/DEFAULT: the case up next */
     struct expr *e1;           /* CASE: the value expression */
@@ -90,21 +91,11 @@ statement(void)
                  */
                 if (atSwBodyStmt())
                     swList[swStack[swDepth - 1]].final_cnt = stmt_count;
-                /* Function body uses separate mechanism */
-                if (lexlevel == 2 && swDepth == 0)
-                    pushFuncCnt(stmt_count);
-                /* Nested blocks (lexlevel > 2) store to block counts */
-                /* Note: this can happen while inside a switch (swDepth > 0) */
-                if (lexlevel > 2 && !atSwBodyStmt())
-                    pushBlkCnt(stmt_count);
                 block = 0;
                 break;
             case BEGIN:
                 gettoken();
                 pushScope(blockname());
-                /* Register block entry for nested blocks */
-                if (lexlevel > 2)
-                    enterBlkCnt();
                 statement();  /* recurse for nested block */
                 popScope();
                 expect(END, ER_S_CC);
@@ -236,24 +227,31 @@ statement(void)
         case BEGIN:  // begin a block
             gettoken();
             pushScope(blockname());
-            /* Emit block header: AST_BLOCK 0 stmt_count */
+            /* Emit block header; the count is patched when it ends */
             emit1(AST_BLOCK);
             emit1(0);  /* no decls - hoisted to function */
-            emit1(popBlkCnt());
-            /* Stream body statements */
-            statement();
+            {
+                long cntoff = astTell();
+
+                emit1(0);
+                cnt = statement();
+                astPut1(cntoff, (unsigned char)cnt);
+            }
             popScope();
             expect(END, ER_S_CC);
+            stmt_count++;
             break;
 
         case IF:   /* if <condition> <statement> */
             stIf2();
+            stmt_count++;
             break;
 
         /* BREAK/CONTINUE handled by cpp - lowered to goto */
 
         case RETURN:
             stRet2();
+            stmt_count++;
             break;
 
         /* Local declarations - type keywords */
@@ -277,6 +275,7 @@ statement(void)
             emit1(LABEL);
             emitS(nameOf(cur.v.id));
             gettoken();
+            stmt_count++;
             break;
 
         case SYM:
@@ -289,6 +288,7 @@ statement(void)
         case INCR:
         case DECR:
             stExpr2();
+            stmt_count++;
             break;
 
         /* FOR/WHILE/DO handled by cpp loop lowering - should not appear here */
@@ -299,6 +299,7 @@ statement(void)
 
         case SWITCH:  /* switch (<expr>) <block> ; */
             stSwitch2();
+            stmt_count++;
             break;
 
         case CASE:
@@ -316,6 +317,7 @@ statement(void)
 
         case GOTO:
             stGoto2();
+            stmt_count++;
             break;
 
         case DEFAULT:
@@ -330,6 +332,7 @@ statement(void)
         case SEMI:
             gettoken();
             emit1(SEMI);
+            stmt_count++;
             break;
 
         case ASM:
@@ -337,6 +340,7 @@ statement(void)
             text = getAsmText();
             emitAsmStmt(text);
             free(text);
+            stmt_count++;
             break;
 
         default:
@@ -349,6 +353,7 @@ statement(void)
     }
 
     stmtNest--;  /* Restore statement() nesting depth */
+    return stmt_count;
 }
 
 /*

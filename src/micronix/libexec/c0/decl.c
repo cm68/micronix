@@ -54,6 +54,7 @@ parsefunc(struct name *f)
 	struct name *params;
 	struct name *phase1_func = NULL;
 	struct name *gravemark;
+	char cnt;
 
 	/*
 	 * The parameter names come from the declaration, not from the
@@ -145,7 +146,8 @@ parsefunc(struct name *f)
 		 * emit immediately, free immediately.
 		 * f->u.locals contains locals from phase 1 for register alloc. */
 		emitFuncPre(f);     /* Emit header, params, locals, block prefix */
-		statement();        /* Streams: parses, emits each stmt */
+		cnt = statement();  /* Streams: parses, emits each stmt */
+		astPut1(funcBodyCntOff, (unsigned char)cnt);
 	}
 
 	// Consume the function body's closing brace

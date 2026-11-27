@@ -99,7 +99,7 @@ extern void FreeExpr(struct expr *e);
 extern struct expr *foldTree(struct expr *e);
 extern unsigned short globalStrCtr;  /* string literal counter ("str") */
 
-extern void statement(void);
+extern char statement(void);
 extern void declaration(void);
 struct name;
 extern struct type *redeclOld;	/* type a reused entry already had */

@@ -50,6 +50,11 @@ extern void lexRewind(void);
 long lexTell(void);
 void lexSeek(long off);
 
+/* AST output seeks: absolute offsets in the .ast being written */
+long astTell(void);
+void astPut1(long off, unsigned char v);
+extern long funcBodyCntOff;	/* outfn.c: the function body's count slot */
+
 /* Error reporting */
 extern int lineno;
 extern char *filename;

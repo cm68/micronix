@@ -173,8 +173,6 @@ process(char *f, char *o1, char *o2)
         lexSeek(spanBase);
         globalStrCtr = spanStr;
         lexlevel = 1;
-        resetFuncIdx();
-        flipBlkCnts();
         resetCountIdx();
 
         phase = 2;

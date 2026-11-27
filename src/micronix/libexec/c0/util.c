@@ -372,6 +372,28 @@ void emitRaw(char *s, unsigned short len)
 		write(astFd, s, len);
 }
 
+/*
+ * Position control for the .ast being written.  A count that is only
+ * known when its block or function ends is written as a placeholder
+ * and filled in from here; the file is a plain seekable file and the
+ * writes are raw.
+ */
+long
+astTell(void)
+{
+	return lseek(astFd, 0L, SEEK_CUR);
+}
+
+void
+astPut1(long off, unsigned char v)
+{
+	long save = astTell();
+
+	lseek(astFd, off, SEEK_SET);
+	write(astFd, (char *)&v, 1);
+	lseek(astFd, save, SEEK_SET);
+}
+
 /* Assembly output helpers - write to asmFd */
 extern unsigned char asmFd;
 

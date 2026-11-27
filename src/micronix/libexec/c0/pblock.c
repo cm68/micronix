@@ -25,19 +25,23 @@ char *blockname();
 void
 parseBlockEx(int emitHdr)
 {
+	long cntoff = 0;
+	char cnt;
+
 	expect(BEGIN, ER_S_SB);
 	pushScope(blockname());
-	/* In phase 1, register block entry for nested blocks */
-	if (phase == 1 && lexlevel > 2)
-		enterBlkCnt();
-	/* In phase 2, emit block header since we consumed BEGIN */
+	/* In phase 2, emit block header since we consumed BEGIN.  Its
+	 * statement count is only known when the body ends, so the byte
+	 * is a placeholder until then. */
 	if (emitHdr && phase == 2) {
-		unsigned char cnt = popBlkCnt();
 		emit1(AST_BLOCK);
 		emit1(0);  /* no decls - hoisted to function */
-		emit1(cnt);
+		cntoff = astTell();
+		emit1(0);
 	}
-	statement();
+	cnt = statement();
+	if (emitHdr && phase == 2)
+		astPut1(cntoff, (unsigned char)cnt);
 	popScope();
 	expect(END, ER_S_CC);
 }
