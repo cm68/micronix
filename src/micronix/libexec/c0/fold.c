@@ -214,7 +214,6 @@ foldNode(struct expr *e)
             if (rv == 1) result = left;  /* x * 1 -> x */
             break;
         case AND:
-        case AMPER:
             /* identity only at word width: a LONG keeps its high
              * half, and dropping the mask handed it back whole -
              * "(long)v & 0xffff" simply vanished */
@@ -323,8 +322,7 @@ foldNode(struct expr *e)
     case MOD:    if (rv) lv %= rv; break;
     case LSHIFT: lv <<= rv; break;
     case RSHIFT: lv >>= rv; break;
-    case AND:
-    case AMPER:  lv &= rv; break;
+    case AND:    lv &= rv; break;
     case OR:     lv |= rv; break;
     case XOR:    lv ^= rv; break;
     /*
