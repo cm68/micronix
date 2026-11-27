@@ -117,6 +117,21 @@
 #define F_SH_SRA_HL    "\313"	/*  inc b; jr $$+6; sra h; rr l; djnz $$-4 */
 #define F_SH_SRL_HL    "\314"	/*  inc b; jr $$+6; srl h; rr l; djnz $$-4 */
 #define F_SH_ADDHLHL   "\315"	/*  inc b; jr $$+3; add hl,hl; djnz $$-1 */
+#define F_PUSHIX      "\316"	/*  push ix */
+#define F_PUSHIXPOPDE "\317"	/*  push ix; pop de */
+#define F_CALLQLD     "\320"	/*  call qld */
+#define F_LDLLHL_A    "\321"	/*  ld ($LLa),hl */
+#define F_LDHL_LL_ST_A "\322"	/*  ld hl,($LL); ld (hl),a */
+#define F_LDBE_OPEN   "\323"	/*  $[ ld b,e */
+#define F_LDBC_OPEN   "\324"	/*  $[ ld b,c */
+#define F_LDLLHL2     "\325"	/*  ld ($LLa++),hl */
+#define F_LDL_T       "\326"	/*  ld $t,($L) */
+#define F_CALLLMOD    "\327"	/*  call lmod */
+#define F_CALLLDIV    "\330"	/*  call ldiv */
+#define F_CALLAMOD    "\331"	/*  call amod */
+#define F_CALLADIV    "\332"	/*  call adiv */
+#define F_ADDHLBC     "\333"	/*  add hl,bc */
+#define F_LDHL_LL     "\334"	/*  ld hl,($LL) */
 
 char *fragtab[] = {
 	0,
@@ -197,6 +212,21 @@ char *fragtab[] = {
 	"\tinc b\n\tjr $$+6\n\tsra h\n\trr l\n\tdjnz $$-4\n",	/* F_SH_SRA_HL */
 	"\tinc b\n\tjr $$+6\n\tsrl h\n\trr l\n\tdjnz $$-4\n",	/* F_SH_SRL_HL */
 	"\tinc b\n\tjr $$+3\n\tadd hl,hl\n\tdjnz $$-1\n",	/* F_SH_ADDHLHL */
+	"\tpush ix\n",	/* F_PUSHIX */
+	"\tpush ix\n\tpop de\n",	/* F_PUSHIXPOPDE */
+	"\tcall qld\n",	/* F_CALLQLD */
+	"\tld ($LLa),hl\n",	/* F_LDLLHL_A */
+	"\tld hl,($LL)\n\tld (hl),a\n",	/* F_LDHL_LL_ST_A */
+	"$[\tld b,e\n",	/* F_LDBE_OPEN */
+	"$[\tld b,c\n",	/* F_LDBC_OPEN */
+	"\tld ($LLa++),hl\n",	/* F_LDLLHL2 */
+	"\tld $t,($L)\n",	/* F_LDL_T */
+	"\tcall lmod\n",	/* F_CALLLMOD */
+	"\tcall ldiv\n",	/* F_CALLLDIV */
+	"\tcall amod\n",	/* F_CALLAMOD */
+	"\tcall adiv\n",	/* F_CALLADIV */
+	"\tadd hl,bc\n",	/* F_ADDHLBC */
+	"\tld hl,($LL)\n",	/* F_LDHL_LL */
 };
 
 #define T_SAVE_HL	F_LDDH F_LDEL
@@ -305,26 +335,26 @@ static char RT100[] = "\tld a,$R\n" F_LDLA1;
 static char RT101[] = "\tld a,($RL)\n";
 static char RT108[] = "\tld a,(hl)\n\tadd a,1\n" F_LDHLA F_INCHL "\tld a,(hl)\n\tadc a,0\n" F_LDHLA;
 static char RT109[] = "\tld a,(hl)\n\tdec (hl)\n";
-static char RT11[] = "$[\tld b,e\n" F_SH_SLA_A "$]";
+static char RT11[] = F_LDBE_OPEN F_SH_SLA_A "$]";
 static char RT111[] = "\tld a,(hl)\n\tinc (hl)\n";
 static char RT113[] = "\tld a,(hl)\n\tsub 1\n" F_LDHLA F_INCHL "\tld a,(hl)\n\tsbc a,0\n" F_LDHLA;
-static char RT12[] = "$[\tld b,e\n" F_SH_SRA_A "$]";
+static char RT12[] = F_LDBE_OPEN F_SH_SRA_A "$]";
 static char RT121[] = "\tld a,e\n";
 static char RT128[] = "\tld bc,$R\n";
-static char RT13[] = "$[\tld b,e\n" F_SH_SRL_A "$]";
+static char RT13[] = F_LDBE_OPEN F_SH_SRL_A "$]";
 static char RT14[] = "$[\tld b,e\n\tld a,$L\n" F_SH_SLA_A "$]";
 static char RT143[] = "\tld e,(hl)\n" F_INCHL "\tld d,(hl)\n";
 static char RT162[] = "\tld ix,$R\n";
 static char RT170[] = "\tor e\n";
-static char RT174[] = "\tpush ix\n" F_POPHL;
-static char RT178[] = "\tpush ix\n" F_POPHL "\tld de,$R\n" F_EXDEHL F_ORA F_SBCHLDE;
-static char RT179[] = "\tpush ix\n" F_POPHL "\tld de,$R\n" F_ORA F_SBCHLDE;
-static char RT183[] = "\tpush ix\n" F_POPHL F_LDDER F_ORA F_SBCHLDE;
-static char RT184[] = "\tpush ix\n" F_POPHL F_ORA "\tsbc hl,bc\n";
-static char RT185[] = "\tpush ix\n" F_POPHL F_ORA F_SBCHLBC;
-static char RT186[] = "\tpush ix\n" F_POPHL F_ORA F_SBCHLDE;
-static char RT187[] = "\tpush ix\n" F_POPHL T_HL_TEST;
-static char RT193[] = "\tpush ix\n\tpop de\n" F_ORA F_SBCHLDE;
+static char RT174[] = F_PUSHIX F_POPHL;
+static char RT178[] = F_PUSHIX F_POPHL "\tld de,$R\n" F_EXDEHL F_ORA F_SBCHLDE;
+static char RT179[] = F_PUSHIX F_POPHL "\tld de,$R\n" F_ORA F_SBCHLDE;
+static char RT183[] = F_PUSHIX F_POPHL F_LDDER F_ORA F_SBCHLDE;
+static char RT184[] = F_PUSHIX F_POPHL F_ORA "\tsbc hl,bc\n";
+static char RT185[] = F_PUSHIX F_POPHL F_ORA F_SBCHLBC;
+static char RT186[] = F_PUSHIX F_POPHL F_ORA F_SBCHLDE;
+static char RT187[] = F_PUSHIX F_POPHL T_HL_TEST;
+static char RT193[] = F_PUSHIXPOPDE F_ORA F_SBCHLDE;
 static char RT197[] = "\txor e\n";
 static char RT199[] = F_CPE F_JRNZ3 "\tscf\n";
 static char RT200[] = F_CPR;
@@ -377,7 +407,7 @@ static char RT385[] = F_SUBR T_SXORA T_SZTAIL;
 static char RT388[] = T_BC_HL;
 static char RT390[] = T_BC_HL "%(\tsra h\n\trr l\n)";
 static char RT391[] = T_BC_HL "%(\tsrl h\n\trr l\n)";
-static char RT396[] = T_BC_HL "\tpush ix\n\tpop de\n" F_ORA F_SBCHLDE;
+static char RT396[] = T_BC_HL F_PUSHIXPOPDE F_ORA F_SBCHLDE;
 static char RT41[] = "\tcp b\n";
 static char RT411[] = T_BC_HL F_LDDER F_ORA F_SBCHLDE;
 static char RT412[] = T_BC_HL F_LDDER F_ORA F_SBCHLDE F_JRNZ3 "\tscf\n";
@@ -406,7 +436,7 @@ static char RT63[] = "\tinc bc\n";
 static char RT65[] = "\tinc c\n";
 static char RT67[] = "\tinc ix\n";
 static char RT69[] = "\tld $T,$L\n";
-static char RT71[] = "\tld $t,($L)\n" F_LDUL;
+static char RT71[] = F_LDL_T F_LDUL;
 /*
  * Storing a long, which lives in HL':HL with the low word in HL and
  * the HIGH word at the lower address - see QLONG.md and NUXI.  So the
@@ -1308,7 +1338,7 @@ struct rule rules[] = {
 		F_PUSHLR F_POPHL F_ADDHLDE F_LDDELO F_ADDHLDE, R_HL),
 	/* and in BC, which is where a register variable subscript sits */
 	R(PLUS,INDEX,INBC,0,0,0, PLUS, P_L, P_R, P_NONE, 0,
-		F_PUSHLR F_POPHL "\tadd hl,bc\n" F_LDDELO F_ADDHLDE, R_HL),
+		F_PUSHLR F_POPHL F_ADDHLBC F_LDDELO F_ADDHLDE, R_HL),
 
 	/* symbol + constant offset folds into the SYMREF */
 	R(PLUS,SYMREF,P_NUM,0,0,0, SYMREF, P_NONE, P_NONE, P_NONE, 0, 0, 0),
@@ -1326,9 +1356,9 @@ struct rule rules[] = {
 	 * There were forms for HL and DE and not for BC, so the address
 	 * was never worked out and nothing was emitted for it.
 	 */
-	R(PLUS,SYMREF,INBC,0,0,0, PLUS, P_L, P_R, P_NONE, 0, F_LDHLL "\tadd hl,bc\n", R_HL),
+	R(PLUS,SYMREF,INBC,0,0,0, PLUS, P_L, P_R, P_NONE, 0, F_LDHLL F_ADDHLBC, R_HL),
 	R(PLUS,REGVAR,SYMREF,0,0,0, PLUS, P_L, P_R, P_L, RF_IX,
-		"\tpush ix\n" F_POPHL F_LDDER F_ADDHLDE, R_HL),
+		F_PUSHIX F_POPHL F_LDDER F_ADDHLDE, R_HL),
 	/*
 	 * The index register plus a value rather than a constant or a
 	 * symbol - "p[i]" where p is a pointer register variable and i is
@@ -1338,13 +1368,13 @@ struct rule rules[] = {
 	 * tools, counting the ones that then sign-extend the result.
 	 */
 	R(PLUS,REGVAR,INDE,0,0,0, PLUS, P_L, P_R, P_L, RF_IX,
-		"\tpush ix\n" F_POPHL F_ADDHLDE, R_HL),
+		F_PUSHIX F_POPHL F_ADDHLDE, R_HL),
 	R(PLUS,REGVAR,INBC,0,0,0, PLUS, P_L, P_R, P_L, RF_IX,
-		"\tpush ix\n" F_POPHL "\tadd hl,bc\n", R_HL),
+		F_PUSHIX F_POPHL F_ADDHLBC, R_HL),
 	R(PLUS,INBC,REGVAR,0,0,0, PLUS, P_L, P_R, P_R, RF_IX,
-		T_BC_HL "\tpush ix\n\tpop de\n" F_ADDHLDE, R_HL),
+		T_BC_HL F_PUSHIXPOPDE F_ADDHLDE, R_HL),
 	R(PLUS,INHL,REGVAR,0,0,0, PLUS, P_L, P_R, P_R, RF_IX,
-		"\tpush ix\n\tpop de\n" F_ADDHLDE, R_HL),
+		F_PUSHIXPOPDE F_ADDHLDE, R_HL),
 
 	/* register base address calculations */
 	/*
@@ -1352,7 +1382,7 @@ struct rule rules[] = {
 	 * add BC; copying BC through HL and loading the constant into DE
 	 * is the same sum, two bytes and two instructions longer.
 	 */
-	R(PLUS,INBC,P_NUM,0,0,0, PLUS, P_L, P_R, P_NONE, 0, F_LDHLR "\tadd hl,bc\n", R_HL),
+	R(PLUS,INBC,P_NUM,0,0,0, PLUS, P_L, P_R, P_NONE, 0, F_LDHLR F_ADDHLBC, R_HL),
 	R(PLUS,INBC,P_SMALL,0,0,0, PLUS, P_L, P_R, P_NONE, 0, F_LDLC F_LDHB "%(\tinc hl\n)", R_HL),
 	/*
 	 * The same with the base in DE: the constant goes into HL and DE
@@ -1363,7 +1393,7 @@ struct rule rules[] = {
 
 	/* 16-bit binary arithmetic */
 	R(PLUS,INHL,INDE,0,0,0, PLUS, P_L, P_R, P_NONE, 0, T_ADD_HL_DE, R_HL),
-	R(PLUS,INHL,INBC,0,0,0, PLUS, P_L, P_R, P_NONE, 0, "\tadd hl,bc\n", R_HL),
+	R(PLUS,INHL,INBC,0,0,0, PLUS, P_L, P_R, P_NONE, 0, F_ADDHLBC, R_HL),
 	R(PLUS,INBC,INDE,0,0,0, PLUS, P_L, P_R, P_NONE, 0, T_BC_HL T_ADD_HL_DE, R_HL),
 	R(PLUS,INHL,P_SMALL,0,0,0, PLUS, P_L, P_R, P_NONE, 0, "%(\tinc hl\n)", R_HL),
 	R(PLUS,INA,P_SMALL,0,0,0, PLUS, P_L, P_R, P_NONE, 0, "%(\tinc a\n)", R_A),
@@ -1432,7 +1462,7 @@ struct rule rules[] = {
 	 * source wrote it.
 	 */
 	R(MINUS,SYMREF,REGVAR,0,0,0, MINUS, P_L, P_R, P_R, RF_IX,
-		"\tpush ix\n" F_POPDE F_LDHLL F_ORA F_SBCHLDE, R_HL),
+		F_PUSHIX F_POPDE F_LDHLL F_ORA F_SBCHLDE, R_HL),
 	/* and the difference, which is how a span is worked out when the
 	 * far end is a local rather than the other register home */
 	R(MINUS,REGVAR,INDE,0,0,0, MINUS, P_L, P_R, P_L, RF_IX, RT186, R_HL),
@@ -1534,19 +1564,19 @@ struct rule rules[] = {
 	R(MINUS,INA,INE,0,0,1, MINUS, P_L, P_R, P_NONE, 0, RT380, R_A),
 	R(MINUS,INHL,INE,0,0,1, MINUS, P_L, P_R, P_NONE, 0, F_LDAL F_SUBE, R_A),
 	R(MINUS,INA,INDE,0,0,1, MINUS, P_L, P_R, P_NONE, 0, RT380, R_A),
-	R(DIV,INHL,INDE,0,0,0, DIV, P_L, P_R, P_NONE, RF_SIGNL, "\tcall adiv\n", R_HL),
-	R(DIV,INHL,INDE,0,0,0, DIV, P_L, P_R, P_NONE, 0, "\tcall ldiv\n", R_HL),
+	R(DIV,INHL,INDE,0,0,0, DIV, P_L, P_R, P_NONE, RF_SIGNL, F_CALLADIV, R_HL),
+	R(DIV,INHL,INDE,0,0,0, DIV, P_L, P_R, P_NONE, 0, F_CALLLDIV, R_HL),
 	/* and with the left operand in BC, as a register variable puts it */
 	R(DIV,INBC,INDE,0,0,0, DIV, P_L, P_R, P_NONE, RF_SIGNL,
-		T_BC_HL "\tcall adiv\n", R_HL),
+		T_BC_HL F_CALLADIV, R_HL),
 	R(DIV,INBC,INDE,0,0,0, DIV, P_L, P_R, P_NONE, 0,
-		T_BC_HL "\tcall ldiv\n", R_HL),
+		T_BC_HL F_CALLLDIV, R_HL),
 	/* by a constant, which is what dividing a pointer difference by
 	 * the element size looks like */
 	R(DIV,INHL,P_NUM,0,0,0, DIV, P_L, P_R, P_NONE, RF_SIGNL,
-		F_LDDER "\tcall adiv\n", R_HL),
+		F_LDDER F_CALLADIV, R_HL),
 	R(DIV,INHL,P_NUM,0,0,0, DIV, P_L, P_R, P_NONE, 0,
-		F_LDDER "\tcall ldiv\n", R_HL),
+		F_LDDER F_CALLLDIV, R_HL),
 	/*
 	 * A constant dividend never got loaded - constants are left for
 	 * the fused rules, and division had no fused form - and a
@@ -1558,35 +1588,35 @@ struct rule rules[] = {
 	R(DIV,P_NUM,INDE,0,0,0, DIV, P_L, P_R, P_NONE, 0,
 		"\tld hl,$L\n$[\tcall ldiv\n$]", R_HL),
 	R(DIV,INHL,INBC,0,0,0, DIV, P_L, P_R, P_NONE, RF_SIGNL,
-		F_LDEC F_LDDB "\tcall adiv\n", R_HL),
+		F_LDEC F_LDDB F_CALLADIV, R_HL),
 	R(DIV,INHL,INBC,0,0,0, DIV, P_L, P_R, P_NONE, 0,
-		F_LDEC F_LDDB "\tcall ldiv\n", R_HL),
+		F_LDEC F_LDDB F_CALLLDIV, R_HL),
 	R(DIV,INBC,P_NUM,0,0,0, DIV, P_L, P_R, P_NONE, RF_SIGNL,
-		T_BC_HL F_LDDER "\tcall adiv\n", R_HL),
+		T_BC_HL F_LDDER F_CALLADIV, R_HL),
 	R(DIV,INBC,P_NUM,0,0,0, DIV, P_L, P_R, P_NONE, 0,
-		T_BC_HL F_LDDER "\tcall ldiv\n", R_HL),
+		T_BC_HL F_LDDER F_CALLLDIV, R_HL),
 	R(MOD,INBC,INDE,0,0,0, MOD, P_L, P_R, P_NONE, RF_SIGNL,
-		T_BC_HL "\tcall amod\n", R_HL),
+		T_BC_HL F_CALLAMOD, R_HL),
 	R(MOD,INBC,INDE,0,0,0, MOD, P_L, P_R, P_NONE, 0,
-		T_BC_HL "\tcall lmod\n", R_HL),
+		T_BC_HL F_CALLLMOD, R_HL),
 	R(MOD,INHL,P_NUM,0,0,0, MOD, P_L, P_R, P_NONE, RF_SIGNL,
-		F_LDDER "\tcall amod\n", R_HL),
+		F_LDDER F_CALLAMOD, R_HL),
 	R(MOD,INHL,P_NUM,0,0,0, MOD, P_L, P_R, P_NONE, 0,
-		F_LDDER "\tcall lmod\n", R_HL),
-	R(MOD,INHL,INDE,0,0,0, MOD, P_L, P_R, P_NONE, RF_SIGNL, "\tcall amod\n", R_HL),
-	R(MOD,INHL,INDE,0,0,0, MOD, P_L, P_R, P_NONE, 0, "\tcall lmod\n", R_HL),
+		F_LDDER F_CALLLMOD, R_HL),
+	R(MOD,INHL,INDE,0,0,0, MOD, P_L, P_R, P_NONE, RF_SIGNL, F_CALLAMOD, R_HL),
+	R(MOD,INHL,INDE,0,0,0, MOD, P_L, P_R, P_NONE, 0, F_CALLLMOD, R_HL),
 	R(MOD,P_NUM,INDE,0,0,0, MOD, P_L, P_R, P_NONE, RF_SIGNL,
 		"\tld hl,$L\n$[\tcall amod\n$]", R_HL),
 	R(MOD,P_NUM,INDE,0,0,0, MOD, P_L, P_R, P_NONE, 0,
 		"\tld hl,$L\n$[\tcall lmod\n$]", R_HL),
 	R(MOD,INHL,INBC,0,0,0, MOD, P_L, P_R, P_NONE, RF_SIGNL,
-		F_LDEC F_LDDB "\tcall amod\n", R_HL),
+		F_LDEC F_LDDB F_CALLAMOD, R_HL),
 	R(MOD,INHL,INBC,0,0,0, MOD, P_L, P_R, P_NONE, 0,
-		F_LDEC F_LDDB "\tcall lmod\n", R_HL),
+		F_LDEC F_LDDB F_CALLLMOD, R_HL),
 	R(MOD,INBC,P_NUM,0,0,0, MOD, P_L, P_R, P_NONE, RF_SIGNL,
-		T_BC_HL F_LDDER "\tcall amod\n", R_HL),
+		T_BC_HL F_LDDER F_CALLAMOD, R_HL),
 	R(MOD,INBC,P_NUM,0,0,0, MOD, P_L, P_R, P_NONE, 0,
-		T_BC_HL F_LDDER "\tcall lmod\n", R_HL),
+		T_BC_HL F_LDDER F_CALLLMOD, R_HL),
 	R(RSHIFT,INA,INE,0,0,1, RSHIFT, P_L, P_R, P_NONE, RF_SIGNL, RT12, R_A),
 	R(RSHIFT,INA,INDE,0,0,1, RSHIFT, P_L, P_R, P_NONE, RF_SIGNL, RT12, R_A),
 	R(RSHIFT,INA,INHL,0,0,1, RSHIFT, P_L, P_R, P_NONE, RF_SIGNL,
@@ -1601,9 +1631,9 @@ struct rule rules[] = {
 	 * the shift matched nothing and the spill above it claimed DE.
 	 */
 	R(RSHIFT,INA,INBC,0,0,1, RSHIFT, P_L, P_R, P_NONE, RF_SIGNL,
-		"$[\tld b,c\n" F_SH_SRA_A "$]", R_A),
+		F_LDBC_OPEN F_SH_SRA_A "$]", R_A),
 	R(RSHIFT,INA,INBC,0,0,1, RSHIFT, P_L, P_R, P_NONE, 0,
-		"$[\tld b,c\n" F_SH_SRL_A "$]", R_A),
+		F_LDBC_OPEN F_SH_SRL_A "$]", R_A),
 	/*
 	 * A signed right shift keeps the sign: sra copies bit 7 back into
 	 * itself where srl feeds in a zero.  The signed rule has to come
@@ -1639,13 +1669,13 @@ struct rule rules[] = {
 	R(RSHIFT,INHL,P_NUM,0,0,0, RSHIFT, P_L, P_R, P_NONE, RF_SIGNL, RT26, R_HL),
 	R(RSHIFT,INHL,P_NUM,0,0,0, RSHIFT, P_L, P_R, P_NONE, 0, RT28, R_HL),
 	R(RSHIFT,INHL,INDE,0,0,0, RSHIFT, P_L, P_R, P_NONE, RF_SIGNL,
-		"$[\tld b,e\n" F_SH_SRA_HL "$]", R_HL),
+		F_LDBE_OPEN F_SH_SRA_HL "$]", R_HL),
 	R(RSHIFT,INHL,INDE,0,0,0, RSHIFT, P_L, P_R, P_NONE, 0,
-		"$[\tld b,e\n" F_SH_SRL_HL "$]", R_HL),
+		F_LDBE_OPEN F_SH_SRL_HL "$]", R_HL),
 	R(RSHIFT,INHL,INBC,0,0,0, RSHIFT, P_L, P_R, P_NONE, RF_SIGNL,
-		"$[\tld b,c\n" F_SH_SRA_HL "$]", R_HL),
+		F_LDBC_OPEN F_SH_SRA_HL "$]", R_HL),
 	R(RSHIFT,INHL,INBC,0,0,0, RSHIFT, P_L, P_R, P_NONE, 0,
-		"$[\tld b,c\n" F_SH_SRL_HL "$]", R_HL),
+		F_LDBC_OPEN F_SH_SRL_HL "$]", R_HL),
 	R(RSHIFT,INBC,P_NUM,0,0,0, RSHIFT, P_L, P_R, P_NONE, RF_SIGNL, RT390, R_HL),
 	R(RSHIFT,INBC,P_NUM,0,0,0, RSHIFT, P_L, P_R, P_NONE, 0, RT391, R_HL),
 	/* The whole-byte move for a value in its BC home: the low byte C
@@ -1725,7 +1755,7 @@ struct rule rules[] = {
 	R(LSHIFT,INA,INHL,0,0,1, LSHIFT, P_L, P_R, P_NONE, 0,
 		"$[\tld b,l\n" F_SH_SLA_A "$]", R_A),
 	R(LSHIFT,INA,INBC,0,0,1, LSHIFT, P_L, P_R, P_NONE, 0,
-		"$[\tld b,c\n" F_SH_SLA_A "$]", R_A),
+		F_LDBC_OPEN F_SH_SLA_A "$]", R_A),
 	/*
 	 * By a count that is not a constant: djnz over the one-shift
 	 * body, entered at the test so a count of nought runs it not at
@@ -1734,9 +1764,9 @@ struct rule rules[] = {
 	 * loop counter either way, safe under the $[ $] guard.
 	 */
 	R(LSHIFT,INHL,INDE,0,0,0, LSHIFT, P_L, P_R, P_NONE, 0,
-		"$[\tld b,e\n" F_SH_ADDHLHL "$]", R_HL),
+		F_LDBE_OPEN F_SH_ADDHLHL "$]", R_HL),
 	R(LSHIFT,INHL,INBC,0,0,0, LSHIFT, P_L, P_R, P_NONE, 0,
-		"$[\tld b,c\n" F_SH_ADDHLHL "$]", R_HL),
+		F_LDBC_OPEN F_SH_ADDHLHL "$]", R_HL),
 
 	/*
 	 * Bit testing.  A single bit out of a byte is what bit does, in
@@ -1944,9 +1974,9 @@ struct rule rules[] = {
 		F_CC),
 	R(LE,REGVAR,SYMREF,0,0,0, LE, P_L, P_R, P_L, RF_IX, RT178,
 		F_CC),
-	R(LE,REGVAR,INDE,0,0,0, LE, P_L, P_R, P_L, RF_IX, "\tpush ix\n" F_POPHL F_EXDEHL F_ORA F_SBCHLDE, F_CC),
-	R(LE,INHL,REGVAR,0,0,0, LE, P_L, P_R, P_R, RF_IX, "\tpush ix\n\tpop de\n" F_EXDEHL F_ORA F_SBCHLDE, F_CC),
-	R(LE,INBC,REGVAR,0,0,0, LE, P_L, P_R, P_R, RF_IX, T_BC_HL "\tpush ix\n\tpop de\n" F_EXDEHL F_ORA F_SBCHLDE, F_CC),
+	R(LE,REGVAR,INDE,0,0,0, LE, P_L, P_R, P_L, RF_IX, F_PUSHIX F_POPHL F_EXDEHL F_ORA F_SBCHLDE, F_CC),
+	R(LE,INHL,REGVAR,0,0,0, LE, P_L, P_R, P_R, RF_IX, F_PUSHIXPOPDE F_EXDEHL F_ORA F_SBCHLDE, F_CC),
+	R(LE,INBC,REGVAR,0,0,0, LE, P_L, P_R, P_R, RF_IX, T_BC_HL F_PUSHIXPOPDE F_EXDEHL F_ORA F_SBCHLDE, F_CC),
 	R(LE,REGVAR,INBC,0,0,0, LE, P_L, P_R, P_L, RF_IX, RT396, F_CC),
 	R(LE,INHL,P_ZERO,0,0,0, LE, P_L, P_R, P_NONE, RF_SIGNL, RT229, F_Z),
 	R(LE,INBC,P_ZERO,0,0,0, LE, P_L, P_R, P_NONE, RF_SIGNL, RT220, F_Z),
@@ -2156,9 +2186,9 @@ struct rule rules[] = {
 		F_CC),
 	R(GT,REGVAR,SYMREF,0,0,0, LE, P_L, P_R, P_L, RF_IX, RT178,
 		F_CC),
-	R(GT,REGVAR,INDE,0,0,0, LE, P_L, P_R, P_L, RF_IX, "\tpush ix\n" F_POPHL F_EXDEHL F_ORA F_SBCHLDE, F_CC),
-	R(GT,INHL,REGVAR,0,0,0, LE, P_L, P_R, P_R, RF_IX, "\tpush ix\n\tpop de\n" F_EXDEHL F_ORA F_SBCHLDE, F_CC),
-	R(GT,INBC,REGVAR,0,0,0, LE, P_L, P_R, P_R, RF_IX, T_BC_HL "\tpush ix\n\tpop de\n" F_EXDEHL F_ORA F_SBCHLDE, F_CC),
+	R(GT,REGVAR,INDE,0,0,0, LE, P_L, P_R, P_L, RF_IX, F_PUSHIX F_POPHL F_EXDEHL F_ORA F_SBCHLDE, F_CC),
+	R(GT,INHL,REGVAR,0,0,0, LE, P_L, P_R, P_R, RF_IX, F_PUSHIXPOPDE F_EXDEHL F_ORA F_SBCHLDE, F_CC),
+	R(GT,INBC,REGVAR,0,0,0, LE, P_L, P_R, P_R, RF_IX, T_BC_HL F_PUSHIXPOPDE F_EXDEHL F_ORA F_SBCHLDE, F_CC),
 	R(GT,REGVAR,INBC,0,0,0, LE, P_L, P_R, P_L, RF_IX, RT396, F_CC),
 	/*
 	 * "> 0" and "<= 0" are not a single flag the way "< 0" is - they
@@ -2329,7 +2359,7 @@ struct rule rules[] = {
 	R(ASSIGN,DEREF,P_NUM,P_NUM,0,1, ASSIGN, P_L, P_R, P_NONE, 0,
 	    "\tld a,$R\n\tld ($LLa),a\n", R_A),
 	R(ASSIGN,DEREF,INHL,P_NUM,0,2, ASSIGN, P_L, P_R, P_NONE, 0,
-	    "\tld ($LLa),hl\n", R_HL),
+	    F_LDLLHL_A, R_HL),
 	R(ASSIGN,DEREF,INA,P_NUM,0,1, ASSIGN, P_L, P_R, P_NONE, 0,
 	    "\tld ($LLa),a\n", R_A),
 
@@ -2359,13 +2389,13 @@ struct rule rules[] = {
 	 * that would have made it an INHL.
 	 */
 	R(ASSIGN,DEREF,INHL,P_NUM,0,19, ASSIGN, P_L, P_R, P_NONE, 0,
-	    F_EXX "\tld ($LLa),hl\n" F_EXX "\tld ($LLa++),hl\n", R_HL),
+	    F_EXX F_LDLLHL_A F_EXX F_LDLLHL2, R_HL),
 	R(ASSIGN,DEREF,INHL,P_NUM,0,3, ASSIGN, P_L, P_R, P_NONE, 0,
-	    F_EXX "\tld ($LLa),hl\n" F_EXX "\tld ($LLa++),hl\n", 0),
+	    F_EXX F_LDLLHL_A F_EXX F_LDLLHL2, 0),
 	R(ASSIGN,DEREF,CODE,P_NUM,0,19, ASSIGN, P_L, P_R, P_NONE, 0,
-	    F_EXX "\tld ($LLa),hl\n" F_EXX "\tld ($LLa++),hl\n", R_HL),
+	    F_EXX F_LDLLHL_A F_EXX F_LDLLHL2, R_HL),
 	R(ASSIGN,DEREF,CODE,P_NUM,0,3, ASSIGN, P_L, P_R, P_NONE, 0,
-	    F_EXX "\tld ($LLa),hl\n" F_EXX "\tld ($LLa++),hl\n", 0),
+	    F_EXX F_LDLLHL_A F_EXX F_LDLLHL2, 0),
 	/*
 	 * A long constant.  There is no ld (nn),n on this machine - the
 	 * word and byte forms above get away with ld (nn),hl and
@@ -2448,7 +2478,7 @@ struct rule rules[] = {
 	 * that stood beside it went the same way.
 	 */
 	R(ASSIGN,INDEX,REGVAR,0,0,2, ASSIGN, P_L, P_R, P_R, RF_IX,
-		"\tpush ix\n" F_POPHL T_IDX_S_ST, R_HL),
+		F_PUSHIX F_POPHL T_IDX_S_ST, R_HL),
 	/*
 	 * "p + n" folds into an indexed location, so assigning one back
 	 * is how a pointer step arrives here.  The base register of that
@@ -2557,9 +2587,9 @@ struct rule rules[] = {
 	R(ASSIGN,DEREF,P_NUM,SYMREF,0,2, ASSIGN, P_L, P_R, P_NONE, 0,
 		"\tld hl,($LL)\n\tld (hl),$Rl\n" F_INCHL "\tld (hl),$Rh\n", 0),
 	R(ASSIGN,DEREF,INA,SYMREF,0,1, ASSIGN, P_L, P_R, P_NONE, 0,
-		"\tld hl,($LL)\n\tld (hl),a\n", R_A),
+		F_LDHL_LL_ST_A, R_A),
 	R(ASSIGN,DEREF,INHL,SYMREF,0,1, ASSIGN, P_L, P_R, P_NONE, 0,
-		F_LDAL "\tld hl,($LL)\n\tld (hl),a\n", R_A),
+		F_LDAL F_LDHL_LL_ST_A, R_A),
 	/*
 	 * The same store with the value in BC, which is where a word
 	 * register variable lives.  "*Curschar = nchar" in vi's normal.c
@@ -2568,11 +2598,11 @@ struct rule rules[] = {
 	 * while the A and HL forms beside it did.
 	 */
 	R(ASSIGN,DEREF,INBC,SYMREF,0,1, ASSIGN, P_L, P_R, P_NONE, 0,
-		F_LDAC "\tld hl,($LL)\n\tld (hl),a\n", R_A),
+		F_LDAC F_LDHL_LL_ST_A, R_A),
 	R(ASSIGN,DEREF,INDE,SYMREF,0,2, ASSIGN, P_L, P_R, P_NONE, 0,
-		"\tld hl,($LL)\n" F_LDHLE F_INCHL F_LDHLD, R_DE),
+		F_LDHL_LL F_LDHLE F_INCHL F_LDHLD, R_DE),
 	R(ASSIGN,DEREF,INHL,SYMREF,0,2, ASSIGN, P_L, P_R, P_NONE, 0,
-		F_EXDEHL "\tld hl,($LL)\n" F_LDHLE F_INCHL F_LDHLD F_EXDEHL, R_HL),
+		F_EXDEHL F_LDHL_LL F_LDHLE F_INCHL F_LDHLD F_EXDEHL, R_HL),
 	/*
 	 * Storing a symbol's own address - which is what a string
 	 * literal is, since pass1 turns one into a SYMREF for the label
@@ -2590,7 +2620,7 @@ struct rule rules[] = {
 	 * subscript that had to be worked out.
 	 */
 	R(ASSIGN,DEREF,SYMREF,SYMREF,0,2, ASSIGN, P_L, P_R, P_NONE, 0,
-		F_LDDER "\tld hl,($LL)\n" F_LDHLE F_INCHL F_LDHLD, R_DE),
+		F_LDDER F_LDHL_LL F_LDHLE F_INCHL F_LDHLD, R_DE),
 	/*
 	 * And the same store one byte wide, which is the address
 	 * TRUNCATED rather than kept.  The kernel builds a controller
@@ -2651,7 +2681,7 @@ struct rule rules[] = {
 		F_LDHLE F_INCHL F_LDHLD, R_DE),
 
 	R(ASSIGN,DEREF,P_NUM,SYMREF,0,3, ASSIGN, P_L, P_R, P_NONE, 0,
-		"\tld hl,($LL)\n" T_ST_IHL_N, 0),
+		F_LDHL_LL T_ST_IHL_N, 0),
 	/* the value form: store, then put the constant back in HL:DE */
 	R(ASSIGN,DEREF,P_NUM,INHL,0,19, ASSIGN, P_L, P_R, P_NONE, 0,
 		T_ST_IHL_N T_LDHL_LONG,
@@ -2696,10 +2726,10 @@ struct rule rules[] = {
 	 * is back in HL.
 	 */
 	R(ASSIGN,DEREF,INHL,REGVAR,0,3, ASSIGN, P_L, P_R, P_LL, RF_IX,
-		F_PUSHHL "\tpush ix\n" F_POPHL "\tex (sp),hl\n"
+		F_PUSHHL F_PUSHIX F_POPHL "\tex (sp),hl\n"
 		"\tcall qst\n", R_HL),
 	R(ASSIGN,DEREF,P_NUM,REGVAR,0,3, ASSIGN, P_L, P_R, P_LL, RF_IX,
-		"\tpush ix\n" F_POPHL T_ST_IHL_N, 0),
+		F_PUSHIX F_POPHL T_ST_IHL_N, 0),
 	/* and through the other register home - "*tp = t" in libunix's time,
 	 * writing the clock through the caller's pointer */
 	R(ASSIGN,DEREF,INHL,INBC,0,3, ASSIGN, P_L, P_R, P_NONE, 0,
@@ -2829,14 +2859,14 @@ struct rule rules[] = {
 	 * refusal stands until the ordering is fixed.
 	 */
 	R(ASSIGN,DEREF,REGVAR,INHL,0,2, ASSIGN, P_L, P_R, P_R, RF_IX,
-		"\tpush ix\n\tpop de\n" F_LDHLE F_INCHL F_LDHLD, R_DE),
+		F_PUSHIXPOPDE F_LDHLE F_INCHL F_LDHLD, R_DE),
 	R(ASSIGN,DEREF,REGVAR,INHL,0,1, ASSIGN, P_L, P_R, P_R, RF_IX,
 		"\tld a,ixl\n" F_LDHLA, R_A),
 	R(ASSIGN,DEREF,REGVAR,INBC,0,2, ASSIGN, P_L, P_R, P_R, RF_IX,
-		F_PUSHHL T_BC_HL "\tpush ix\n\tpop de\n" F_LDHLE F_INCHL
+		F_PUSHHL T_BC_HL F_PUSHIXPOPDE F_LDHLE F_INCHL
 		F_LDHLD F_POPHL, R_DE),
 	R(ASSIGN,DEREF,REGVAR,INDEX,0,2, ASSIGN, P_L, P_R, P_R, RF_IX,
-		F_LDLLL F_LDHLL1 "\tpush ix\n\tpop de\n"
+		F_LDLLL F_LDHLL1 F_PUSHIXPOPDE
 		F_LDHLE F_INCHL F_LDHLD, R_DE),
 	R(ASSIGN,DEREF,REGVAR,SYMREF,0,2, ASSIGN, P_L, P_R, P_R, RF_IX,
 		F_PUSHHL "\tld hl,($LL)\n\tpush ix\n" F_POPDE
@@ -3045,10 +3075,10 @@ struct rule rules[] = {
 	R(DEREF,INDEX,0,0,0,3, DEREF, P_L, P_NONE, P_L, RF_IXIY,
 		"\tcall qld$Lr\n\t.db $Lo\n", R_HL),
 	/* through a pointer already in HL */
-	R(DEREF,INHL,0,0,0,3, DEREF, P_L, P_NONE, P_NONE, 0, "\tcall qld\n", R_HL),
+	R(DEREF,INHL,0,0,0,3, DEREF, P_L, P_NONE, P_NONE, 0, F_CALLQLD, R_HL),
 	/* and through the other register home - doprnt reads its long
 	 * argument through the pointer it walks the list with */
-	R(DEREF,INBC,0,0,0,3, DEREF, P_L, P_NONE, P_NONE, 0, T_BC_HL "\tcall qld\n", R_HL),
+	R(DEREF,INBC,0,0,0,3, DEREF, P_L, P_NONE, P_NONE, 0, T_BC_HL F_CALLQLD, R_HL),
 
 	/* loads from register addresses */
 	R(DEREF,INHL,0,0,0,1, DEREF, P_L, P_NONE, P_NONE, 0, F_LDAHL, R_A),
@@ -3287,15 +3317,15 @@ struct rule rules[] = {
 		F_LDHLL F_CALLLAINC F_EXX F_LDHLL2 F_EXX F_LDHLL3, R_HL),
 	R(PREINC,INDEX,0,0,0,27, PREINC, P_L, P_NONE, P_NONE, 0, RT432, R_HL),
 	R(PREINC,INDEX,0,0,0,3, PREINC, P_L, P_NONE, P_NONE, 0,
-		T_IDX_ADDR F_CALLLAINC T_IDX_ADDR "\tcall qld\n", R_HL),
+		T_IDX_ADDR F_CALLLAINC T_IDX_ADDR F_CALLQLD, R_HL),
 	R(PREINC,INHL,0,0,0,27, PREINC, P_L, P_NONE, P_NONE, 0, RT364, R_HL),
 	R(PREINC,INHL,0,0,0,3, PREINC, P_L, P_NONE, P_NONE, 0,
 		F_PUSHHL F_CALLLAINC F_POPHL
-		"\tcall qld\n", R_HL),
+		F_CALLQLD, R_HL),
 	R(PREINC,DEREF,0,INBC,0,27, PREINC, P_L, P_NONE, P_NONE, 0, RT418, R_HL),
 	R(PREINC,DEREF,0,INBC,0,3, PREINC, P_L, P_NONE, P_NONE, 0,
 		T_BC_HL F_CALLLAINC T_BC_HL
-		"\tcall qld\n", R_HL),
+		F_CALLQLD, R_HL),
 
 	/*
 	 * Steps whose value nobody reads, for everything register-homed.
@@ -3384,7 +3414,7 @@ struct rule rules[] = {
 	 * PREINCBUG.
 	 */
 	R(PREINC,INDEX,0,0,0,2, PREINC, P_L, P_NONE, P_NONE, 0,
-	  "\tld $t,($L)\n" F_LDUL "\tinc $T\n"
+	  F_LDL_T F_LDUL "\tinc $T\n"
 	  "\tld ($L),$t\n\tld ($L+),$u\n", 0),
 	/*
 	 * A byte step on a frame slot needs no register at all: inc/dec
@@ -3507,7 +3537,7 @@ struct rule rules[] = {
 	R(POSTINC,INBC,0,0,0,0, POSTINC, P_L, P_NONE, P_NONE, 0, F_LDLC F_LDHB "\tinc bc\n", R_HL),
 	R(POSTINC,REGVAR,0,0,0,24, POSTINC, P_L, P_NONE, P_L, RF_IX, RT67, 0),
 	R(POSTINC,REGVAR,0,0,0,0, POSTINC, P_L, P_NONE, P_L, RF_IX,
-		"\tpush ix\n" F_POPHL "\tinc ix\n", R_HL),
+		F_PUSHIX F_POPHL "\tinc ix\n", R_HL),
 	R(POSTINC,DEREF,0,REGVAR,0,2, POSTINC, P_L, P_NONE, P_LL, RF_IX,
 		T_IXP_LD F_INCHL T_IXP_ST F_DECHL, R_HL),
 	/*
@@ -3517,7 +3547,7 @@ struct rule rules[] = {
 	 * or a shuffle through DE.
 	 */
 	R(POSTINC,INDEX,0,0,0,2, POSTINC, P_L, P_NONE, P_NONE, 0,
-	  "\tld $t,($L)\n" F_LDUL "\tinc $T\n"
+	  F_LDL_T F_LDUL "\tinc $T\n"
 	  "\tld ($L),$t\n\tld ($L+),$u\n\tdec $T\n", 0),
 	R(POSTINC,INDEX,0,0,0,25, POSTINC, P_L, P_NONE, P_NONE, 0, RT57, 0),
 	R(POSTINC,INDEX,0,0,0,9, POSTINC, P_L, P_NONE, P_NONE, 0,
@@ -3563,15 +3593,15 @@ struct rule rules[] = {
 		F_LDHLL F_CALLLADEC F_EXX F_LDHLL2 F_EXX F_LDHLL3, R_HL),
 	R(PREDEC,INDEX,0,0,0,27, PREDEC, P_L, P_NONE, P_NONE, 0, RT430, R_HL),
 	R(PREDEC,INDEX,0,0,0,3, PREDEC, P_L, P_NONE, P_NONE, 0,
-		T_IDX_ADDR F_CALLLADEC T_IDX_ADDR "\tcall qld\n", R_HL),
+		T_IDX_ADDR F_CALLLADEC T_IDX_ADDR F_CALLQLD, R_HL),
 	R(PREDEC,INHL,0,0,0,27, PREDEC, P_L, P_NONE, P_NONE, 0, RT363, R_HL),
 	R(PREDEC,INHL,0,0,0,3, PREDEC, P_L, P_NONE, P_NONE, 0,
 		F_PUSHHL F_CALLLADEC F_POPHL
-		"\tcall qld\n", R_HL),
+		F_CALLQLD, R_HL),
 	R(PREDEC,DEREF,0,INBC,0,27, PREDEC, P_L, P_NONE, P_NONE, 0, RT416, R_HL),
 	R(PREDEC,DEREF,0,INBC,0,3, PREDEC, P_L, P_NONE, P_NONE, 0,
 		T_BC_HL F_CALLLADEC T_BC_HL
-		"\tcall qld\n", R_HL),
+		F_CALLQLD, R_HL),
 	R(PREDEC,INBC,0,0,0,24, PREDEC, P_L, P_NONE, P_NONE, 0, RT50, 0),
 	R(PREDEC,REGVAR,0,0,0,25, PREDEC, P_L, P_NONE, P_L, RF_B, RT48, 0),
 	R(PREDEC,REGVAR,0,0,0,25, PREDEC, P_L, P_NONE, P_L, RF_C, RT52, 0),
@@ -3592,7 +3622,7 @@ struct rule rules[] = {
 	R(PREDEC,DEREF,0,REGVAR,0,2, PREDEC, P_L, P_NONE, P_LL, RF_IX,
 		T_IXP_LD F_DECHL T_IXP_ST, R_HL),
 	R(PREDEC,INDEX,0,0,0,2, PREDEC, P_L, P_NONE, P_NONE, 0,
-	  "\tld $t,($L)\n" F_LDUL "\tdec $T\n"
+	  F_LDL_T F_LDUL "\tdec $T\n"
 	  "\tld ($L),$t\n\tld ($L+),$u\n", 0),
 	R(PREDEC,INDEX,0,0,0,25, PREDEC, P_L, P_NONE, P_NONE, 0, RT44, 0),
 	R(PREDEC,INDEX,0,0,0,9, PREDEC, P_L, P_NONE, P_NONE, 0, RT44, F_NZ),
@@ -3637,11 +3667,11 @@ struct rule rules[] = {
 	R(POSTDEC,INBC,0,0,0,0, POSTDEC, P_L, P_NONE, P_NONE, 0, F_LDLC F_LDHB "\tdec bc\n", R_HL),
 	R(POSTDEC,REGVAR,0,0,0,24, POSTDEC, P_L, P_NONE, P_L, RF_IX, RT54, 0),
 	R(POSTDEC,REGVAR,0,0,0,0, POSTDEC, P_L, P_NONE, P_L, RF_IX,
-		"\tpush ix\n" F_POPHL "\tdec ix\n", R_HL),
+		F_PUSHIX F_POPHL "\tdec ix\n", R_HL),
 	R(POSTDEC,DEREF,0,REGVAR,0,2, POSTDEC, P_L, P_NONE, P_LL, RF_IX,
 		T_IXP_LD F_DECHL T_IXP_ST F_INCHL, R_HL),
 	R(POSTDEC,INDEX,0,0,0,2, POSTDEC, P_L, P_NONE, P_NONE, 0,
-	  "\tld $t,($L)\n" F_LDUL "\tdec $T\n"
+	  F_LDL_T F_LDUL "\tdec $T\n"
 	  "\tld ($L),$t\n\tld ($L+),$u\n\tinc $T\n", 0),
 	R(POSTDEC,INDEX,0,0,0,25, POSTDEC, P_L, P_NONE, P_NONE, 0, RT44, 0),
 	R(POSTDEC,INDEX,0,0,0,9, POSTDEC, P_L, P_NONE, P_NONE, 0,
