@@ -18,15 +18,8 @@ struct swtab *swList = 0;           /* dynamically allocated switch array */
 unsigned char swCount = 0;          /* number of switches in function */
 unsigned char swCapacity = 0;       /* allocated size of swList */
 unsigned char swStack[MAX_SWDEPTH]; /* nesting stack (indices into swList) */
-unsigned char swStmtDepth[MAX_SWDEPTH]; /* statement() depth at which each switch started */
 unsigned char swDepth = 0;          /* nesting depth */
-unsigned char stmtNest = 0;
-int spanStop;			/* set when a function definition ends */  /* current statement() nesting depth */
-
-/* Phase 2 switch emission tracking */
-unsigned char swEmitIdx = 0;                /* next switch to emit */
-unsigned char swEmitStack[MAX_SWDEPTH];     /* stack of switch indices */
-unsigned char swEmitDepth = 0;              /* emit stack depth */
+int spanStop;			/* set when a function definition ends */
 
 /*
  * If/else tracking: bitmap of has_else flags, one bit per if statement.
@@ -53,10 +46,8 @@ statement(void)
     char stmt_count = 0;       /* statements at this level, for the emitter */
     char cnt;                  /* a nested block's count */
     char *text;                /* Text pointer for ASM */
-    struct swcase *sc;         /* CASE/DEFAULT: the case up next */
+    struct swtab *sw;          /* CASE/DEFAULT: the switch up */
     struct expr *e1;           /* CASE: the value expression */
-
-    stmtNest++;  /* Track statement() nesting depth */
 
     while (block) {
 #ifdef DEBUG
@@ -84,13 +75,6 @@ statement(void)
                     fdprintf(2, "P1 END: lev=%d cnt=%d sw=%d\n",
                              lexlevel, stmt_count, swDepth);
 #endif
-                /*
-                 * Store stmt_count for the innermost switch body.
-                 * Only do this when we're at the switch body level (stmtNest),
-                 * not when nested blocks inside cases end.
-                 */
-                if (atSwBodyStmt())
-                    swList[swStack[swDepth - 1]].final_cnt = stmt_count;
                 block = 0;
                 break;
             case BEGIN:
@@ -141,8 +125,7 @@ statement(void)
                 break;
             }
             /* WHILE/DO/FOR handled by cpp loop lowering */
-            case SWITCH: {
-                struct swtab *sw;
+            case SWITCH:
 #ifdef DEBUG
                 if (VERBOSE(V_PHASE1))
                     fdprintf(2, "P1 SWITCH: cur=%d line=%d\n", cur.type, lineno);
@@ -152,26 +135,17 @@ statement(void)
                 parseExpr(PRI_ALL);
                 expect(RPAR, ER_S_NP);
                 expect(BEGIN, ER_S_SB);
-                pushSwitch();  /* start new switch table */
-                statement();  /* switch body - adds cases to table */
-                /* Finalize last case using stmt_count stored by END handler */
-                sw = &swList[swStack[swDepth - 1]];
-                finishCase(sw->final_cnt);
-                popSwitch();
+                statement();
                 expect(END, ER_S_CC);
                 stmt_count++;
                 break;
-            }
-            case CASE: {
+            case CASE:
                 gettoken();
                 parseConst(COLON);
-                addCase(stmt_count);  /* add to current switch table */
                 expect(COLON, ER_S_NL);
                 break;
-            }
             case DEFAULT:
                 gettoken();
-                addDefault(stmt_count);  /* add default to current switch table */
                 expect(COLON, ER_S_NL);
                 break;
             case BREAK:  /* only in switch - loop breaks handled by cpp */
@@ -301,27 +275,37 @@ statement(void)
             gettoken();
             e1 = parseExpr(13);  /* parse case value expression */
             expect(COLON, ER_S_NL);
-            sc = nextCase();
-            /* Emit: CASE stmt_count value_expr */
+            sw = &swList[swStack[swDepth - 1]];
+            if (sw->count)
+                astPut1(sw->lastoff,
+                    (unsigned char)(stmt_count - sw->lastbase));
+            sw->lastbase = (unsigned char)stmt_count;
+            sw->count++;
             e1 = foldTree(e1);
             emit1(CASE);
-            emit1(sc->stmts);
+            sw->lastoff = astTell();
+            emit1(0);
             emitExpr(e1);
             FreeExpr(e1);
-            break;
-
-        case GOTO:
-            stGoto2();
-            stmt_count++;
             break;
 
         case DEFAULT:
             gettoken();
             expect(COLON, ER_S_NL);
-            sc = nextCase();
-            /* Emit: DEFAULT stmt_count */
+            sw = &swList[swStack[swDepth - 1]];
+            if (sw->count)
+                astPut1(sw->lastoff,
+                    (unsigned char)(stmt_count - sw->lastbase));
+            sw->lastbase = (unsigned char)stmt_count;
+            sw->count++;
             emit1(DEFAULT);
-            emit1(sc->stmts);
+            sw->lastoff = astTell();
+            emit1(0);
+            break;
+
+        case GOTO:
+            stGoto2();
+            stmt_count++;
             break;
 
         case SEMI:
@@ -347,7 +331,6 @@ statement(void)
         }
     }
 
-    stmtNest--;  /* Restore statement() nesting depth */
     return stmt_count;
 }
 

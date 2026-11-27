@@ -17,13 +17,9 @@ struct type;
 struct name;
 struct local;
 
-int atSwBodyStmt(void);
 void resetSwitch(void);             /* reset for new function */
 void pushSwitch(void);              /* enter switch statement */
 void popSwitch(void);               /* exit switch statement */
-void addCase(unsigned char stmt_cnt);  /* add case to current switch */
-void addDefault(unsigned char stmt_cnt);           /* add default to current switch */
-void finishCase(unsigned char stmt_cnt);           /* finalize current case stmt count */
 void resetSpanCnts(void);
 
 #endif

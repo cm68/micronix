@@ -15,7 +15,5 @@
  * had an else without keeping the tree */
 
 /* statement nesting, for the switch-body test */
-extern unsigned char stmtNest;
-extern unsigned char swStmtDepth[];
 
 #endif

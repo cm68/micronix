@@ -17,7 +17,6 @@
 #include "p1base.h"
 
 /* swcnt.c - switch bookkeeping and statement counters */
-struct swcase *nextCase(void);
 void stIf2(void);
 void stRet2(void);
 void stSwitch2(void);
@@ -33,7 +32,6 @@ struct name *findMemberOff(struct name *members, int offset);
  * Dynamically allocated - no fixed limits on switch count.
  */
 #define MAX_SWDEPTH 8       /* max switch nesting */
-#define SW_INIT_CASES 8     /* initial cases per switch, and the step it grows by */
 #define SW_INIT_SWS   8     /* initial switches per function, likewise */
 
 /*
@@ -72,19 +70,10 @@ struct local {
 	short frm_off;            /* params positive, locals negative */
 };
 
-struct swcase {
-    unsigned char is_default; /* 1 if default, 0 if case */
-    unsigned char stmts;    /* statement count for this case section */
-};
-
 struct swtab {
-    struct swcase *cases;   /* allocated case array for this switch */
-    unsigned char count;    /* number of cases */
-    unsigned char capacity; /* allocated size of cases array */
-    unsigned char num;      /* switch number (for labels) */
-    unsigned char base_stmts; /* stmt_count at start of current case */
-    unsigned char final_cnt;  /* stmt_count when switch body ends */
-    unsigned char emitIdx;  /* phase 2: current case being emitted */
+    unsigned char count;      /* cases seen so far */
+    unsigned char lastbase;   /* stmt_count at the last case label */
+    long lastoff;             /* .ast offset of the last case's count byte */
 };
 
 /* Dynamic switch list */
@@ -93,9 +82,6 @@ extern unsigned char swCount;       /* number of switches in function */
 extern unsigned char swCapacity;    /* allocated size of swList */
 extern unsigned char swStack[];     /* nesting stack (indices into swList) */
 extern unsigned char swDepth;       /* nesting depth */
-extern unsigned char swEmitIdx;     /* phase 2: next switch to emit */
-extern unsigned char swEmitStack[]; /* phase 2: stack of switch indices */
-extern unsigned char swEmitDepth;   /* phase 2: emit stack depth */
 
 
 

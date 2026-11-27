@@ -31,16 +31,6 @@
  * is the lifetime analysis.
  */
 
-/* the case the current switch is up to, shared by CASE and DEFAULT */
-struct swcase *
-nextCase(void)
-{
-    register struct swtab *sw;
-
-    sw = &swList[swEmitStack[swEmitDepth - 1]];
-    return &sw->cases[sw->emitIdx++];
-}
-
 /* if <condition> <statement> [else ...], cur on the IF */
 void
 stIf2(void)
@@ -126,23 +116,26 @@ void
 stSwitch2(void)
 {
     struct expr *e1;
-    unsigned char sw_idx;
+    struct swtab *sw;
+    long cntoff;
+    char bodycnt;
 
     gettoken();
     expect(LPAR, ER_S_NP);
     e1 = parseExpr(PRI_ALL);
     expect(RPAR, ER_S_NP);
     expect(BEGIN, ER_S_SB);
-    /* Get this switch's index and push onto emit stack */
-    sw_idx = swEmitIdx++;
-    swEmitStack[swEmitDepth++] = sw_idx;
-    swList[sw_idx].emitIdx = 0;
-    /* Emit switch header: SWITCH has_label case_count expr */
-    /* has_label=0 since cpp handles break lowering */
+    pushSwitch();
+    /*
+     * Emit switch header: SWITCH has_label case_count expr.
+     * has_label=0 since cpp handles break lowering; the case count is
+     * patched when the body ends.
+     */
     e1 = foldTree(e1);
     emit1(SWITCH);
     emit1(0);  /* no label - cpp lowered break to goto */
-    emit1(swList[sw_idx].count);
+    cntoff = astTell();
+    emit1(0);
     /*
      * The control is promoted to int, like any other operand that
      * has to meet int-sized company - and the case labels are ints.
@@ -162,9 +155,13 @@ stSwitch2(void)
      */
     emitOperand(e1, inttype);
     FreeExpr(e1);
-    /* Parse body - CASE/DEFAULT emit themselves */
-    statement();
-    swEmitDepth--;
+    /* Parse body - CASE/DEFAULT build the table and patch sections */
+    bodycnt = statement();
+    sw = &swList[swStack[swDepth - 1]];
+    if (sw->count)
+        astPut1(sw->lastoff, (unsigned char)(bodycnt - sw->lastbase));
+    astPut1(cntoff, sw->count);
+    popSwitch();
     expect(END, ER_S_CC);
 }
 
