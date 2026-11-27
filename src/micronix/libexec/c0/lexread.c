@@ -66,7 +66,7 @@ static char filenameBuf[128];
 
 /* Input buffer */
 static int lexFd = -1;
-static unsigned char lexBuf[256];
+static unsigned char lexBuf[128];
 static int lexPos = 0;
 static int lexValid = 0;
 /*
