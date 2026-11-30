@@ -1,0 +1,477 @@
+/*
+ * debug - a small ptrace debugger
+ *
+ * debug -p pid
+ *
+ * Commands:
+ *	d <addr>[,count]	dump memory, 16 bytes and ascii per line
+ *	l <addr>,count		disassemble count instructions
+ *	r [reg[=value]] ...	dump or set registers
+ *	t [count]		trace count instructions
+ *	c			continue to the next halt
+ *	q			detach and quit
+ *
+ * Addresses and register values are hexadecimal.  Counts are decimal
+ * unless they begin with 0x or end in h.
+ */
+
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <sys/ptrace.h>
+
+extern int ptrace(int, int, int, int);
+extern int disasm(long, int, char *);
+
+static int pid;
+
+/* ------------------------------------------------------------------ */
+/* numbers and names						      */
+/* ------------------------------------------------------------------ */
+
+static int
+hex(c)
+int c;
+{
+    if (c >= '0' && c <= '9')
+	return c - '0';
+    if (c >= 'a' && c <= 'f')
+	return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F')
+	return c - 'A' + 10;
+    return -1;
+}
+
+static void
+skipwhite(s)
+char **s;
+{
+    while (**s == ' ' || **s == '\t' || **s == '\r' || **s == '\n')
+	(*s)++;
+}
+
+/* hexadecimal, with an optional 0x and an optional trailing h */
+static unsigned
+gethex(s)
+char **s;
+{
+    unsigned v = 0;
+    int c;
+
+    skipwhite(s);
+    if ((*s)[0] == '0' && ((*s)[1] == 'x' || (*s)[1] == 'X'))
+	*s += 2;
+    while ((c = hex(**s)) >= 0) {
+	v = (v << 4) | c;
+	(*s)++;
+    }
+    if (**s == 'h' || **s == 'H')
+	(*s)++;
+    return v;
+}
+
+/* decimal, unless it is written as hex */
+static unsigned
+getcount(s)
+char **s;
+{
+    unsigned v = 0;
+    int c;
+
+    skipwhite(s);
+    if ((*s)[0] == '0' && ((*s)[1] == 'x' || (*s)[1] == 'X'))
+	return gethex(s);
+    while (**s >= '0' && **s <= '9') {
+	v = v * 10 + (**s - '0');
+	(*s)++;
+    }
+    return v;
+}
+
+static unsigned
+getaddr(s)
+char **s;
+{
+    return gethex(s);
+}
+
+/* ------------------------------------------------------------------ */
+/* memory							      */
+/* ------------------------------------------------------------------ */
+
+/*
+ * One byte of the traced process.  ptrace reads words, and the Z80 is
+ * little-endian, so the low byte lives at the even address.
+ */
+int
+db_byte(a)
+unsigned short a;
+{
+    int w;
+
+    w = ptrace(PT_READ_D, pid, (int)(a & ~1), 0);
+    if (w < 0)
+	return -1;
+    return (a & 1) ? ((w >> 8) & 0xff) : (w & 0xff);
+}
+
+static int
+printable(c)
+int c;
+{
+    return c >= 0x20 && c < 0x7f;
+}
+
+static void
+dump(addr, count)
+unsigned short addr;
+unsigned count;
+{
+    unsigned i, j;
+    int c;
+
+    for (i = 0; i < count; i += 16) {
+	printf("%04x: ", (addr + i) & 0xffff);
+	for (j = 0; j < 16 && i + j < count; j++) {
+	    c = db_byte((addr + i + j) & 0xffff);
+	    if (c < 0) {
+		printf("-- ");
+		continue;
+	    }
+	    printf("%02x ", c);
+	}
+	while (j++ < 16)
+	    printf("   ");
+	printf(" |");
+	for (j = 0; j < 16 && i + j < count; j++) {
+	    c = db_byte((addr + i + j) & 0xffff);
+	    putchar(c >= 0 && printable(c) ? c : '.');
+	}
+	printf("|\n");
+    }
+}
+
+static void
+list(addr, count)
+unsigned short addr;
+unsigned count;
+{
+    char buf[80];
+    int len, i, c;
+
+    while (count--) {
+	c = db_byte(addr);
+	if (c < 0) {
+	    printf("debug: cannot read %04x\n", addr);
+	    return;
+	}
+	len = disasm((long)addr, (int)addr, buf);
+	printf("%04x: ", addr);
+	for (i = 0; i < len; i++) {
+	    c = db_byte((addr + i) & 0xffff);
+	    if (c < 0)
+		printf("-- ");
+	    else
+		printf("%02x ", c);
+	}
+	while (i++ < 4)
+	    printf("   ");
+	printf(" %s\n", buf);
+	addr = (addr + len) & 0xffff;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* registers							      */
+/* ------------------------------------------------------------------ */
+
+static int
+regslot(name)
+char *name;
+{
+    if (!strcmp(name, "af")) return 1;
+    if (!strcmp(name, "bc")) return 2;
+    if (!strcmp(name, "de")) return 3;
+    if (!strcmp(name, "hl")) return 4;
+    if (!strcmp(name, "ix")) return 5;
+    if (!strcmp(name, "iy")) return 6;
+    if (!strcmp(name, "sp")) return 7;
+    if (!strcmp(name, "pc")) return 8;
+    if (!strcmp(name, "af'")) return 9;
+    if (!strcmp(name, "bc'")) return 10;
+    if (!strcmp(name, "de'")) return 11;
+    if (!strcmp(name, "hl'")) return 12;
+    if (!strcmp(name, "ir")) return 13;
+    return 0;
+}
+
+static int
+getreg(r, slot)
+struct regs *r;
+int slot;
+{
+    switch (slot) {
+    case 1: return r->af;
+    case 2: return r->bc;
+    case 3: return r->de;
+    case 4: return r->hl;
+    case 5: return r->ix;
+    case 6: return r->iy;
+    case 7: return r->sp;
+    case 8: return r->pc;
+    case 9: return r->af2;
+    case 10: return r->bc2;
+    case 11: return r->de2;
+    case 12: return r->hl2;
+    case 13: return r->ir;
+    }
+    return 0;
+}
+
+static void
+putreg(r, slot, v)
+struct regs *r;
+int slot;
+unsigned v;
+{
+    switch (slot) {
+    case 1: r->af = v; break;
+    case 2: r->bc = v; break;
+    case 3: r->de = v; break;
+    case 4: r->hl = v; break;
+    case 5: r->ix = v; break;
+    case 6: r->iy = v; break;
+    case 7: r->sp = v; break;
+    case 8: r->pc = v; break;
+    case 9: r->af2 = v; break;
+    case 10: r->bc2 = v; break;
+    case 11: r->de2 = v; break;
+    case 12: r->hl2 = v; break;
+    case 13: r->ir = v; break;
+    }
+}
+
+static void
+allregs(r)
+struct regs *r;
+{
+    printf("af %04x  bc %04x  de %04x  hl %04x\n", r->af, r->bc, r->de, r->hl);
+    printf("ix %04x  iy %04x  sp %04x  pc %04x\n", r->ix, r->iy, r->sp, r->pc);
+    printf("af'%04x  bc'%04x  de'%04x  hl'%04x  ir %04x\n",
+	r->af2, r->bc2, r->de2, r->hl2, r->ir);
+}
+
+static void
+regs(s)
+char *s;
+{
+    struct regs r;
+    char name[8];
+    unsigned v;
+    int slot, set = 0, any = 0;
+
+    if (ptrace(PT_GETREGS, pid, (int)&r, 0) < 0) {
+	printf("debug: cannot read registers\n");
+	return;
+    }
+    skipwhite(&s);
+    if (*s == 0) {
+	allregs(&r);
+	return;
+    }
+    while (*s) {
+	int i = 0, hasval = 0;
+
+	/* one token: a name, optionally followed by =value */
+	while (*s && *s != ' ' && *s != '\t' && *s != '\r' &&
+	       *s != '\n' && *s != '=' && i < 7)
+	    name[i++] = *s++;
+	name[i] = 0;
+	if (*s == '=') {
+	    hasval = 1;
+	    s++;
+	    v = gethex(&s);
+	}
+	slot = regslot(name);
+	if (!slot) {
+	    if (name[0])
+		printf("debug: no register %s\n", name);
+	    while (*s && *s != ' ' && *s != '\t' &&
+		   *s != '\r' && *s != '\n')
+		s++;
+	    skipwhite(&s);
+	    continue;
+	}
+	if (hasval) {
+	    putreg(&r, slot, v);
+	    set = 1;
+	    any = 1;
+	    printf("%s=%04x\n", name, v);
+	} else {
+	    printf("%s=%04x\n", name, getreg(&r, slot));
+	    any = 1;
+	}
+	skipwhite(&s);
+    }
+    if (!any)
+	allregs(&r);
+    if (set && ptrace(PT_SETREGS, pid, (int)&r, 0) < 0)
+	printf("debug: cannot set registers\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* tracing							      */
+/* ------------------------------------------------------------------ */
+
+static void
+show(a)
+unsigned short a;
+{
+    char buf[80];
+    int len, i, b;
+
+    len = disasm((long)a, (int)a, buf);
+    printf("%04x: ", a);
+    for (i = 0; i < len; i++) {
+	b = db_byte((a + i) & 0xffff);
+	if (b < 0)
+	    printf("-- ");
+	else
+	    printf("%02x ", b);
+    }
+    while (i++ < 4)
+	printf("   ");
+    printf(" %s\n", buf);
+}
+
+static void
+trace(count)
+unsigned count;
+{
+    struct regs r;
+    unsigned n;
+    int c;
+
+    for (n = 0; n < count; n++) {
+	if (ptrace(PT_GETREGS, pid, (int)&r, 0) < 0) {
+	    printf("debug: process is gone\n");
+	    return;
+	}
+	show(r.pc);
+	c = ptrace(PT_STEP, pid, 0, 0);
+	if (c < 0) {
+	    printf("debug: process is gone\n");
+	    return;
+	}
+    }
+    if (ptrace(PT_GETREGS, pid, (int)&r, 0) == 0)
+	allregs(&r);
+}
+
+static void
+cont()
+{
+    if (ptrace(PT_CONTINUE, pid, 0, 0) < 0) {
+	printf("debug: process is gone\n");
+	return;
+    }
+    printf("debug: stopped\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* main								      */
+/* ------------------------------------------------------------------ */
+
+static void
+usage()
+{
+    fprintf(stderr, "usage: debug -p pid\n");
+    exit(1);
+}
+
+int
+main(argc, argv)
+int argc;
+char **argv;
+{
+    char line[128], *p, cmd;
+    unsigned addr, count;
+
+    if (argc != 3 || strcmp(argv[1], "-p") != 0)
+	usage();
+    pid = atoi(argv[2]);
+    if (pid <= 0)
+	usage();
+
+    if (ptrace(PT_ATTACH, pid, 0, 0) < 0) {
+	perror("debug: attach");
+	exit(1);
+    }
+
+    for (;;) {
+	printf("debug> ");
+	fflush(stdout);
+	if (fgets(line, sizeof line, stdin) == 0)
+	    break;
+	p = line;
+	skipwhite(&p);
+	cmd = *p;
+	if (cmd == 0)
+	    continue;
+	p++;
+	switch (cmd) {
+	case 'd':
+	    addr = getaddr(&p);
+	    count = 16;
+	    if (*p == ',') {
+		p++;
+		count = getcount(&p);
+	    }
+	    dump(addr, count);
+	    break;
+	case 'l':
+	    addr = getaddr(&p);
+	    if (*p == ',')
+		p++;
+	    count = getcount(&p);
+	    if (count == 0)
+		count = 1;
+	    list(addr, count);
+	    break;
+	case 'r':
+	    regs(p);
+	    break;
+	case 't':
+	    count = 1;
+	    skipwhite(&p);
+	    if (*p)
+		count = getcount(&p);
+	    if (count == 0)
+		count = 1;
+	    trace(count);
+	    break;
+	case 'c':
+	    cont();
+	    break;
+	case 'q':
+	    goto done;
+	case '?':
+	case 'h':
+	    printf("d addr[,count]   dump memory\n");
+	    printf("l addr,count     disassemble\n");
+	    printf("r [reg[=val]...] registers\n");
+	    printf("t [count]        trace\n");
+	    printf("c                continue\n");
+	    printf("q                quit\n");
+	    break;
+	default:
+	    printf("debug: unknown command %c\n", cmd);
+	    break;
+	}
+    }
+done:
+    ptrace(PT_DETACH, pid, 0, 0);
+    return 0;
+}
+
+/* vim: tabstop=4 shiftwidth=4 expandtab: */
