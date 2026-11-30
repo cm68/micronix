@@ -353,6 +353,7 @@ unsigned char memory[65536];
 #define TRACEN 20
 static unsigned char *trace_step;
 static unsigned char *trace_stopped;
+static unsigned char *trace_exec;
 
 void
 put_byte(unsigned short addr, unsigned char value)
@@ -2301,6 +2302,15 @@ do_exec(char *name, char *guest, char **argv, char **envp, int report)
     free(ao);
     gap_armed = 1;              /* the image is in; the guest runs now */
     /*
+     * A tracer that asked to stop on exec gets control at the new
+     * image's entry, before crt0 calls main.
+     */
+    if (trace_exec[0]) {
+        trace_exec[0] = 0;
+        trace_stopped[0] = 1;
+        kill(getpid(), SIGSTOP);
+    }
+    /*
      * if (verbose & V_DATA) dumpmem(&get_byte,
      * cp->state.registers.word[Z80_SP], 256); 
      */
@@ -3181,13 +3191,17 @@ initmemdev()
         PROT_READ|PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0, 0);
     trace_stopped = (unsigned char *)mmap((void *)NULL, TRACEN,
         PROT_READ|PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0, 0);
+    trace_exec = (unsigned char *)mmap((void *)NULL, TRACEN,
+        PROT_READ|PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0, 0);
     if (trace_step == (unsigned char *)-1 ||
-        trace_stopped == (unsigned char *)-1) {
+        trace_stopped == (unsigned char *)-1 ||
+        trace_exec == (unsigned char *)-1) {
         perror("trace maps");
         exit(2);
     }
     memset(trace_step, 0, TRACEN);
     memset(trace_stopped, 0, TRACEN);
+    memset(trace_exec, 0, TRACEN);
     /*
      * The lock lives in memory other processes hold too, so it has to
      * be one they can use.
@@ -3621,17 +3635,19 @@ proctrace(gpid, step)
     int gpid, step;
 {
     int slot, lpid;
+    int wait;
 
     if (gpid <= 0 || (slot = procslot(gpid)) < 0 ||
         (lpid = hostpid(gpid)) < 0) {
         errno = ESRCH;
         return -1;
     }
+    wait = step || trace_exec[0];
     trace_step[0] = step ? 1 : 0;
     trace_stopped[0] = 0;
     if (kill(lpid, SIGCONT) < 0)
         return -1;
-    if (!step)
+    if (!wait)
         return 0;
     for (;;) {
         if (trace_stopped[0]) {
@@ -6524,6 +6540,16 @@ SystemCall()
                 }
                 kill(lpid, SIGKILL);
                 files[fd].procpid = 0;
+                ret = 0;
+                carry_clear();
+                break;
+            case PIOCEXEC:
+                if (!files[fd].procpid) {
+                    ret = EBADF;
+                    carry_set();
+                    break;
+                }
+                trace_exec[0] = 1;
                 ret = 0;
                 carry_clear();
                 break;

@@ -14,6 +14,9 @@
 #include <sys/signal.h>
 #include <obj.h>
 #include <errno.h>
+#ifdef PTRACE
+#include "ptrace_priv.h"
+#endif
 extern void sleep(INT16, UINT8);
 extern void mrelse(void);
 extern void arginstall(void);
@@ -149,6 +152,18 @@ doexec(name, args, env)
         arginstall();
         setusr();
         readin();
+#ifdef PTRACE
+        /*
+         * A tracer that asked to stop on exec gets control here, at
+         * the new image's entry, before crt0 calls main.  resched is
+         * set, so the syscall return goes through next() rather than
+         * back to the new user image.
+         */
+        if ((u.p->mode & TRACE) && (u.p->trace & TRACEEXEC)) {
+            u.p->trace &= ~TRACEEXEC;
+            ptrace_stop(u.p, SIGTRAP);
+        }
+#endif
         /*
          * Tell the simulator which task, device and inode now runs, so
          * its tracer can load the new image's symbol table.  Task byte,

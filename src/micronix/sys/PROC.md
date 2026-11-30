@@ -202,6 +202,30 @@ The operation set maps directly:
 | `PT_READ_U`, `PT_WRITE_U` | `PIOCREADU`, `PIOCWRITEU`, or drop if no caller needs them |
 | `PT_TRACE_ME` | the same attach, or a parent-only convenience |
 
+## Stopping at exec
+
+`PIOCEXEC` sets `TRACEEXEC` on an attached target.  When that target
+next calls `exec`, `exec.c` stops it after the new image is
+installed and before the syscall returns to crt0:
+
+```c
+if ((u.p->mode & TRACE) && (u.p->trace & TRACEEXEC)) {
+        u.p->trace &= ~TRACEEXEC;
+        ptrace_stop(u.p, SIGTRAP);
+}
+```
+
+`ptrace_stop()` clears `AWAKE` and sets `resched`, so `trap()` goes
+through `next()` rather than back to the new user image.  The tracer
+gets the stop with `u.pc` already at `hdr.textoff`, the new image's
+entry, before crt0 calls `main`.
+
+`debug program args` uses this.  The child blocks on a pipe until the
+parent has attached, then the parent sets `PIOCEXEC`, releases the
+pipe, and waits for `PIOCCONT` to return at the entry stop.  The
+program file is the default symbol file, so the listing is ready at
+the first prompt.
+
 The per-process trace state is in `struct proc` (`trace`, `tracer`,
 `tracemask`); a handle stores the target slot and owner slot, and the
 trace functions work from the proc entry itself.  `cmd/debug/debug.c` opens one `/dev/proc` handle, attaches,
@@ -236,8 +260,8 @@ The interface is:
   (the clone-open pattern already used by `sys/net.c`);
 - `PIOCATTACH` with a pid binds the handle to that process;
 - `lseek`/`read`/`write` move process memory through the handle;
-- `PIOCGETREGS`, `PIOCSETREGS`, `PIOCSTEP`, `PIOCCONT`, `PIOCDETACH` and
-  `PIOCKILL` live in the ioctl hook;
+- `PIOCGETREGS`, `PIOCSETREGS`, `PIOCSTEP`, `PIOCCONT`, `PIOCDETACH`,
+  `PIOCKILL` and `PIOCEXEC` live in the ioctl hook;
 - `close()` detaches and frees the handle;
 - the handle table is in the cdev module page, beside no resident state;
   the trace hooks in `trap.c`, `fork.c` and `exit.c` remain resident;

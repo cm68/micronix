@@ -534,6 +534,8 @@ char **argv;
     char *prog = 0;
     unsigned addr, count;
     int i, pi = 0, gen = 0;
+    int pp[2];
+    char c;
 
     pid = 0;
     for (i = 1; i < argc; i++) {
@@ -557,33 +559,70 @@ char **argv;
     }
 
     if (prog) {
+	if (pipe(pp) < 0) {
+	    perror("debug: pipe");
+	    exit(1);
+	}
 	pid = fork();
 	if (pid < 0) {
 	    perror("debug: fork");
+	    close(pp[0]);
+	    close(pp[1]);
 	    exit(1);
 	}
 	if (pid == 0) {
+	    close(pp[1]);
+	    if (read(pp[0], &c, 1) != 1)
+		exit(1);
+	    close(pp[0]);
 	    exec(prog, &argv[pi]);
 	    perror("debug: exec");
 	    exit(1);
 	}
+	close(pp[0]);
 	gen = 1;
-	sleep(1);		/* let exec reach the new image */
     }
 
     pfd = open("/dev/proc", O_RDWR);
     if (pfd < 0) {
 	perror("debug: open /dev/proc");
-	if (gen)
+	if (gen) {
+	    close(pp[1]);
 	    kill(pid, 9);
+	}
 	exit(1);
     }
     if (ioctl(pfd, PIOCATTACH, (char *)&pid) < 0) {
 	perror("debug: attach");
 	close(pfd);
-	if (gen)
+	if (gen) {
+	    close(pp[1]);
 	    kill(pid, 9);
+	}
 	exit(1);
+    }
+    if (gen) {
+	if (ioctl(pfd, PIOCEXEC, (char *)0) < 0) {
+	    perror("debug: exec trace");
+	    close(pfd);
+	    close(pp[1]);
+	    kill(pid, 9);
+	    exit(1);
+	}
+	if (write(pp[1], "x", 1) != 1) {
+	    perror("debug: start");
+	    close(pfd);
+	    close(pp[1]);
+	    kill(pid, 9);
+	    exit(1);
+	}
+	close(pp[1]);
+	if (ioctl(pfd, PIOCCONT, (char *)0) < 0) {
+	    perror("debug: exec");
+	    close(pfd);
+	    kill(pid, 9);
+	    exit(1);
+	}
     }
 
     for (;;) {

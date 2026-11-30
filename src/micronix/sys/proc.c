@@ -276,6 +276,14 @@ procioctl(dev, cmd, ap)
 	proccall(PT_KILL, h->pid, 0);
 	return;
 
+    case PIOCEXEC:
+	p = phtarget(h);
+	if (p == 0)
+	    return;
+	p->trace |= TRACEEXEC;
+	u.error = 0;
+	return;
+
     case PIOCGETREGS:
     case PIOCSETREGS:
 	if (h->pid == 0) {

@@ -46,6 +46,7 @@
 #define PIOCSTEP	0x5005
 #define PIOCCONT	0x5006
 #define PIOCKILL	0x5007
+#define PIOCEXEC	0x5008	/* stop after the next exec */
 
 /*
  * The register save area is the MPZ80 task frame: the primary bank,

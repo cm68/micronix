@@ -82,6 +82,7 @@ struct proc {
 #define TRACEEXIT	010
 #define TRACELOCK	020
 #define TRACEJOB	040
+#define TRACEEXEC	0100	/* stop after the next exec */
 
 #define priority(p)	(*(UINT16 *)(&(p)->nice))
 

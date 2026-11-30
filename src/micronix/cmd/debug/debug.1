@@ -27,7 +27,12 @@ DESCRIPTION
 .br
 Debug attaches to a running process and lets it be examined and
 single-stepped.  It can attach to a process named by pid, or start a
-program itself and attach to the child.  It reaches the target through
+program itself and attach to the child.  The program form stops the
+child at the new image's entry, before the runtime startup calls
+.bd
+main,
+so the whole program can be traced from its first instruction.  It
+reaches the target through
 .bd
 /dev/proc,
 not through
@@ -49,7 +54,10 @@ the program file is the default symbol file, so its own symbols are
 loaded without a separate
 .bd
 -s
-unless one is given.
+unless one is given.  The program form also stops at the image entry,
+so the first prompt is before
+.bd
+main.
 .sp
 The debugger sees the process's own 64K address space and the CPU
 registers.  It does not see the kernel, the u page, or another
@@ -138,7 +146,10 @@ NOTES
 .br
 A step executes exactly one instruction, including one that enters a
 system call.  The target is stopped after the instruction; the
-registers and memory can then be examined.
+registers and memory can then be examined.  A program started by debug
+is already stopped at its entry, before the runtime calls
+.bd
+main.
 .sp
 Continue is the way to reach the next halt or breakpoint.  If the
 target exits instead, debug says the process is gone and returns to
