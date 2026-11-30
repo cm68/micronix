@@ -162,6 +162,15 @@ filesystem: src/tools/readall
 		cp -r src/micronix/$$i filesystem/usr/src ; \
 	done
 	mkdir -p filesystem/old
+	# The distribution's /dev predates src/micronix/dev/devlist, so it
+	# has no /dev/proc and misses later nodes.  Add any devlist node it
+	# does not already carry, leaving the distribution's own links - the
+	# console and tty names, /dev/root - as they are.
+	grep -v '^#' src/micronix/dev/devlist | while read t m n name; do \
+		[ -z "$$name" ] && continue; \
+		[ -e filesystem/dev/$$name ] || [ -L filesystem/dev/$$name ] || \
+			ln -sf "$${t}dev($$m,$$n)" filesystem/dev/$$name ; \
+	done
 
 #
 # The filesystem skeleton, from source alone: the directory tree, /dev
