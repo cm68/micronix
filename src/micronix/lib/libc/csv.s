@@ -392,8 +392,8 @@ fexbq:
 ;	before the push puts it back.
 
 ;	The shared shape of the four worded w entries.  The scalar-area
-;	word is read as its low byte and sign-extended: assignFrmOff
-;	caps the scalar area at 120, so the high byte says nothing.
+;	word is read whole into HL, so the helper does not depend on
+;	assignFrmOff's 120-byte cap and works for any 16-bit offset.
 ;	The body address ferries through de' - bc' would do as well,
 ;	but de':de is the second accumulator and certainly dead - and
 ;	hl comes back from the slot, so the promise above holds however
@@ -409,17 +409,16 @@ fentbxw:			;frame, scalar area, save IX and BC
 	push	iy
 	ld	iy,0
 	add	iy,sp		;new frame pointer
-	ld	a,(de)		;-savebase, the low byte says it all
+	ld	a,(de)		;-savebase, low byte
 	inc	de
+	ld	l,a
+	ld	a,(de)		;-savebase, high byte
 	inc	de		;de = the body
+	ld	h,a		;hl = -savebase, full word
 	push	de
 	exx
 	pop	de		;the body address, parked in de'
 	exx
-	ld	l,a
-	add	a,a
-	sbc	a,a
-	ld	h,a		;hl = -savebase, sign extended
 	add	hl,sp
 	ld	sp,hl		;scalar area allocated
 	push	bc
@@ -443,15 +442,14 @@ fentxw:				;the same, saving IX alone
 	add	iy,sp
 	ld	a,(de)
 	inc	de
+	ld	l,a
+	ld	a,(de)
 	inc	de
+	ld	h,a
 	push	de
 	exx
 	pop	de
 	exx
-	ld	l,a
-	add	a,a
-	sbc	a,a
-	ld	h,a
 	add	hl,sp
 	ld	sp,hl
 	push	ix
@@ -474,15 +472,14 @@ fentbw:				;saving BC alone
 	add	iy,sp
 	ld	a,(de)
 	inc	de
+	ld	l,a
+	ld	a,(de)
 	inc	de
+	ld	h,a
 	push	de
 	exx
 	pop	de
 	exx
-	ld	l,a
-	add	a,a
-	sbc	a,a
-	ld	h,a
 	add	hl,sp
 	ld	sp,hl
 	push	bc
@@ -505,15 +502,14 @@ fentnw:				;no saves, but a scalar area to allocate
 	add	iy,sp
 	ld	a,(de)
 	inc	de
+	ld	l,a
+	ld	a,(de)
 	inc	de
+	ld	h,a
 	push	de
 	exx
 	pop	de
 	exx
-	ld	l,a
-	add	a,a
-	sbc	a,a
-	ld	h,a
 	add	hl,sp
 	ld	sp,hl
 	ld	l,(iy+4)
