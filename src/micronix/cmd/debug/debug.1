@@ -17,6 +17,8 @@ SYNTAX
 .br
 .bd
 debug -p pid [ -s symbolfile ]
+.br
+debug [ -s symbolfile ] program [ args ... ]
 .sp 2
 .in -5
 .bd
@@ -24,7 +26,8 @@ DESCRIPTION
 .in +5
 .br
 Debug attaches to a running process and lets it be examined and
-single-stepped.  It reaches the target through
+single-stepped.  It can attach to a process named by pid, or start a
+program itself and attach to the child.  It reaches the target through
 .bd
 /dev/proc,
 not through
@@ -41,7 +44,12 @@ detaches and lets it run again.  With
 .bd
 -s
 the listing command resolves addresses through a symbol file and prints
-names instead of bare numbers.
+names instead of bare numbers.  When debug starts the program itself,
+the program file is the default symbol file, so its own symbols are
+loaded without a separate
+.bd
+-s
+unless one is given.
 .sp
 The debugger sees the process's own 64K address space and the CPU
 registers.  It does not see the kernel, the u page, or another
@@ -55,15 +63,16 @@ OPTION
 .br
 .in +10
 .ti -10
--p pid		The process to attach to.  There is no default and no
-		way to start a new process from debug.
+-p pid		Attach to an existing process.  This form cannot name a
+		program to start; a program argument means the other form.
 .sp
 .ti -10
 -s symbolfile	Add symbols to the disassembly listing.  The file may be
 		a Whitesmiths object or executable with a symbol table,
 		or a text symbol file in the form written by nm and the
 		kernel's .sym files.  Addresses with an exact symbol
-		are printed by name.
+		are printed by name.  With the program form, the program
+		itself is used when -s is omitted.
 .sp 2
 .in -5
 .bd
@@ -113,6 +122,7 @@ EXAMPLE
 .br
 .nf
      debug -p 12 -s /bin/prog
+     debug /bin/prog -x
      debug> d 1400,32
      debug> l 0147,3
      debug> r pc

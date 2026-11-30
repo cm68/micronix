@@ -2,6 +2,7 @@
  * debug - a small /dev/proc debugger
  *
  * debug -p pid [-s symbolfile]
+ * debug [-s symbolfile] program [args...]
  *
  * Commands:
  *	d <addr>[,count]	dump memory, 16 bytes and ascii per line
@@ -519,6 +520,7 @@ static void
 usage()
 {
     fprintf(stderr, "usage: debug -p pid [-s symbolfile]\n");
+    fprintf(stderr, "       debug [-s symbolfile] program [args...]\n");
     exit(1);
 }
 
@@ -529,8 +531,9 @@ char **argv;
 {
     char line[128], *p, cmd;
     char *symfile = 0;
+    char *prog = 0;
     unsigned addr, count;
-    int i;
+    int i, pi = 0, gen = 0;
 
     pid = 0;
     for (i = 1; i < argc; i++) {
@@ -538,24 +541,48 @@ char **argv;
 	    pid = atoi(argv[++i]);
 	else if (!strcmp(argv[i], "-s") && i + 1 < argc)
 	    symfile = argv[++i];
-	else
-	    usage();
+	else {
+	    prog = argv[i];
+	    pi = i;
+	    break;
+	}
     }
-    if (pid <= 0)
+    if ((pid > 0 && prog) || (pid <= 0 && !prog))
 	usage();
+    if (prog && !symfile)
+	symfile = prog;
     if (symfile && load_syms(symfile) < 0) {
 	perror("debug: symbols");
 	exit(1);
     }
 
+    if (prog) {
+	pid = fork();
+	if (pid < 0) {
+	    perror("debug: fork");
+	    exit(1);
+	}
+	if (pid == 0) {
+	    exec(prog, &argv[pi]);
+	    perror("debug: exec");
+	    exit(1);
+	}
+	gen = 1;
+	sleep(1);		/* let exec reach the new image */
+    }
+
     pfd = open("/dev/proc", O_RDWR);
     if (pfd < 0) {
 	perror("debug: open /dev/proc");
+	if (gen)
+	    kill(pid, 9);
 	exit(1);
     }
     if (ioctl(pfd, PIOCATTACH, (char *)&pid) < 0) {
 	perror("debug: attach");
 	close(pfd);
+	if (gen)
+	    kill(pid, 9);
 	exit(1);
     }
 
