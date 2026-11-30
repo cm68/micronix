@@ -23,10 +23,13 @@
  */
 /*
  * The table generator is the one translation unit that sees the root
- * op and the replacement op in the rule struct.  The makefile passes
- * -DRULEGEN, but the footprint builds every .c in the directory with
- * the pass's own compiler; the default keeps that build seeing the
- * same shape the generator links against.
+ * op and the replacement op in the rule struct.  Its makefiles compile
+ * rules.c with -DRULEGEN to match; the pass's rules.o does not carry
+ * those two fields, and linking that one here walks the table at the
+ * wrong stride and emits an index with almost no runs in it.
+ *
+ * The default keeps a compiler footprint build - which compiles every
+ * .c in the directory by itself - seeing the same shape rulesgen.o has.
  */
 #ifndef RULEGEN
 #define RULEGEN
@@ -53,6 +56,19 @@ main(int argc, char **argv)
 	unsigned short i, n;
 	unsigned char prev, op, nops, nrep;
 	int bad = 0;
+
+	/*
+	 * A stale rulesgen.o, or a rules.o built without RULEGEN, would
+	 * make the walk below read the table at the wrong stride and
+	 * stop after a byte that happens to be zero.  The stamp in the
+	 * RULEGEN object turns the second case into a link error; this
+	 * catches the first, and the count below catches any other.
+	 */
+	if (rulegen_abi != (unsigned char)sizeof(struct rule)) {
+		fprintf(stderr, "mkruleidx: struct rule is %u bytes here and %u in the rule table\n",
+		    (unsigned)sizeof(struct rule), (unsigned)rulegen_abi);
+		return 1;
+	}
 
 	nrep = 0;
 	for (i = 0; i < NOPS; i++) {
@@ -98,6 +114,17 @@ main(int argc, char **argv)
 				nrep++;
 			}
 		}
+	}
+	/*
+	 * The table declares how many rules it holds, so a walk that
+	 * stopped early is not an index with fewer runs - it is a table
+	 * being read at the wrong stride.  Say which, rather than let the
+	 * pass discover it one file at a time.
+	 */
+	if (n != rulegen_count) {
+		fprintf(stderr, "mkruleidx: walked %u of %u rules - the table and the generator disagree about struct rule\n",
+		    (unsigned)n, (unsigned)rulegen_count);
+		return 1;
 	}
 	if (prev) {
 		count[prev] = (unsigned char)(n - first[prev]);
@@ -211,5 +238,22 @@ main(int argc, char **argv)
 	}
 	printf("\n};\n");
 	printf("#endif\n");
+
+	/*
+	 * The index goes to the makefile's redirect, and a full filesystem
+	 * fails every write after the first.  printf only records that in
+	 * stdout's error flag; without this check the generator returns
+	 * zero with a truncated file, and the next thing to notice is a
+	 * code generator with half a rule table.
+	 *
+	 * fflush first: the target's stdout is unbuffered, but the host
+	 * build's is not, and that is where the error would still be
+	 * sitting.  perror names ENOSPC rather than leaving the build with
+	 * a bare "Error code 1".
+	 */
+	if (fflush(stdout) == EOF || ferror(stdout)) {
+		perror("mkruleidx: write");
+		return 1;
+	}
 	return 0;
 }

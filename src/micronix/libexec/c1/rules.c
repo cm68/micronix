@@ -3808,6 +3808,22 @@ struct rule rules[] = {
 };
 
 /*
+ * The generator's ABI stamp.
+ *
+ * RULEGEN gives struct rule two fields the pass does not have, so a
+ * RULEGEN translation unit and the pass's rules.o walk this table at
+ * different strides.  Neither the linker nor the table can see that:
+ * the symbol is the same and the first entry still looks plausible.
+ * The stamp exists only in the RULEGEN object, so linking mkruleidx
+ * against the pass's rules.o is an undefined symbol instead of a
+ * silently short index; the count catches a stale RULEGEN object.
+ */
+#ifdef RULEGEN
+unsigned char rulegen_abi = sizeof(struct rule);
+unsigned short rulegen_count = sizeof(rules) / sizeof(rules[0]) - 1;
+#endif
+
+/*
  * Operands that are left alone: they reduce to themselves and the
  * rules read them where they stand.  One letter apiece, so a string
  * rather than a dozen strings and a dozen pointers to them.

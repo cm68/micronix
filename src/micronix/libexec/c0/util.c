@@ -10,6 +10,9 @@
 #include <unistd.h>
 #include "libutil.h"
 #include <fcntl.h>
+#include <errno.h>
+
+extern int errno;
 
 extern char *nameOf(unsigned short id);	/* lexread.c */
 
@@ -200,12 +203,36 @@ fdputs(unsigned char fd, char *s)
 }
 #endif
 
+/*
+ * Every output write is checked.  A full filesystem answers ENOSPC
+ * and c0 used to ignore it, handing c1 a truncated AST or assembly
+ * stream; the failure then surfaced in the wrong pass, naming the
+ * source instead of the write.
+ */
+static void
+outfailed(void)
+{
+	char *m = errno == ENOSPC ?
+		"c0: no space left on device\n" :
+		"c0: cannot write output file\n";
+
+	write(2, m, strlen(m));
+	exit(1);
+}
+
+static void
+outbytes(int fd, char *p, int n)
+{
+	if (write(fd, p, n) != n)
+		outfailed();
+}
+
 /* Binary AST emission helpers */
 extern unsigned char astFd;
 
 void emit1(unsigned char b)
 {
-	write(astFd, &b, 1);
+	outbytes(astFd, (char *)&b, 1);
 }
 
 void emit2(unsigned short w)
@@ -213,7 +240,7 @@ void emit2(unsigned short w)
 	unsigned char buf[2];
 	buf[0] = w & 0xff;
 	buf[1] = (w >> 8) & 0xff;
-	write(astFd, buf, 2);
+	outbytes(astFd, (char *)buf, 2);
 }
 
 /*
@@ -234,14 +261,14 @@ void emit4(unsigned long l)
 	buf[2] = l & 0xff;
 	buf[3] = (l >> 8) & 0xff;
 #endif
-	write(astFd, buf, 4);
+	outbytes(astFd, (char *)buf, 4);
 }
 
 void emitN(char *s, unsigned char len)
 {
 	emit1(len);
 	if (len > 0)
-		write(astFd, s, len);
+		outbytes(astFd, s, len);
 }
 
 void emitS(char *s)
@@ -353,14 +380,14 @@ namWrite(char *o1)
 	strcpy(nf + n - 3, "nam");	/* base.ast -> base.nam */
 	fd = open(nf, 1);		/* O_WRONLY, no truncation */
 	if (fd < 0)
-		return;
+		outfailed();
 	lseek(fd, 0, SEEK_END);
 	two[0] = nicnt & 0xff;
 	two[1] = (nicnt >> 8) & 0xff;
-	write(fd, (char *)two, 2);
+	outbytes(fd, (char *)two, 2);
 	for (b = ithead; b; b = b->next)
 		for (i = 0; i < b->n; i++)
-			write(fd, ITBYTES(b) + ITOFFS(b)[i],
+			outbytes(fd, ITBYTES(b) + ITOFFS(b)[i],
 			    strlen(ITBYTES(b) + ITOFFS(b)[i]) + 1);
 	close(fd);
 }
@@ -369,7 +396,7 @@ namWrite(char *o1)
 void emitRaw(char *s, unsigned short len)
 {
 	if (len > 0)
-		write(astFd, s, len);
+		outbytes(astFd, s, len);
 }
 
 /*
@@ -390,7 +417,7 @@ astPut1(long off, unsigned char v)
 	long save = astTell();
 
 	lseek(astFd, off, SEEK_SET);
-	write(astFd, (char *)&v, 1);
+	outbytes(astFd, (char *)&v, 1);
 	lseek(astFd, save, SEEK_SET);
 }
 
@@ -399,13 +426,13 @@ extern unsigned char asmFd;
 
 void asmStr(char *s)
 {
-	write(asmFd, s, strlen(s));
+	outbytes(asmFd, s, strlen(s));
 }
 
 void asmLine(char *s)
 {
 	asmStr(s);
-	write(asmFd, "\n", 1);
+	outbytes(asmFd, "\n", 1);
 }
 
 void asmLabel(char *name)

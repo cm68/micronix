@@ -8,6 +8,9 @@
 #include <stdarg.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <errno.h>
+
+extern int errno;
 
 /*
  * permalloc()/permdup() (interned names, macro definitions, typedefs,
@@ -200,6 +203,30 @@ extern long seekraw(int, unsigned, int);
 #define NSEEK(fd, off) lseek(fd, (long)(off), 0)
 #endif
 
+/*
+ * An output write that could not be completed is a failed pass, not
+ * a shorter file.  A full filesystem answers ENOSPC and cpp used to
+ * ignore it, leaving c0 to parse a truncated lexeme stream and ccc
+ * to report whatever c0 made of the wreckage.
+ */
+void
+outfailed(void)
+{
+    char *m = errno == ENOSPC ?
+        "cpp: no space left on device\n" :
+        "cpp: cannot write output file\n";
+
+    write(2, m, strlen(m));
+    exit(1);
+}
+
+static void
+nwrite(int fd, char *p, int n)
+{
+    if (write(fd, p, n) != n)
+        outfailed();
+}
+
 int
 internWrite(char *fname)
 {
@@ -217,11 +244,11 @@ internWrite(char *fname)
     fd = creat(fname, 0644);
 #endif
     if (fd < 0)
-        return -1;
+        outfailed();
     once = permalloc(nb);       /* zeroed */
     b[0] = n & 0xff;
     b[1] = (n >> 8) & 0xff;
-    write(fd, (char *)b, 2);
+    nwrite(fd, (char *)b, 2);
     off = 2 + 2 * n + nb;       /* names sit behind the scores */
     for (i = 0; i < INTERN_HASH; i++) {
         for (e = ipool[i]; e; e = e->next) {
@@ -233,7 +260,7 @@ internWrite(char *fname)
             NSEEK(fd, 2 + 2 * (id - 1));
             b[0] = off & 0xff;
             b[1] = (off >> 8) & 0xff;
-            write(fd, (char *)b, 2);
+            nwrite(fd, (char *)b, 2);
             off += strlen(e->name) + 1;
         }
     }
@@ -246,12 +273,12 @@ internWrite(char *fname)
      * of the file, which the Z80 lseek is no good at.
      */
     NSEEK(fd, 2 + 2 * n);
-    write(fd, once, nb);
+    nwrite(fd, once, nb);
     /* second walk, same order: the names */
     for (i = 0; i < INTERN_HASH; i++)
         for (e = ipool[i]; e; e = e->next)
             if (e->id & IDMASK)
-                write(fd, e->name, strlen(e->name) + 1);
+                nwrite(fd, e->name, strlen(e->name) + 1);
     close(fd);
     return 0;
 }

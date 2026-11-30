@@ -152,6 +152,16 @@ struct rule {
 /* Rule table (defined in rules.c) */
 extern struct rule rules[];
 
+#ifdef RULEGEN
+/*
+ * The generator's ABI stamp: defined only in the RULEGEN rules object,
+ * so the pass's rules.o cannot satisfy a link that expects it.  See
+ * the comment beside the definitions in rules.c.
+ */
+extern unsigned char rulegen_abi;
+extern unsigned short rulegen_count;
+#endif
+
 /*
  * The few rules whose replacement op is not the op they matched.
  * repalt[] is sorted by rule index; REPALT in the rule's paths says to

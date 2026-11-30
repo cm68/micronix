@@ -75,6 +75,9 @@ void rulehit(int i);		/* rule coverage, host build only */
 void dumphits(void);
 #endif
 
+/* Diagnostics */
+void errout(char *s);
+
 /* Output */
 void out(char *s);
 void outc(char c);

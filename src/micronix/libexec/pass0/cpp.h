@@ -259,6 +259,9 @@ extern void addInclude(char *name);
 /* io.c - .x stream writer */
 extern void outbufWrite(void *data, int len);
 
+/* util.c - report an output write that could not be completed */
+extern void outfailed(void);
+
 /* lex.c */
 extern void gettoken();
 extern void skipws();

@@ -48,7 +48,7 @@ SRCS	= $(filter-out ruleidx.c, $(CSRCS)) mkruleidx.c $(HSRCS)
 #
 # Written at build time, removed by clobber.
 #
-GENERATED = ruleidx.c mkruleidx
+GENERATED = ruleidx.c ruleidx.c.tmp mkruleidx
 
 HSRCS	= astops.h debug.h expr.h format.h lexeme.h lexops.h libutil.h \
 	 opcodes.h pass2.h rules.h
@@ -89,5 +89,10 @@ HOSTCFLAGS ?= -w -std=gnu89
 mkruleidx: mkruleidx.c rules.c rules.h pass2.h opcodes.h lexops.h
 	$(HOSTCC) $(HOSTCFLAGS) -DRULEGEN -I. -o $@ mkruleidx.c rules.c
 
+#
+# Beside the target, then moved over only on success: a failed
+# generator must not truncate the index a build is still using.
+#
 ruleidx.c: mkruleidx rules.c
-	./mkruleidx > ruleidx.c || (rm -f ruleidx.c; exit 1)
+	./mkruleidx > ruleidx.c.tmp
+	mv -f ruleidx.c.tmp ruleidx.c

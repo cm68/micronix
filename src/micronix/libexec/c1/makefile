@@ -46,11 +46,30 @@ $(PROG): $(OBJS)
 # natively, with ccc, because on this machine ccc's target is this
 # machine.
 #
-mkruleidx: mkruleidx.c rules.o
-	$(CC) $(CFLAGS) -o $@ mkruleidx.c rules.o
+#
+# The generator sees two fields the pass does not - the root op and the
+# replacement op - so it cannot link the pass's rules.o: that object is
+# built without RULEGEN and lays struct rule out one shape smaller.  A
+# generator linked against it walks the table at the wrong stride and
+# writes an index with almost no runs in it, and the pass built from
+# that index then has no rule to match.  Build a second rules object
+# with RULEGEN for the generator alone.
+#
+rulesgen.o: rules.c rules.h pass2.h opcodes.h lexops.h
+	$(CC) $(CFLAGS) -DRULEGEN -c rules.c -o rulesgen.o
 
+mkruleidx: mkruleidx.c rulesgen.o
+	$(CC) $(CFLAGS) -DRULEGEN -o $@ mkruleidx.c rulesgen.o
+
+#
+# Write beside the target and move it over only when the generator
+# returned zero.  A redirect straight at ruleidx.c truncates the good
+# file first and leaves a partial or empty one behind when the disk
+# fills, which a later make then treats as up to date.
+#
 ruleidx.c: mkruleidx rules.c
-	./mkruleidx > ruleidx.c
+	./mkruleidx > ruleidx.c.tmp
+	mv ruleidx.c.tmp ruleidx.c
 
 #
 # One entry for every object: $* is the target without its suffix, so
@@ -64,7 +83,8 @@ install: $(PROG)
 	cp $(PROG) $(LIBEXEC)/c1
 
 clean:
-	rm -f $(OBJS) mkruleidx ruleidx.c *.nam *.tok *.x
+	rm -f $(OBJS) rulesgen.o mkruleidx.o mkruleidx ruleidx.c ruleidx.c.tmp \
+		*.nam *.tok *.x
 
 clobber: clean
 	rm -f $(PROG)

@@ -6,9 +6,13 @@
 #include "lexeme.h"
 #include <stdarg.h>
 #include <string.h>
+#include <stdlib.h>
 #include <unistd.h>
 #include <stdio.h>
 #include <fcntl.h>
+#include <errno.h>
+
+extern int errno;
 
 #ifdef DEBUG
 #include "debug.h"
@@ -265,10 +269,34 @@ symname(int kind, char *nameid)
 	return "";
 }
 
+/*
+ * Every write to the assembly output is checked.
+ *
+ * A full filesystem fails the write with ENOSPC and nothing above it
+ * looks: c1 used to exit zero with a truncated .s, and the driver
+ * went on to assemble and link whatever had arrived.  Fail here,
+ * while the reason still names the write and not the code.
+ */
+static void
+outfailed(void)
+{
+	errout(errno == ENOSPC ?
+	    "c1: no space left on device\n" :
+	    "c1: cannot write output file\n");
+	exit(1);
+}
+
+static void
+outbytes(char *p, int n)
+{
+	if (write(outfd, p, n) != n)
+		outfailed();
+}
+
 void
 out(char *s)
 {
-	write(outfd, s, strlen(s));
+	outbytes(s, strlen(s));
 }
 
 /*
@@ -293,7 +321,7 @@ outf(char *fmt, ...)
 			continue;
 		}
 		if (p > q)
-			write(outfd, q, p - q);
+			outbytes(q, p - q);
 		p++;
 		if (*p == 's')
 			out(va_arg(ap, char *));
@@ -305,14 +333,14 @@ outf(char *fmt, ...)
 		q = p;
 	}
 	if (p > q)
-		write(outfd, q, p - q);
+		outbytes(q, p - q);
 	va_end(ap);
 }
 
 void
 outc(char c)
 {
-	write(outfd, &c, 1);
+	outbytes(&c, 1);
 }
 
 /*
@@ -391,7 +419,7 @@ cxput(char c)
 {
 	cxbuf[cxn++] = c;
 	if (cxn == sizeof(cxbuf)) {
-		write(outfd, cxbuf, cxn);
+		outbytes(cxbuf, cxn);
 		cxn = 0;
 	}
 }
@@ -451,7 +479,7 @@ copyxp(void)
 		cxput('@');
 	}
 	if (cxn)
-		write(outfd, cxbuf, cxn);
+		outbytes(cxbuf, cxn);
 }
 
 void
@@ -462,7 +490,7 @@ copyinit(void)
 
 	if (nidfd < 0) {
 		while ((n = read(in2fd, buf, sizeof(buf))) > 0)
-			write(outfd, buf, n);
+			outbytes(buf, n);
 	} else {
 		copyxp();
 	}
