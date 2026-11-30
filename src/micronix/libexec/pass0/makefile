@@ -39,7 +39,7 @@ LIBS	= /lib/libccc.a
 CFLAGS	= -O
 LIBEXEC	= /libexec
 PROG	= pass0
-COBJS	= cfold.o cpp.o emit.o filtutil.o io.o knr.o kw.o kwtab.o \
+COBJS	= cfold.o cpp.o emit.o filtutil.o flt.o io.o knr.o kw.o kwtab.o \
 	lex.o lexdata.o macro.o norm.o tdsrc.o util.o
 AOBJS	= asmkw.o
 OBJS	= $(COBJS) $(AOBJS)
