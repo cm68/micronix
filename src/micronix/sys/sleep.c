@@ -30,14 +30,13 @@ UINT8 resched = 0;
  */
 
 /*
- * Idle flag. Prevents idle time from being charged to
- * the current process. Set and reset in sched() below,
- * tested in clock() (time.c).
+ * Idle flag.  Prevents idle time from being charged to the current
+ * process.  Set and reset in sched() below, tested in clock() (time.c).
+ * Only the accounting build uses it.
  */
-
-/*
- * char idle = 0; 
- */
+#ifdef PROC_ACCT
+UINT8 idle = 0;
+#endif
 
 /*
  * Broadcast a wakeup to all processes waiting on event.
@@ -176,13 +175,20 @@ sched()
              * shell has taken it off the cpu, so it is not a candidate
              * until jobctl() says so.
              */
-            if (jctl[p - plist] & JOBSTOP)
+            if (jctl[p - plist] & (JOBSTOP | JOBTRACE))
                 continue;
             if (next == 0 || priority(p) > priority(next)) {
                 next = p;
             }
         }
+#ifdef PROC_ACCT
+        if (next == 0)
+            idle = 1;           /* nobody runnable: the loop is the idle */
+#endif
     }
+#ifdef PROC_ACCT
+    idle = 0;
+#endif
     circle = next + 1;
     return (next);
 }

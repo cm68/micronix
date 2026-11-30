@@ -75,6 +75,13 @@ LD = ld
 # discovered at boot - one kernel handles every board.
 CFLAGS = -m micronix -O -DOVLSEG=13 -i$(INC)/
 
+# PROC_ACCT charges CPU time to each process.  It is on by default; a
+# kernel built without it leaves the four counters in struct proc at
+# zero and times(2) answers zero.  Comment out the line to get that
+# smaller kernel.
+#
+CFLAGS += -DPROC_ACCT
+
 #
 # The overlay frame.  OVLBASE is the one segment a driver module is
 # mapped into (0xd000, above the scratch and buffer pools).  It is the
@@ -114,12 +121,12 @@ KERNEL_C_SRC  = mount.c balloc.c cio.c create.c exec.c fio.c fork.c \
 	ialloc.c iget.c imap.c malloc.c name.c queue.c \
 	reg.c sig.c sleep.c subc.c swap.c sys1.c system.c time.c \
 	trap.c tty.c uio.c multio.c ss1_uart.c dlabel.c ovl.c main.c \
-	upd1990.c ss1_clock.c picdata.c netint.c
+	upd1990.c ss1_clock.c picdata.c netint.c acct.c
 KERNEL_C_OBJ  = mount.o balloc.o cio.o create.o exec.o fio.o fork.o \
 	ialloc.o iget.o imap.o malloc.o name.o queue.o \
 	reg.o sig.o sleep.o subc.o swap.o sys1.o system.o time.o \
 	trap.o tty.o uio.o multio.o ss1_uart.o dlabel.o ovl.o main.o \
-	upd1990.o ss1_clock.o picdata.o netint.o
+	upd1990.o ss1_clock.o picdata.o netint.o acct.o
 
 #
 # The window-page cluster, folded to .data at 0xe000 (BUFWIN) by win.o's
@@ -435,7 +442,7 @@ clean:
 	rm -f iget.o imap.o malloc.o name.o queue.o reg.o sig.o sleep.o
 	rm -f subc.o swap.o sys1.o system.o time.o trap.o tty.o uio.o
 	rm -f multio.o ss1_uart.o dlabel.o ovl.o main.o upd1990.o
-	rm -f ss1_clock.o picdata.o netint.o open.o sys2.o rdwri.o memdev.o link.o
+	rm -f ss1_clock.o picdata.o netint.o acct.o open.o sys2.o rdwri.o memdev.o link.o
 	rm -f access.o $(HIGHMEM)
 	rm -f $(MOD_OBJ) $(MOD_HDR)
 	rm -f dj.mod mw.mod ide.mod ncr.mod hdca.mod

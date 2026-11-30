@@ -167,7 +167,7 @@ KERNEL_C      = mount.o balloc.o bus.o cio.o create.o exec.o fio.o fork.o \
 	ialloc.o iget.o imap.o job.o malloc.o name.o ptydata.o queue.o \
 	reg.o sig.o sleep.o subc.o swap.o sys1.o system.o time.o \
 	trap.o ttyres.o uio.o ss1_uart.o dlabel.o ovl.o main.o upd1990.o ss1_clock.o \
-	picdata.o netint.o select.o
+	picdata.o netint.o select.o acct.o
 WIN_C         = open.o sys2.o rdwri.o link.o access.o
 HIGHMEM_C_OBJ = main_init.o cus.o djinit.o ncrinit.o
 HIGHMEM_AS_OBJ = inits.o unbcd.o
@@ -205,7 +205,7 @@ $(KERNEL_AS_OBJ) $(LEAF_AS) $(HIGHMEM_AS_OBJ): %.o: %.s
 OBJS     = $(KERNEL_AS) $(LEAF_AS) $(LEAF_C) user.o upage.o $(KERNEL_C) $(WIN_C) $(HIGHMEM) $(FOLDED_C_OBJ) low.o win.o $(OVLSLOT)
 TREELIBS =
 
-CSRCS	= access.c balloc.c bus.c cio.c consts.c create.c cus.c \
+CSRCS	= access.c acct.c balloc.c bus.c cio.c consts.c create.c cus.c \
 	 disk1.c disk1hdr.c disk2.c disk2hdr.c disk3.c disk3hdr.c \
 	 dj.c djhdr.c djinit.c dlabel.c exec.c \
 	 fio.c fork.c hdca.c hdcahdr.c ialloc.c ide.c idehdr.c iget.c imap.c \
@@ -600,5 +600,13 @@ unix: unix.link $(MODS:%=%.page)
 # .c to .o and never looks at the .s.  Delete the .s when you have
 # done reading it.
 #
+
+#
+# PROC_ACCT charges CPU time to each process.  It is on by default; a
+# kernel built without it leaves the four counters in struct proc at
+# zero and times(2) answers zero.  Comment out the line to get that
+# smaller kernel.
+#
+CCFLAGS += -DPROC_ACCT
 
 .PHONY: objects unix build.h

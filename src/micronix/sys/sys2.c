@@ -110,10 +110,11 @@ stime()
 /*
  * Times system call
  *
- * The counters live in the caller's proc entry and are still zero
- * because the kernel does not account CPU time yet; the simulator
- * answers this call itself and fills the same structure with Z80 cycle
- * counts.  See sys/times.h and libunix/times.2.
+ * The counters live in the caller's proc entry.  The kernel charges
+ * them in clock(), clears them for a new child in fork(), and folds a
+ * child's into its parent in wait(); without PROC_ACCT they stay zero.
+ * The simulator answers this call itself and fills the same structure
+ * with Z80 cycle counts.  See sys/times.h and libunix/times.2.
  */
 void
 times(tp)

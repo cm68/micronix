@@ -22,6 +22,9 @@ extern UINT8 status, cmask, ctask, mask, oldstack, rst1[];
 extern UINT16 trapvec, trapstack;
 
 extern UINT8 resched;            /* sleep.c defines and initializes it */
+#ifdef PROC_ACCT
+extern UINT8 utrap;              /* time.c: this trap came from user mode */
+#endif
 
 extern INT16 fork(void);
 extern void expand_bufs(void), swap();
@@ -208,6 +211,16 @@ void
 trap()
 {
     cause = status;             /* save status for debugging */
+#ifdef PROC_ACCT
+    /*
+     * An interrupt trap is the only trap the firmware takes from user
+     * mode; a tick serviced during the enable() below is that user's.
+     * The pending interrupt is taken after enable() returns and before
+     * the clear below, so the handler sees this set.
+     */
+    if ((cause & INTRAP) == 0)
+        utrap = 1;
+#endif
     set0();
 
     /*
@@ -215,6 +228,9 @@ trap()
      * (This is the most likely cause of the trap)
      */
     enable();
+#ifdef PROC_ACCT
+    utrap = 0;
+#endif
 
     /*
      * Check the trap type and proceed accordingly

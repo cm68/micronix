@@ -54,7 +54,8 @@ struct proc {
      * time; cutime and cstime are its waited-for children's.  The proc
      * table is the only home for these - the u structure does not carry
      * a second copy - so a zombie keeps its totals after its u page is
-     * freed and wait() can add them to the parent.  ps, init and the
+     * freed and wait() can add them to the parent.  The kernel charges
+     * them; without PROC_ACCT they stay zero.  ps, init and the
      * simulator walk the table by the published stride, PROCSIZE_ADDR
      * (sys/sys.h), because this tail may grow.
      */

@@ -18,7 +18,11 @@ INT32 seconds = 0;               /* system time */
 INT16 revel = 0;                  /* seconds to revelie for sleep system call */
 UINT8 ticks = 0;
 
-extern UINT8 resched, swapping, memwant, /* idle */ ;
+extern UINT8 resched, swapping, memwant;
+#ifdef PROC_ACCT
+extern UINT8 idle;              /* sleep.c: the scheduler is spinning */
+UINT8 utrap = 0;                /* an interrupt trapped from user mode */
+#endif
 extern struct proc *swapproc;
 
 /*
@@ -33,6 +37,22 @@ clock()
     register INT16 *sec;
 
     timein();                   /* see below */
+#ifdef PROC_ACCT
+    /*
+     * Charge the tick to the process that was running when the clock
+     * interrupted it.  idle covers the scheduler's spin and swapproc is
+     * the kernel's own idle process, so neither is charged.  A user
+     * interrupt traps through trap(), which sets utrap over its
+     * enable(); the tick that trapped from user code is user time, and
+     * every tick taken inside the kernel is system time.
+     */
+    if (!idle && u.p != 0 && u.p != swapproc) {
+        if (utrap)
+            u.p->utime++;
+        else
+            u.p->stime++;
+    }
+#endif
     resched = 1;
 
     /*

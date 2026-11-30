@@ -37,6 +37,9 @@ void copy(char *, char *, int);
 void saveframe(char *, char *);
 void zero(char *, int);
 INT16 procid(struct proc *);
+#ifdef PROC_ACCT
+void acct_child(struct proc *);
+#endif
 INT16
 fork()
 {
@@ -92,6 +95,9 @@ procopy(child)
     saveframe(&u.p->frmptr, &u.p->stkptr);
     copy(u.p, child, sizeof(struct proc));
     child->time = 0;
+#ifdef PROC_ACCT
+    zero((char *) &child->utime, 16);   /* the four counters are the tail */
+#endif
     child->task = 0;            /* its own slot, not its parent's */
     jctl[child - plist] = 0;    /* a new process is nobody's stopped job */
 
@@ -236,6 +242,9 @@ wait()
                  */
 
                 if (!(p->mode & ALIVE)) {       /* dead */
+#ifdef PROC_ACCT
+                    acct_child(p);
+#endif
                     u.de = p->status;   /* set r1 */
                     pid = procid(p);
                     zero(p, sizeof(*p));        /* free it */

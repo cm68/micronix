@@ -47,8 +47,9 @@ struct tms
 
 The children times are the sum of the children's process
 times and their children's times.  The unit is the Z80 cycle
-on the simulator; the kernel does not account CPU time yet
-and answers with four zero counters.
+on the simulator.  The kernel counts clock ticks; built without
+PROC_ACCT it does not account CPU time and answers with four
+zero counters.
 
 
 .in -5
