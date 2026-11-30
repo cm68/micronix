@@ -115,9 +115,12 @@ send(p, sig)
      * it, so the one signal the shell's stop cannot hold off lets it
      * through - otherwise ^Z would make a process unkillable.
      */
-    if (sig == SIGKILL)
+    if (sig == SIGKILL) {
         jctl[p - plist] &= ~JOBSTOP;
+#ifdef PTRACE
         p->trace &= ~TRACESTOP;
+#endif
+    }
     if (p->pri < SIGPRI && !(p->mode & AWAKE) && sig != SIGTINT)
         run(p);
 }

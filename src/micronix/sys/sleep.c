@@ -177,8 +177,10 @@ sched()
              */
             if (jctl[p - plist] & JOBSTOP)
                 continue;
+#ifdef PTRACE
             if (p->trace & TRACESTOP)
                 continue;
+#endif
             if (next == 0 || priority(p) > priority(next)) {
                 next = p;
             }

@@ -1,3 +1,4 @@
+#ifdef PTRACE
 /*
  * ptrace - the resident half
  *
@@ -116,3 +117,5 @@ ptrace_call(req, pid, addr)
 }
 
 /* vim: tabstop=4 shiftwidth=4 expandtab: */
+
+#endif

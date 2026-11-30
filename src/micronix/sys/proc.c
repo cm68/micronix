@@ -1,3 +1,4 @@
+#ifdef PTRACE
 /*
  * /dev/proc - the process-handle device
  *
@@ -308,3 +309,5 @@ struct ciovec proccvec = {
 };
 
 /* vim: tabstop=4 shiftwidth=4 expandtab: */
+
+#endif

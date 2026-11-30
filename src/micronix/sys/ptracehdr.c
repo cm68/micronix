@@ -1,3 +1,4 @@
+#ifdef PTRACE
 /*
  * The ptrace service module's header.
  *
@@ -15,3 +16,5 @@ struct ovlhdr ptracehdr = { 0xff, &ptrace_run, 0, 0, 0, 0, 0, 0,
 	{ 'p', 't', 'r', 'a', 'c', 'e' }, 0, 0xff };
 
 /* vim: tabstop=4 shiftwidth=4 expandtab: */
+
+#endif

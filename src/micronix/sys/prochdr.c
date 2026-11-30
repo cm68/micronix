@@ -1,3 +1,4 @@
+#ifdef PTRACE
 /*
  * /dev/proc's module header
  *
@@ -18,3 +19,5 @@ struct ovlhdr prochdr = { 0, 0, 0, 0, 0, &proccvec, 0, 0,
 	{ 'p', 'r', 'o', 'c' }, 0, PROC_MAJOR };
 
 /* vim: tabstop=4 shiftwidth=4 expandtab: */
+
+#endif

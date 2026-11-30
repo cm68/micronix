@@ -1,3 +1,4 @@
+#ifdef PTRACE
 /*
  * ptrace - the request handlers, in a service module
  *
@@ -423,3 +424,5 @@ ptrace_run()
 }
 
 /* vim: tabstop=4 shiftwidth=4 expandtab: */
+
+#endif
