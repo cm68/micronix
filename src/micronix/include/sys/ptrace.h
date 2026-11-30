@@ -29,6 +29,26 @@
 #define PT_SETREGS	13	/* write all the Z80 registers */
 
 /*
+ * /dev/proc
+ *
+ * The process-handle device.  A file opened on it is one process handle;
+ * PIOCATTACH names the process, and the other requests operate on that
+ * handle.  Memory is reached through lseek/read/write, not these codes.
+ *
+ * The driver is a service module, so the major is a char major in the
+ * normal ciosw[] space.  Minor 0 is the node; the open file's forwarded
+ * minor is the handle, exactly as a clone device forwards its own.
+ */
+#define PROC_MAJOR	7
+#define PIOCATTACH	0x5001	/* ioctl(fd, ..., &pid) */
+#define PIOCDETACH	0x5002
+#define PIOCGETREGS	0x5003	/* ioctl(fd, ..., &struct regs) */
+#define PIOCSETREGS	0x5004
+#define PIOCSTEP	0x5005
+#define PIOCCONT	0x5006
+#define PIOCKILL	0x5007
+
+/*
  * The register save area is the MPZ80 task frame: the primary bank,
  * the alternate bank, the interrupt register and the stack and pc.
  * pc and sp are unsigned shorts here; the kernel stores them in the

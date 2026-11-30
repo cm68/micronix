@@ -28,6 +28,10 @@ extern UINT8 utrap;              /* time.c: this trap came from user mode */
 
 extern INT16 fork(void);
 extern void expand_bufs(void), swap();
+#ifdef PTRACE
+extern INT16 ptrace_traced(struct proc *);
+extern void ptrace_halt(struct proc *), ptrace_step(struct proc *);
+#endif
 
 /*
  * Permission masks.
@@ -51,6 +55,9 @@ extern void expand_bufs(void), swap();
 #define IOTRAP	0002
 #define HALTRAP 0004
 #define INTRAP	0010
+#ifdef PTRACE
+#define STOPTRAP 0020           /* front panel stop or RUN ENBL step */
+#endif
 #define ILLEGAL (IOTRAP | HALTRAP)
 
 /*
@@ -236,10 +243,27 @@ trap()
      * Check the trap type and proceed accordingly
      */
 
-    if ((cause & HALTRAP) == 0)
-        r_system();
-    else if ((cause & IOTRAP) == 0)
+    if ((cause & HALTRAP) == 0) {
+#ifdef PTRACE
+        if (ptrace_traced(u.p)) {
+            /*
+             * The halt at the system-call vector has already pushed the
+             * return address; do the call, then stop the tracee on the
+             * far side of it.  A halt anywhere else is a breakpoint and
+             * is reported as it stands.
+             */
+            if ((UINT16)u.pc == 9)
+                r_system();
+            ptrace_halt(u.p);
+        } else
+#endif
+            r_system();
+    } else if ((cause & IOTRAP) == 0)
         send(u.p, SIGILL);
+#ifdef PTRACE
+    else if ((cause & STOPTRAP) == 0)
+        ptrace_step(u.p);
+#endif
     else if ((cause & MTRAP) == MTRAP)
         fault();
 

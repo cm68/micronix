@@ -48,7 +48,7 @@ signal(sig, func)
         return;
     }
     old = u.p->slist[sig];
-    if (func == TERMIN && (sig == SIGTINT || sig == SIGBACK))
+    if (func == TERMIN && sig == SIGTINT)
         func = IGNORE;
     u.p->slist[sig] = func;
     if ((u.p->slist[0] == sig) && (func == IGNORE))
@@ -105,11 +105,6 @@ send(p, sig)
     if (!(p->mode & ALIVE))
         return;
     if (p->slist[sig] == IGNORE) {
-        /*
-         * if (sig == SIGBACK)
-         * setback(p); 
-         */
-
         return;
     }
     if (p->slist[0] == SIGKILL)
@@ -121,27 +116,9 @@ send(p, sig)
      * through - otherwise ^Z would make a process unkillable.
      */
     if (sig == SIGKILL)
-        jctl[p - plist] &= ~JOBSTOP;
+        jctl[p - plist] &= ~(JOBSTOP | JOBTRACE);
     if (p->pri < SIGPRI && !(p->mode & AWAKE) && sig != SIGTINT)
         run(p);
-}
-
-/*
- * Set a process into background mode.
- * This means that all signals (except SIGKILL)
- * will be ignored, and an attempt to read a
- * a tty will return eof.
- */
-void
-setback(p)
-    register struct proc *p;
-{
-    register INT16 i;
-
-    p->mode |= BACK;
-    for (i = 0; i < NSIG; i++)
-        p->slist[i] = IGNORE;
-    p->slist[SIGKILL] = TERMIN;
 }
 
 /*

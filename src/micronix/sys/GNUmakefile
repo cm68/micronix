@@ -211,7 +211,7 @@ CSRCS	= access.c acct.c balloc.c bus.c cio.c consts.c create.c cus.c \
 	 fio.c fork.c hdca.c hdcahdr.c ialloc.c ide.c idehdr.c iget.c imap.c \
 	 job.c link.c main.c main_init.c makedate.c malloc.c memdev.c mount.c \
 	 multio.c mw.c mwhdr.c name.c ncr.c ncrhdr.c ncrinit.c nd.c ndhdr.c \
-	 net.c netint.c open.c ovl.c probe.c \
+	 net.c netint.c open.c ovl.c ptrace.c ptrace_core.c ptracehdr.c proc.c prochdr.c probe.c \
 	 pty.c pty_leaf.c ptydata.c ptyhdr.c tty.c ttyhdr.c ttyres.c ttysys.c \
 	 multio.c ss1_uart.c ss1_uartleaf.c select.c memhdr.c iohdr.c ovlb.c queue.c rdwri.c reg.c upd1990.c sig.c sleep.c ss1_clock.c \
 	 stub.c \
@@ -225,6 +225,19 @@ ASSRCS	= csv.s idiv.s imul.s inits.s inout.s intrpt.s mem.s mio.s oarg.s \
 	 tramp.s uhdr.s unbcd.s unixtobcd.s
 
 include $(DEPTH)/GNUmakefile.inc
+
+#
+# PTRACE is the process-tracing facility: the resident hooks in trap.c,
+# fork.c, ovl.c and consts.c, the small resident core, and the ptrace
+# and /dev/proc service modules.  It is on by default.  Build with
+# "make PTRACE=0" for a kernel with none of it.
+#
+PTRACE ?= 1
+ifeq ($(PTRACE),1)
+CCFLAGS += -DPTRACE
+MODS += ptrace proc
+KERNEL_C += ptrace_core.o
+endif
 
 # The driver modules compile <sys/*.h> out of $(DEPTH)/include the same
 # as the resident objects do.  $(OBJS) is covered by GNUmakefile.inc;

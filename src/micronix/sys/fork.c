@@ -26,6 +26,11 @@ extern UINT8 procopy(struct proc *);
 
 extern void close(UINT8);    /* open.c */
 
+#ifdef PTRACE
+extern void ptrace_fork(struct proc *, struct proc *);
+extern void ptrace_exit(struct proc *);
+#endif
+
 extern struct proc *initproc, *swapproc;
 
 /*
@@ -100,6 +105,9 @@ procopy(child)
 #endif
     child->task = 0;            /* its own slot, not its parent's */
     jctl[child - plist] = 0;    /* a new process is nobody's stopped job */
+#ifdef PTRACE
+    ptrace_fork(u.p, child);    /* and is not traced */
+#endif
 
     child->parent = u.p;
     child->pid = newpid();
@@ -193,6 +201,9 @@ exit()
     register struct proc *p;
 
     u.p->status |= (u.hl << 8);
+#ifdef PTRACE
+    ptrace_exit(u.p);
+#endif
 
     /*
      * if (u.p->status & 0200) core(); 
@@ -203,9 +214,9 @@ exit()
     }
     for (p = plist; p < plist + NPROC; p++) {
         if (p->parent == u.p)
-            if (!(p->mode & ALIVE))
+            if (!(p->mode & ALIVE)) {
                 zero(p, sizeof(*p));
-            else
+            } else
                 p->parent = initproc;
     }
     u.cdir->count--;

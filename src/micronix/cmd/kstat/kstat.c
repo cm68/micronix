@@ -198,7 +198,7 @@ static struct bitname tmode_bits[] = {
 static struct bitname pmode_bits[] = {
 	{ 0x01, "ALLOC" }, { 0x02, "ALIVE" }, { 0x04, "AWAKE" },
 	{ 0x08, "LOADED" }, { 0x10, "SWAPPED" }, { 0x20, "LOCKED" },
-	{ 0x40, "SYS" },    { 0x80, "BACK" },
+	{ 0x40, "SYS" },    { 0x80, "TRACE" },
 };
 
 static struct bitname bflag_bits[] = {

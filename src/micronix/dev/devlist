@@ -39,6 +39,12 @@ c 2 1 kmem
 c 3 0 io
 c 3 210 mediachg
 #
+# The process-handle device.  One node; the open file's forwarded minor
+# is the handle, and PIOCATTACH names the process.  sys/ptrace.c serves
+# it from the same page as the ptrace service entry.
+#
+c 7 0 proc
+#
 # The network socket face.  Char major 6 is a different namespace from
 # block major 6 (the network disk): /dev/net0 is the clone node, and an
 # open asks the card for the next free socket.  The path a program gets

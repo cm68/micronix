@@ -35,6 +35,14 @@ extern UINT16 cdevseg[NCDEV];	/* char major -> module segment, 0 = none */
  */
 #define NMTAB_ADDR	0x3ea
 #define NBUFS_ADDR	0x3eb
+/*
+ * Monitor stop hook, the next byte after the sizes above.  When it is
+ * nonzero the monitor sends a STOP trap from a user task to the
+ * supervisor instead of entering its own debugger; ptrace sets it while
+ * it is single-stepping a traced child.  The monitor's map image ends at
+ * 0x3ff and the tail is not used after boot.
+ */
+#define STOPHOOK	0x3ed
 #define PROCSIZE_ADDR	0x3ec
 #define NOPEN	16
 #define NSIG	16
@@ -82,6 +90,7 @@ extern UINT16 cdevseg[NCDEV];	/* char major -> module segment, 0 = none */
 #define JOBCONT		02	/* schedulable again */
 #define JOBTTYOUT	04	/* terminal input closed: reads see eof */
 #define JOBTTYIN	010	/* terminal input open again */
+#define JOBTRACE	020	/* held by ptrace, not the shell */
 
 extern UINT8 jctl[];
 

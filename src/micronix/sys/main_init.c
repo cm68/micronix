@@ -420,7 +420,7 @@ pinit()
     u.p->nice = 128;
     u.p->pid = 0;
     u.p->slist[SIGTINT] = (UINT16 (*)())1;    /* ignore record-available signal */
-    u.p->slist[SIGBACK] = (UINT16 (*)())1;    /* ignore backgrounding signal */
+    u.p->slist[SIGBACK] = (UINT16 (*)())1;    /* ignore job-control notification */
     copy("swap", u.p->args, 5);
 
     for (i = 0; i < 17; i++) {  /* memory map */

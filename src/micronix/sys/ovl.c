@@ -19,6 +19,9 @@
 #include <sys/ioctl.h>
 #include <sys/ovl.h>
 #include <sys/proc.h>
+#ifdef PTRACE
+#include "ptrace_priv.h"
+#endif
 extern void timeout(INT16 (*)(), int, int);
 extern INT8 intrset(INT16 (*)(), INT16 (*)(), UINT16);
 
@@ -490,6 +493,18 @@ ovlplace(hdr, seg)
     probe = hdr->probe;
     intr = hdr->intr;
 
+#ifdef PTRACE
+    /*
+     * A service page is not a device.  0xff in both namespace bytes
+     * says "keep this page for the kernel": record the segment and the
+     * entry the header names, and register nothing.
+     */
+    if ((bmaj == 0xff) && (cmaj == 0xff)) {
+        ptrace_seg = seg;
+        ptrace_fn = init;
+        return (0);
+    }
+#endif
     if ((bmaj == 0) && (cmaj == 0))
         return (-1);
     if (bmaj >= NBDEV || cmaj >= NCDEV)

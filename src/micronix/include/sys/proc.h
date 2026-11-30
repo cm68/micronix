@@ -77,7 +77,7 @@ struct proc {
 #define SWAPPED 0020            /* image is on disk */
 #define LOCKED	0040            /* locked in core */
 #define SYS     0100            /* in system phase */
-#define BACK	0200            /* in background -- eof on tty reads */
+#define TRACE	0200            /* being traced */
 
 /*
  * Memory map permission codes
