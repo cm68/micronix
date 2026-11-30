@@ -37,7 +37,7 @@ _ptrace:
 
 	.data
 scall:	.db	0cfh
-	.db	032h			; 26 decimal
+	.db	01ah			; 26 decimal
 req:	.dw	0
 pid:	.dw	0
 addr:	.dw	0

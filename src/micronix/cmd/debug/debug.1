@@ -1,0 +1,147 @@
+.he "debug (1)                   11/30/26                    debug (1)"
+.fo "                               -#-"
+.in 5
+.rm 65
+.bd
+NAME
+.in +5
+.br
+.bd
+debug
+- examine and step a process
+.sp 2
+.in -5
+.bd
+SYNTAX
+.in +5
+.br
+.bd
+debug -p pid
+.sp 2
+.in -5
+.bd
+DESCRIPTION
+.in +5
+.br
+Debug attaches to a running process and lets it be examined and
+single-stepped.  It reaches the target through
+.bd
+/dev/proc,
+not through
+.bd
+/dev/mem
+and not through the old ptrace system call.  The device gives the
+debugger a process handle; the target's 64K, its registers and its
+stop/step state are all operations on that handle.
+.sp
+Attaching stops the target.  The memory and register commands examine
+it while it is stopped.  The trace command runs it one instruction at
+a time, and continue lets it run until it stops or exits.  Quitting
+detaches and lets it run again.
+.sp
+The debugger sees the process's own 64K address space and the CPU
+registers.  It does not see the kernel, the u page, or another
+process's memory.  Attaching requires the same user id as the target,
+or the super-user.
+.sp 2
+.in -5
+.bd
+OPTION
+.in +5
+.br
+.in +10
+.ti -10
+-p pid		The process to attach to.  There is no default and no
+		way to start a new process from debug.
+.sp 2
+.in -5
+.bd
+COMMANDS
+.in +5
+.br
+Commands are read from standard input, one line at a time.  Addresses
+and register values are hexadecimal.  Counts are decimal unless they
+begin with 0x or end in h.
+.sp
+.in +5
+.ti -5
+d addr[,count]	Dump memory starting at addr.  The default is sixteen
+		bytes.  The output is sixteen bytes and their printable
+		characters per line.
+.sp
+.ti -5
+l addr,count	Disassemble count instructions starting at addr.  With
+		no count, one instruction is shown.  Each line carries
+		the address, the instruction bytes, and the assembly.
+.sp
+.ti -5
+r [reg[=value] ...]	With no arguments, show all registers.  With a name,
+		show that register.  With name=value, set it.  The names
+		are af, bc, de, hl, ix, iy, sp, pc, af', bc', de', hl'
+		and ir.
+.sp
+.ti -5
+t [count]	Trace count instructions, one at a time.  The default is
+		one.  Each instruction is shown before it is executed;
+		the registers are shown when the trace ends.
+.sp
+.ti -5
+c		Continue the target.  Debug waits until it stops again
+		or exits.
+.sp
+.ti -5
+q		Detach and quit.  The target is left running.
+.sp
+.ti -5
+? or h		Print the command summary.
+.sp 2
+.in -5
+.bd
+EXAMPLE
+.in +5
+.br
+.nf
+     debug -p 12
+     debug> d 1400,32
+     debug> l 0147,3
+     debug> r pc
+     debug> t 4
+     debug> c
+     debug> q
+.fi
+.sp 2
+.in -5
+.bd
+NOTES
+.in +5
+.br
+A step executes exactly one instruction, including one that enters a
+system call.  The target is stopped after the instruction; the
+registers and memory can then be examined.
+.sp
+Continue is the way to reach the next halt or breakpoint.  If the
+target exits instead, debug says the process is gone and returns to
+its prompt.
+.sp
+The target must be loaded and alive.  A swapped-out process has no
+memory to examine; the attach fails.  A process that has exited cannot
+be attached to.
+.sp
+Debug is a user-process debugger.  It does not single-step the kernel,
+read the u page, or change the scheduler's view of the target.
+.sp 2
+.in -5
+.bd
+FILES
+.in +5
+.br
+.nf
+/dev/proc	process-handle character device
+.fi
+.sp 2
+.in -5
+.bd
+SEE ALSO
+.in +5
+.br
+ps (1), mem (4)

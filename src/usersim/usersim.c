@@ -33,6 +33,10 @@
 #include <string.h>
 #include <sys/time.h>
 #include <sys/wait.h>
+#include <sys/uio.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #include <poll.h>
 #include <ctype.h>
 #include <signal.h>
@@ -43,6 +47,7 @@
 
 #include "../micronix/include/types.h"
 #include "../micronix/include/sys/fs.h"
+#include "../micronix/include/sys/ptrace.h"
 
 #include "../include/sim.h"
 #include "../include/disz80.h"
@@ -286,6 +291,7 @@ FILE *repfp;                    /* report stream: dup of stderr, immune
 int debug_terminal;
 int am_root = 1;
 int mypid;
+static int trap_pid;
 FILE *tty;
 extern int logfd;
 
@@ -343,6 +349,10 @@ char *initfile[] = {
  * memory driver for trivial 64k used in usersim
  */
 unsigned char memory[65536];
+
+#define TRACEN 20
+static unsigned char *trace_step;
+static unsigned char *trace_stopped;
 
 void
 put_byte(unsigned short addr, unsigned char value)
@@ -619,6 +629,8 @@ struct openfile {
     int special;        // is a special file needing sector hackery
     int memdev;         // the fake /dev/mem: served from the shared image
     int netdev;         // the network card (/dev/net): nic.c's socket face
+    int procdev;        // /dev/proc: a process handle
+    int procpid;        // its target guest pid, 0 while unbound
     int ofile;          // the open file it names, -1 for none
     int filesize;
     int noseek;         // pipe, tty or socket: the host holds the position
@@ -2522,6 +2534,21 @@ deliver_signals()
 }
 
 /*
+ * If a tracer asked for a step, stop the host process after the next
+ * guest instruction.  The flag lives in the shared memdev, so the
+ * tracer can find the target's slot without a kernel.
+ */
+static void
+tracecheck()
+{
+    if (!trace_step[0])
+        return;
+    trace_step[0] = 0;
+    trace_stopped[0] = 1;
+    kill(getpid(), SIGSTOP);
+}
+
+/*
  * this is the actual micronix emulator that emulates all the system calls
  * of micronix. initially, it starts with exec of the named file, and then 
  * jumps to the emulation
@@ -2533,6 +2560,9 @@ emulate()
     unsigned short pc;
     char *s;
 
+#ifdef __linux__
+    prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY);
+#endif
     do {
         pc = z80_get_reg16(pc_reg);
 
@@ -2619,6 +2649,7 @@ emulate()
             SystemCall();
             deliver_signals();
         }
+        tracecheck();
     } while (1);
 }
 
@@ -3146,6 +3177,17 @@ initmemdev()
         exit(2);
     }
     *shared_cycles = 0;
+    trace_step = (unsigned char *)mmap((void *)NULL, TRACEN,
+        PROT_READ|PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0, 0);
+    trace_stopped = (unsigned char *)mmap((void *)NULL, TRACEN,
+        PROT_READ|PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0, 0);
+    if (trace_step == (unsigned char *)-1 ||
+        trace_stopped == (unsigned char *)-1) {
+        perror("trace maps");
+        exit(2);
+    }
+    memset(trace_step, 0, TRACEN);
+    memset(trace_stopped, 0, TRACEN);
     /*
      * The lock lives in memory other processes hold too, so it has to
      * be one they can use.
@@ -3412,6 +3454,212 @@ int
 selfgpid()
 {
     return allocpid(getpid());
+}
+
+
+/*
+ * /dev/proc support.
+ *
+ * The guest processes are real host processes forked from this one, so
+ * the guest's 64K memory array and its z80 instance have the same host
+ * addresses in every process.  A /dev/proc handle can therefore read
+ * and write the target's guest memory with process_vm_readv/writev,
+ * using the host pid the pid registry already records.  This is the
+ * same kind of simulator model as the fake /dev/mem: it exercises the
+ * userland cdev protocol, not the kernel's proc.c.
+ */
+#ifdef __linux__
+static int
+procvmrw(gpid, addr, buf, len, write)
+    int gpid;
+    void *addr;
+    char *buf;
+    int len, write;
+{
+    struct iovec local, remote;
+    int lpid;
+    ssize_t n;
+
+    if (len <= 0)
+        return 0;
+    if ((lpid = hostpid(gpid)) < 0) {
+        errno = ESRCH;
+        return -1;
+    }
+    local.iov_base = buf;
+    local.iov_len = len;
+    remote.iov_base = addr;
+    remote.iov_len = len;
+    n = write ? process_vm_writev(lpid, &local, 1, &remote, 1, 0)
+              : process_vm_readv(lpid, &local, 1, &remote, 1, 0);
+    if (n != len) {
+        if (n >= 0)
+            errno = EIO;
+        return -1;
+    }
+    return len;
+}
+#else
+static int
+procvmrw(gpid, addr, buf, len, write)
+    int gpid;
+    void *addr;
+    char *buf;
+    int len, write;
+{
+    errno = ENOSYS;
+    return -1;
+}
+#endif
+
+static int
+procmemrw(gpid, off, buf, len, write)
+    int gpid;
+    long off;
+    char *buf;
+    int len, write;
+{
+    if (off < 0 || off + len > MEMSZ) {
+        errno = EIO;
+        return -1;
+    }
+    return procvmrw(gpid, (void *)((char *)&memory + off), buf, len, write);
+}
+
+static int
+procgetregs(gpid, r)
+    int gpid;
+    struct regs *r;
+{
+    z80_t t;
+
+    if (procvmrw(gpid, &z80, (char *)&t, sizeof t, 0) < 0)
+        return -1;
+    r->af = z80_af(&t);
+    r->bc = z80_bc(&t);
+    r->de = z80_de(&t);
+    r->hl = z80_hl(&t);
+    r->ix = z80_ix(&t);
+    r->iy = z80_iy(&t);
+    r->sp = z80_sp(&t);
+    r->pc = z80_pc(&t);
+    r->af2 = z80_af_(&t);
+    r->bc2 = z80_bc_(&t);
+    r->de2 = z80_de_(&t);
+    r->hl2 = z80_hl_(&t);
+    r->ir = z80_ir(&t);
+    return 0;
+}
+
+static int
+procsetregs(gpid, r)
+    int gpid;
+    struct regs *r;
+{
+    z80_t t;
+
+    if (procvmrw(gpid, &z80, (char *)&t, sizeof t, 0) < 0)
+        return -1;
+    z80_set_af(&t, r->af);
+    z80_set_bc(&t, r->bc);
+    z80_set_de(&t, r->de);
+    z80_set_hl(&t, r->hl);
+    z80_set_ix(&t, r->ix);
+    z80_set_iy(&t, r->iy);
+    z80_set_sp(&t, r->sp);
+    z80_set_pc(&t, r->pc);
+    z80_set_af_(&t, r->af2);
+    z80_set_bc_(&t, r->bc2);
+    z80_set_de_(&t, r->de2);
+    z80_set_hl_(&t, r->hl2);
+    z80_set_i(&t, (r->ir >> 8) & 0xff);
+    z80_set_r(&t, r->ir & 0xff);
+    return procvmrw(gpid, &z80, (char *)&t, sizeof t, 1);
+}
+
+/*
+ * Attach stops the target's host process; detach resumes it.  A step
+ * sets the shared flag and lets the target stop itself after one
+ * instruction.
+ */
+static int
+procattach(gpid)
+    int gpid;
+{
+    int lpid;
+
+    if (gpid <= 0 || gpid == selfgpid()) {
+        errno = ESRCH;
+        return -1;
+    }
+    if (procslot(gpid) < 0 || (lpid = hostpid(gpid)) < 0) {
+        errno = ESRCH;
+        return -1;
+    }
+    if (kill(lpid, SIGSTOP) < 0)
+        return -1;
+    usleep(10000);              /* let the stop land before the first read */
+    return 0;
+}
+
+static void
+procdetach(gpid)
+    int gpid;
+{
+    int lpid;
+
+    if (gpid > 0 && (lpid = hostpid(gpid)) > 0)
+        kill(lpid, SIGCONT);
+}
+
+/*
+ * Resume a target, and for a step wait until the target's emulation
+ * loop has executed the next instruction and stopped itself.
+ */
+static int
+proctrace(gpid, step)
+    int gpid, step;
+{
+    int slot, lpid;
+
+    if (gpid <= 0 || (slot = procslot(gpid)) < 0 ||
+        (lpid = hostpid(gpid)) < 0) {
+        errno = ESRCH;
+        return -1;
+    }
+    trace_step[0] = step ? 1 : 0;
+    trace_stopped[0] = 0;
+    if (kill(lpid, SIGCONT) < 0)
+        return -1;
+    if (!step)
+        return 0;
+    for (;;) {
+        if (trace_stopped[0]) {
+            int st;
+            pid_t w;
+
+            w = waitpid(lpid, &st, WUNTRACED | WNOHANG);
+            if (w == lpid) {
+                trace_stopped[0] = 0;
+                if (!WIFSTOPPED(st)) {
+                    errno = ESRCH;
+                    return -1;
+                }
+                return 0;
+            }
+            if (w < 0 && errno == ECHILD) {
+                /* not our child: the stop flag is all we have */
+                trace_stopped[0] = 0;
+                usleep(10000);
+                return 0;
+            }
+        }
+        if (kill(lpid, 0) < 0) {
+            errno = ESRCH;
+            return -1;
+        }
+        usleep(1000);
+    }
 }
 
 /*
@@ -4167,7 +4415,7 @@ SystemCall()
     if (sp->flag & SF_ARG3)
         arg3 = get_word(sc + 6);
     if (sp->flag & SF_ARG4)
-        arg3 = get_word(sc + 8);
+        arg4 = get_word(sc + 8);
     if (sp->flag & SF_FD)
         fd = z80_get_reg16(hl_reg);
 
@@ -4319,7 +4567,19 @@ SystemCall()
         break;
 
     case 3:                    /* read (hl), buffer, len */
-        if (files[fd].memdev) {
+        if (files[fd].procdev) {
+            if (files[fd].procpid == 0) {
+                errno = EBADF;
+                ret = 0xffff;
+            } else {
+                ret = procmemrw(files[fd].procpid, getoff(fd),
+                    iobuf, arg2, 0);
+                if (ret < 0)
+                    ret = 0xffff;
+                else
+                    copyout(iobuf, arg1, ret);
+            }
+        } else if (files[fd].memdev) {
             /*
              * The memory device has no host descriptor; it serves the
              * fake image.  The position is the shared seek pointer,
@@ -4436,7 +4696,18 @@ SystemCall()
 
     case 4:                    /* write (hl), buffer, len */
         hw = 0;
-        if (files[fd].memdev && memhw(getoff(fd), arg2)) {
+        if (files[fd].procdev) {
+            if (files[fd].procpid == 0) {
+                errno = EBADF;
+                ret = 0xffff;
+            } else {
+                copyin(iobuf, arg1, arg2);
+                ret = procmemrw(files[fd].procpid, getoff(fd),
+                    iobuf, arg2, 1);
+                if (ret < 0)
+                    ret = 0xffff;
+            }
+        } else if (files[fd].memdev && memhw(getoff(fd), arg2)) {
             /* the kernel drops a write into hardware, and reports it all */
             ret = arg2;
             hw = 1;
@@ -4577,6 +4848,39 @@ SystemCall()
                 files[ret].netdev = 1;
                 files[ret].noseek = 1;
                 nic_init();
+                goto mapfds;
+            }
+        }
+        /*
+         * /dev/proc: char major 7.  It has no host backing file; the
+         * handle is served from the shared process table and the
+         * target host process, like /dev/mem is served from memdev.
+         */
+        {
+            char dt;
+            int Maj, Min;
+
+            if (lstat(filename, &sbuf) == 0 && S_ISLNK(sbuf.st_mode) &&
+                devnum(filename, &dt, &Maj, &Min) == 0 &&
+                dt == 'c' && Maj == 7) {
+                ret = open("/dev/zero", O_RDONLY);
+                if (ret == 0xffff) {
+                    if (verbose & V_ERROR)
+                        message("%s: %s\n", strerror(errno), filename);
+                    goto lose;
+                }
+                if (adoptfd(ret) < 0) {
+                    close(ret);
+                    ret = ENFILE;
+                    carry_set();
+                    break;
+                }
+                files[ret].dt = 'c';
+                files[ret].major = 7;
+                files[ret].minor = Min;
+                files[ret].procdev = 1;
+                files[ret].procpid = 0;
+                files[ret].noseek = 1;
                 goto mapfds;
             }
         }
@@ -4761,7 +5065,12 @@ SystemCall()
         break;
 
     case 6:                    /* close */
-        if (files[fd].mo) {
+        if (files[fd].procdev) {
+            procdetach(files[fd].procpid);
+            files[fd].procdev = 0;
+            files[fd].procpid = 0;
+            close(fd);
+        } else if (files[fd].mo) {
             mopen_free(files[fd].mo);
             close(fd);
             files[fd].mo = 0;
@@ -4773,6 +5082,9 @@ SystemCall()
         if (fd <= MAXFILE) {
             files[fd].special = 0;
             files[fd].memdev = 0;
+            files[fd].netdev = 0;
+            files[fd].procdev = 0;
+            files[fd].procpid = 0;
             files[fd].noseek = 0;
             dropfd(fd);
             unmapfd(gfd);
@@ -5654,6 +5966,119 @@ SystemCall()
         carry_set();
         break;
 
+    case 26: {                 /* ptrace */
+        struct regs r;
+        unsigned short w;
+        int gp, lpid;
+
+        gp = arg2;
+        switch (arg1) {
+        case PT_ATTACH:
+            if (procattach(gp) < 0) {
+                ret = errno;
+                carry_set();
+                break;
+            }
+            trap_pid = gp;
+            ret = 0;
+            carry_clear();
+            break;
+        case PT_DETACH:
+            if (trap_pid != gp) {
+                ret = ESRCH;
+                carry_set();
+                break;
+            }
+            procdetach(gp);
+            trap_pid = 0;
+            ret = 0;
+            carry_clear();
+            break;
+        case PT_STEP:
+        case PT_CONTINUE:
+            if (trap_pid != gp) {
+                ret = ESRCH;
+                carry_set();
+                break;
+            }
+            if (proctrace(gp, arg1 == PT_STEP) < 0) {
+                ret = errno;
+                carry_set();
+                break;
+            }
+            ret = 0;
+            carry_clear();
+            break;
+        case PT_READ_I:
+        case PT_READ_D:
+            if (trap_pid != gp || procmemrw(gp, arg3, (char *)&w, 2, 0) < 0) {
+                ret = errno;
+                carry_set();
+                break;
+            }
+            ret = w;
+            carry_clear();
+            break;
+        case PT_WRITE_I:
+        case PT_WRITE_D:
+            w = arg4;
+            if (trap_pid != gp || procmemrw(gp, arg3, (char *)&w, 2, 1) < 0) {
+                ret = errno;
+                carry_set();
+                break;
+            }
+            ret = 0;
+            carry_clear();
+            break;
+        case PT_GETREGS:
+            if (trap_pid != gp || procgetregs(gp, &r) < 0) {
+                ret = errno;
+                carry_set();
+                break;
+            }
+            copyout((byte *)&r, arg3, sizeof r);
+            ret = 0;
+            carry_clear();
+            break;
+        case PT_SETREGS:
+            if (trap_pid != gp) {
+                ret = ESRCH;
+                carry_set();
+                break;
+            }
+            copyin((byte *)&r, arg3, sizeof r);
+            if (procsetregs(gp, &r) < 0) {
+                ret = errno;
+                carry_set();
+                break;
+            }
+            ret = 0;
+            carry_clear();
+            break;
+        case PT_KILL:
+            if (trap_pid != gp || (lpid = hostpid(gp)) < 0) {
+                ret = ESRCH;
+                carry_set();
+                break;
+            }
+            kill(lpid, SIGKILL);
+            trap_pid = 0;
+            ret = 0;
+            carry_clear();
+            break;
+        case PT_TRACE_ME:
+            trap_pid = gp;
+            ret = 0;
+            carry_clear();
+            break;
+        default:
+            ret = EINVAL;
+            carry_set();
+            break;
+        }
+        break;
+    }
+
     case 27:                    /* alarm */
         ret = alarm(fd);
         carry_clear();
@@ -6139,6 +6564,99 @@ SystemCall()
         unsigned char row[16];
         char cmdbuf[26];
         char secbuf[512];
+
+        if (files[fd].procdev) {
+            struct regs r;
+            int gp, lpid;
+
+            switch (arg1) {
+            case PIOCATTACH:
+                if (files[fd].procpid) {
+                    ret = EBUSY;
+                    carry_set();
+                    break;
+                }
+                gp = get_word(arg2);
+                if (procattach(gp) < 0) {
+                    ret = errno;
+                    carry_set();
+                    break;
+                }
+                files[fd].procpid = gp;
+                ret = 0;
+                carry_clear();
+                break;
+            case PIOCDETACH:
+                if (!files[fd].procpid) {
+                    ret = EINVAL;
+                    carry_set();
+                    break;
+                }
+                procdetach(files[fd].procpid);
+                files[fd].procpid = 0;
+                ret = 0;
+                carry_clear();
+                break;
+            case PIOCGETREGS:
+                if (!files[fd].procpid ||
+                    procgetregs(files[fd].procpid, &r) < 0) {
+                    ret = errno ? errno : EIO;
+                    carry_set();
+                    break;
+                }
+                copyout((byte *)&r, arg2, sizeof r);
+                ret = 0;
+                carry_clear();
+                break;
+            case PIOCSETREGS:
+                if (!files[fd].procpid) {
+                    ret = EBADF;
+                    carry_set();
+                    break;
+                }
+                copyin((byte *)&r, arg2, sizeof r);
+                if (procsetregs(files[fd].procpid, &r) < 0) {
+                    ret = errno;
+                    carry_set();
+                    break;
+                }
+                ret = 0;
+                carry_clear();
+                break;
+            case PIOCKILL:
+                if (!files[fd].procpid ||
+                    (lpid = hostpid(files[fd].procpid)) < 0) {
+                    ret = ESRCH;
+                    carry_set();
+                    break;
+                }
+                kill(lpid, SIGKILL);
+                files[fd].procpid = 0;
+                ret = 0;
+                carry_clear();
+                break;
+            case PIOCSTEP:
+            case PIOCCONT:
+                if (!files[fd].procpid) {
+                    ret = EBADF;
+                    carry_set();
+                    break;
+                }
+                if (proctrace(files[fd].procpid, arg1 == PIOCSTEP) < 0) {
+                    ret = errno;
+                    carry_set();
+                    break;
+                }
+                ret = 0;
+                carry_clear();
+                break;
+            default:
+                ret = ENOTTY;
+                carry_set();
+                break;
+            }
+            break;
+        }
 
         /*
          * The terminal's two requests, which is what gtty and stty

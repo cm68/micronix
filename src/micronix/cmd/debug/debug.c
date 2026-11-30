@@ -1,5 +1,5 @@
 /*
- * debug - a small ptrace debugger
+ * debug - a small /dev/proc debugger
  *
  * debug -p pid
  *
@@ -18,12 +18,15 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <sys/ptrace.h>
 
-extern int ptrace(int, int, int, int);
+extern long seekraw(int, unsigned, int);
 extern int disasm(long, int, char *);
 
 static int pid;
+static int pfd = -1;
 
 /* ------------------------------------------------------------------ */
 /* numbers and names						      */
@@ -100,7 +103,7 @@ char **s;
 /* ------------------------------------------------------------------ */
 
 /*
- * One byte of the traced process.  ptrace reads words, and the Z80 is
+ * One byte of the traced process.  The handle reads words, and the Z80 is
  * little-endian, so the low byte lives at the even address.
  */
 int
@@ -109,8 +112,9 @@ unsigned short a;
 {
     int w;
 
-    w = ptrace(PT_READ_D, pid, (int)(a & ~1), 0);
-    if (w < 0)
+    if (pfd < 0 || seekraw(pfd, (unsigned)(a & ~1), 0) < 0)
+	return -1;
+    if (read(pfd, (char *)&w, 2) != 2)
 	return -1;
     return (a & 1) ? ((w >> 8) & 0xff) : (w & 0xff);
 }
@@ -270,7 +274,7 @@ char *s;
     unsigned v;
     int slot, set = 0, any = 0;
 
-    if (ptrace(PT_GETREGS, pid, (int)&r, 0) < 0) {
+    if (ioctl(pfd, PIOCGETREGS, (char *)&r) < 0) {
 	printf("debug: cannot read registers\n");
 	return;
     }
@@ -315,7 +319,7 @@ char *s;
     }
     if (!any)
 	allregs(&r);
-    if (set && ptrace(PT_SETREGS, pid, (int)&r, 0) < 0)
+    if (set && ioctl(pfd, PIOCSETREGS, (char *)&r) < 0)
 	printf("debug: cannot set registers\n");
 }
 
@@ -353,25 +357,25 @@ unsigned count;
     int c;
 
     for (n = 0; n < count; n++) {
-	if (ptrace(PT_GETREGS, pid, (int)&r, 0) < 0) {
+	if (ioctl(pfd, PIOCGETREGS, (char *)&r) < 0) {
 	    printf("debug: process is gone\n");
 	    return;
 	}
 	show(r.pc);
-	c = ptrace(PT_STEP, pid, 0, 0);
+	c = ioctl(pfd, PIOCSTEP, (char *)0);
 	if (c < 0) {
 	    printf("debug: process is gone\n");
 	    return;
 	}
     }
-    if (ptrace(PT_GETREGS, pid, (int)&r, 0) == 0)
+    if (ioctl(pfd, PIOCGETREGS, (char *)&r) == 0)
 	allregs(&r);
 }
 
 static void
 cont()
 {
-    if (ptrace(PT_CONTINUE, pid, 0, 0) < 0) {
+    if (ioctl(pfd, PIOCCONT, (char *)0) < 0) {
 	printf("debug: process is gone\n");
 	return;
     }
@@ -403,8 +407,14 @@ char **argv;
     if (pid <= 0)
 	usage();
 
-    if (ptrace(PT_ATTACH, pid, 0, 0) < 0) {
+    pfd = open("/dev/proc", O_RDWR);
+    if (pfd < 0) {
+	perror("debug: open /dev/proc");
+	exit(1);
+    }
+    if (ioctl(pfd, PIOCATTACH, (char *)&pid) < 0) {
 	perror("debug: attach");
+	close(pfd);
 	exit(1);
     }
 
@@ -470,7 +480,8 @@ char **argv;
 	}
     }
 done:
-    ptrace(PT_DETACH, pid, 0, 0);
+    ioctl(pfd, PIOCDETACH, (char *)0);
+    close(pfd);
     return 0;
 }
 

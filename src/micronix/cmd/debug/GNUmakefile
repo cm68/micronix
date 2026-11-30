@@ -11,4 +11,6 @@ CLASS	= cmd
 
 CSRCS	= debug.c z80dis.c
 
+MANSRCS	= debug.1
+
 include $(DEPTH)/GNUmakefile.inc

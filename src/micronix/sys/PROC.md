@@ -208,9 +208,9 @@ The operation set maps directly:
 
 The `tstate[]`, `tracer[]`, `tmask[]` and `tjob[]` side tables remain; a
 handle stores the target slot and owner slot and the trace functions
-still key on the slot.  The `debug` command (`cmd/debug/debug.c`) uses
-the old `ptrace()` wrapper; it would be rewritten to open one handle,
-attach, then use read/write and ioctls.
+still key on the slot.  `cmd/debug/debug.c` now opens one `/dev/proc`
+handle, attaches, then uses read/write and the `PIOC*` requests.  The
+old `ptrace()` syscall remains only as a compatibility wrapper.
 
 Compatibility options:
 
@@ -314,10 +314,16 @@ cannot test `proc.mod`:
 `usersim` now carries a major-7 model beside `memdev`/`netdev`.  It
 uses the process table's guest-pid-to-host-pid registry and the host's
 `process_vm_readv`/`process_vm_writev` to reach the target's `memory`
-array and `z80` instance; `PIOCATTACH` stops the target host process
-with `SIGSTOP`, and detach/close resumes it with `SIGCONT`.  A fork-based
-probe has run through attach, read, write, `PIOCGETREGS`, detach and
-close under usersim (`PASS`).
+array and `z80` instance.  A step sets a shared flag; the target stops
+itself with `SIGSTOP` after the next instruction, and detach/continue
+resumes it with `SIGCONT`.  A fork-based probe has run through attach,
+read, write, `PIOCGETREGS`, detach and close under usersim (`PASS`).
+
+`cmd/debug` has been moved onto `/dev/proc`.  A wrapper that forks a
+target and then execs the debugger was driven through `d`, `l`, `r`,
+`t 2` and `c`; the dump, disassembly, register display, two single steps
+and continue all produced the expected output.  The usersim ptrace model
+remains for old clients.
 
 That is still a simulator model: it tests the userland cdev protocol
 and the shape of the kernel interface, not `sys/proc.c` itself.  To
@@ -347,4 +353,4 @@ it is not part of this implementation.
 - `sys/net.c` — clone-open example that changes `u.fdev`.
 - `sys/uio.c` — `bhold`/`brel`, `swin`/`srel`.
 - `sys/exec.c` — fake buffer header for mapping a segment in `BUFWIN`.
-- `cmd/debug/debug.c` — current ptrace client.
+- `cmd/debug/debug.c` — current `/dev/proc` client.
