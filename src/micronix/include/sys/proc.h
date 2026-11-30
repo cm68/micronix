@@ -49,6 +49,19 @@ struct proc {
     UINT16 time;                  /* residency time in core or on disk */
     UINT16 alarm;                 /* seconds to alarm */
     INT16 pid;                    /* process Id number */
+    /*
+     * CPU time, in clock ticks.  utime and stime are this process's own
+     * time; cutime and cstime are its waited-for children's.  The proc
+     * table is the only home for these - the u structure does not carry
+     * a second copy - so a zombie keeps its totals after its u page is
+     * freed and wait() can add them to the parent.  ps, init and the
+     * simulator walk the table by the published stride, PROCSIZE_ADDR
+     * (sys/sys.h), because this tail may grow.
+     */
+    UINT32 utime;                 /* user time */
+    UINT32 stime;                 /* system time */
+    UINT32 cutime;                /* user time of children */
+    UINT32 cstime;                /* system time of children */
 } plist[];
 
 #define priority(p)	(*(UINT16 *)(&(p)->nice))
@@ -152,10 +165,6 @@ struct user {
         UINT16 inum;
         UINT8 name[14];
     }   dir;                    /* for directory searches */
-    UINT16 utime;                 /* process user time */
-    UINT16 stime;                 /* process system time */
-    UINT32 cutime;              /* child user times */
-    UINT32 cstime;              /* child system times */
 };
 
 /*

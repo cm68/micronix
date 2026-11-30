@@ -3023,12 +3023,14 @@ allocinum(int ui)
  *
  * ps reads the kernel's process table straight out of physical memory:
  * a two-byte pointer at 0x1003 names the table, and each slot in it is
- * a struct proc - 99 bytes, the layout of the tree's own
- * include/sys/proc.h, which is what the ps in cmd/ps was compiled
- * against and what the kernel itself lays down.  We build that
- * image in a shared segment so every simulated process, the root and
- * all its forked children alike, updates the one copy - the same way
- * the pid registry and the file table are shared.
+ * a struct proc, the layout of the tree's own include/sys/proc.h,
+ * which is what the ps in cmd/ps was compiled against.  The stride is
+ * published at PROCSIZE_ADDR, as the kernel publishes its own, so
+ * the readers walk the table by what is there rather than by what
+ * they were built with.  We build that image in a shared segment so
+ * every simulated process, the root and all its forked children
+ * alike, updates the one copy - the same way the pid registry and the
+ * file table are shared.
  *
  * The image is the whole 64K address space because that is what ps
  * seeks, and the bookkeeping rides in the same mapping: which guest
@@ -3039,7 +3041,8 @@ allocinum(int ui)
 #define PTAB        0x2000          /* where the process table lives */
 #define TTY         0x2a00          /* the one tty struct we hand ps */
 #define NPROCSL     20              /* NPROC, as ps and the kernel read it */
-#define PROCSTRIDE  99              /* sizeof(struct proc) */
+#define PROCSTRIDE  122             /* sizeof(struct proc), the fake table's */
+#define PROCSIZE_ADDR 0x3ec       /* where the kernel publishes it */
 
 /* mode bits, as ps tests them */
 #define P_ALLOC     0001
@@ -3049,21 +3052,24 @@ allocinum(int ui)
 
 /*
  * Field offsets within struct proc, as ps reads them.  These are
- * include/sys/proc.h's own offsets, and the ps that reads them is the
- * one in cmd/ps, built against that same header - so they move
- * together.  Note that pri precedes nice here; the older struct had
- * them the other way round, which is one of the things that makes the
- * two layouts unalike beyond their size.
+ * include/sys/proc.h's own offsets for the fields ps and init use;
+ * PROCSTRIDE below is the whole entry.  A field appended past
+ * P_CSTIME changes the stride and nothing here; a field inserted
+ * before one of these moves the offsets too.
  */
 #define P_ARGS      0
-#define P_MODE      8
-#define P_UID       9
-#define P_EVENT     10
-#define P_PARENT    18
-#define P_TTY       20
-#define P_NICE      91
-#define P_PRI       92
-#define P_PID       97              /* int, two bytes, last in the struct */
+#define P_MODE      14
+#define P_UID       15
+#define P_EVENT     16
+#define P_PARENT    24
+#define P_TTY       26
+#define P_NICE      98
+#define P_PRI       99
+#define P_PID       104             /* int, two bytes */
+#define P_UTIME     106             /* four longs, the proc table's tail */
+#define P_STIME     110
+#define P_CUTIME    114
+#define P_CSTIME    118
 
 struct memdev {
     pthread_mutex_t mutex;
@@ -3071,6 +3077,8 @@ struct memdev {
     unsigned short slotpid[NPROCSL];    /* guest pid in the slot, 0 is free */
     unsigned short parent[NPROCSL];     /* parent slot, 0xffff for none */
     char cmd[NPROCSL][8];               /* command name exec put there */
+    unsigned long utime[NPROCSL];       /* the times rendered in each slot */
+    unsigned long cutime[NPROCSL];
     unsigned short nextslot;            /* where to start looking */
 } *memdev;
 
@@ -3106,6 +3114,18 @@ put16(unsigned char *m, unsigned short v)
     m[1] = (v >> 8) & 0xff;
 }
 
+/*
+ * put_long() below goes through put_byte and so writes the guest's own
+ * memory - a system call's result.  This writes the fake /dev/mem
+ * image instead, where ps and init read the process table.
+ */
+void
+put32mem(unsigned short addr, unsigned long value)
+{
+    put16(&memdev->mem[addr], (value >> 16) & 0xffff);
+    put16(&memdev->mem[addr + 2], value & 0xffff);
+}
+
 void
 initmemdev()
 {
@@ -3139,6 +3159,8 @@ initmemdev()
         memdev->slotpid[i] = 0;
         memdev->parent[i] = 0xffff;
         memdev->cmd[i][0] = 0;
+        memdev->utime[i] = 0;
+        memdev->cutime[i] = 0;
     }
     /*
      * Slots 0 and 1 stay empty: the ps binary prints "Swapper" and
@@ -3155,9 +3177,11 @@ initmemdev()
     put16(&memdev->mem[TTY + 8], 0x0101);
 
     /*
-     * The pointer ps chases at 0x1003.
+     * The pointer ps chases at 0x1003, and the published entry size
+     * at 0x3ec (sys/sys.h's PROCSIZE_ADDR).
      */
     put16(&memdev->mem[0x1003], PTAB);
+    memdev->mem[PROCSIZE_ADDR] = PROCSTRIDE;
 }
 
 /*
@@ -3166,11 +3190,22 @@ initmemdev()
  * same table the writer just made.
  */
 void
-procrender()
+procrender(int me)
 {
     int slot;
     int addr;
     int i;
+
+    /*
+     * Refresh the caller's own slot from the live counters before the
+     * table is rebuilt.  These are snapshots taken when something in
+     * the table changes, which is enough for a reader of /dev/mem.
+     */
+    slot = procslot(me);
+    if (slot >= 0) {
+        memdev->utime[slot] = (unsigned long)(sim_cycles - cyc_base);
+        memdev->cutime[slot] = (unsigned long)*shared_cycles;
+    }
 
     memset(&memdev->mem[PTAB], 0, NPROCSL * PROCSTRIDE);
 
@@ -3213,6 +3248,13 @@ procrender()
             PTAB + ((memdev->parent[slot] != 0xffff)
                         ? memdev->parent[slot] : 0) * PROCSTRIDE);
         memdev->mem[addr + P_UID] = 0;
+        /*
+         * The times this slot last rendered: its own cycles and the
+         * shared total as its children's, so a reader of the proc
+         * table sees figures like the ones times(2) hands back.
+         */
+        put32mem(addr + P_UTIME, memdev->utime[slot]);
+        put32mem(addr + P_CUTIME, memdev->cutime[slot]);
     }
 }
 
@@ -3248,12 +3290,14 @@ procroot(int lpid)
                 memdev->slotpid[slot] = gpid;
                 memdev->parent[slot] = 0xffff;
                 strncpy(memdev->cmd[slot], "sh", 8);
+                memdev->utime[slot] = 0;
+                memdev->cutime[slot] = 0;
                 memdev->nextslot = (slot == NPROCSL - 1) ? 2 : slot + 1;
                 break;
             }
         }
     }
-    procrender();
+    procrender(gpid);
     pthread_mutex_unlock(&memdev->mutex);
 }
 
@@ -3280,12 +3324,14 @@ procfork(int child_gpid, int parent_gpid)
                     strncpy(memdev->cmd[slot], memdev->cmd[pslot], 8);
                 else
                     strncpy(memdev->cmd[slot], "sh", 8);
+                memdev->utime[slot] = 0;
+                memdev->cutime[slot] = 0;
                 memdev->nextslot = (slot == NPROCSL - 1) ? 2 : slot + 1;
                 break;
             }
         }
     }
-    procrender();
+    procrender(parent_gpid);
     pthread_mutex_unlock(&memdev->mutex);
 }
 
@@ -3305,7 +3351,7 @@ procsetcmd(int gpid, char *name)
             ;
         for (i = 0; i < 8; i++)
             memdev->cmd[slot][i] = (i < n) ? name[i] : 0;
-        procrender();
+        procrender(gpid);
     }
     pthread_mutex_unlock(&memdev->mutex);
 }
@@ -3324,7 +3370,9 @@ procfree(int gpid)
         memdev->slotpid[slot] = 0;
         memdev->parent[slot] = 0xffff;
         memdev->cmd[slot][0] = 0;
-        procrender();
+        memdev->utime[slot] = 0;
+        memdev->cutime[slot] = 0;
+        procrender(gpid);
     }
     pthread_mutex_unlock(&memdev->mutex);
 }

@@ -13,10 +13,11 @@
  * original printed all three in hh:mm:ss.cc; there is no such clock
  * here, so the raw numbers are shown.
  *
- * times(2) is not implemented on earlier kernels - it is still unimp in
- * the syscall table there - so the user/sys line is printed only when
- * times() succeeds, and the command otherwise reports the wall clock
- * alone.
+ * The kernel's times(2) is a no-op for now: it succeeds and answers
+ * with four zero counters, so the machine reports user 0 sys 0.  The
+ * user/sys line is still printed only when times() succeeds, which
+ * leaves an older kernel that answers it with unimp reporting the wall
+ * clock alone.
  *
  * libc has no execvp - micronix has no PATH variable - so the child
  * is looked up the way make looks one up: ".", "/bin" and "/usr/bin"

@@ -4,10 +4,10 @@
  * sys/times.h
  *
  * The four CPU-time counters.  On the simulator they are Z80 cycle
- * counts; on the kernel they are HERTZ ticks.  The usersim fills
- * tms_utime with the calling process's own cycles and tms_cutime with
+ * counts: tms_utime is the calling process's own cycles and tms_cutime
  * the shared running total, so a caller that takes the difference
- * around a fork/wait sees the child's cycles.
+ * around a fork/wait sees the child's cycles.  The kernel does not
+ * account CPU time yet and answers with four zero counters.
  */
 
 struct tms {

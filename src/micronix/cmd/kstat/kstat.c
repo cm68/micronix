@@ -219,16 +219,25 @@ static void
 dump_proc(addr)
 	unsigned short addr;
 {
-	struct proc p;
-	int i;
+	static struct proc p;		/* static: the entry does not fit a frame */
+	int i, n;
 	unsigned ba;
+	unsigned char stride;
 
+	if (seek(memfd, PROCSIZE_ADDR, 0) < 0 ||
+	    read(memfd, &stride, 1) != 1 || stride == 0) {
+		printf("\n== process table (_plist @ 0x%x): no stride ==\n", addr);
+		return;
+	}
 	printf("\n== process table (_plist @ 0x%x, %d x %d) ==\n",
-	    addr, NPROC, sizeof(struct proc));
-	seek(memfd, addr, 0);
+	    addr, NPROC, stride);
 	for (i = 0; i < NPROC; i++) {
-		ba = (unsigned)addr + i * (unsigned)sizeof(struct proc);
-		if (read(memfd, &p, sizeof p) != sizeof p)
+		ba = (unsigned)addr + i * (unsigned)stride;
+		n = sizeof p;
+		if (n > stride)
+			n = stride;
+		memset(&p, 0, sizeof p);
+		if (seek(memfd, ba, 0) < 0 || read(memfd, &p, n) != n)
 			break;
 		if (!(p.mode & ALLOC))
 			continue;
@@ -238,6 +247,8 @@ dump_proc(addr)
 		    p.uid, p.pri, p.nice, p.event, p.tty, (unsigned)p.parent);
 		printf("      status=%u nsegs=%u time=%u alarm=%u swap=%u\n",
 		    p.status, p.nsegs, p.time, p.alarm, p.swap);
+		printf("      utime=%ld stime=%ld cutime=%ld cstime=%ld\n",
+		    (long)p.utime, (long)p.stime, (long)p.cutime, (long)p.cstime);
 	}
 }
 

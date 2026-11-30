@@ -6,8 +6,9 @@
 # The Bourne shell, the Seventh Edition sh: quoting, parameter and
 # command substitution, redirection and here documents, the if, for,
 # while, until, case and group compound commands, traps, and the
-# builtins listed in msg.c.  There are no shell functions and no
-# times builtin; the kernel has no times call to answer one.
+# builtins listed in msg.c.  There are no shell functions.  The times
+# builtin asks times(2), which the simulator answers with cycle counts
+# and the kernel still answers with zero.
 #
 # The compat directory the first port carried is gone: the tree's own
 # <types.h>, <sys/dir.h> and <sys/stat.h> are what it compiles

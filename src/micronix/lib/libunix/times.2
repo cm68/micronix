@@ -46,9 +46,9 @@ struct tms
 .fi
 
 The children times are the sum of the children's process
-times and their children's times.  The unit is the clock
-tick: HERTZ per second on the kernel, Z80 cycles on the
-simulator.
+times and their children's times.  The unit is the Z80 cycle
+on the simulator; the kernel does not account CPU time yet
+and answers with four zero counters.
 
 
 .in -5

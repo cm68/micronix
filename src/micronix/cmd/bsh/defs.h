@@ -45,6 +45,7 @@
 #define SYSBREAK 10
 #define SYSEVAL 11
 #define SYSDOT	12
+#define SYSTIMES 13
 #define SYSXPORT 14
 #define SYSNULL 15
 #define SYSREAD 16
@@ -333,6 +334,7 @@ int error(STRING);
 int setlist(REG ARGPTR, INT);
 int execexp(STRING, UFD);
 int prn(INT);
+int prl(L_INT);
 int assnum(STRING *, INT);
 int namscan(VOID (*)());
 int clrsig(INT);

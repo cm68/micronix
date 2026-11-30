@@ -11,6 +11,7 @@
 #include <sys/inode.h>
 #include <sys/proc.h>
 #include <sys/file.h>
+#include <sys/times.h>
 #include <errno.h>
 #include <sys/pic8259.h>
 extern UINT8 super(void);
@@ -104,6 +105,28 @@ stime()
     }
     ei();
     (*rtcwrite)(seconds);
+}
+
+/*
+ * Times system call
+ *
+ * The counters live in the caller's proc entry and are still zero
+ * because the kernel does not account CPU time yet; the simulator
+ * answers this call itself and fills the same structure with Z80 cycle
+ * counts.  See sys/times.h and libunix/times.2.
+ */
+void
+times(tp)
+    UINT8 *tp;
+{
+    struct tms t;
+
+    t.tms_utime = u.p->utime;
+    t.tms_stime = u.p->stime;
+    t.tms_cutime = u.p->cutime;
+    t.tms_cstime = u.p->cstime;
+    copyout((char *) &t, (char *) tp, sizeof t);
+    u.hl = 0;
 }
 
 /*

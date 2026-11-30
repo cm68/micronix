@@ -9,9 +9,11 @@
 
 #include	"defs.h"
 #include	"sym.h"
+#include	<sys/times.h>
 
 /* the library header costs c0 heap in a 64K process; name what this file calls */
 extern unsigned int alarm(unsigned int);
+int times(struct tms *);
 extern int chdir(char *);
 extern int close(int);
 extern int dup(int);
@@ -106,6 +108,16 @@ execute(argt, execflg, pf1, pf2)
 					FI
 					break;
 	
+				case SYSTIMES:
+					{
+					struct tms	t;
+
+					times(&t);
+					prl(t.tms_cutime); blank();
+					prl(t.tms_cstime); newline();
+					}
+					break;
+
 				case SYSEXIT:
 					exitsh(a1?stoi(a1):oldexit);
 	

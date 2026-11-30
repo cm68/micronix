@@ -54,6 +54,7 @@ extern struct buf *btop;
 extern UINT8 map0[];
 extern UINT8 lowbss[];           /* uhdr.s's _lowbss: the freed low memory */
 extern UINT8 nmtab;             /* uhdr.s's _nmtab: the published count */
+extern UINT8 procstride;        /* uhdr.s's _procstride: sizeof(struct proc) */
 extern UINT8 segmap[];          /* malloc.c */
 extern UINT16 nsegs;
 extern UINT16 lastseg;            /* uhdr.s's _lastseg: the allocator hint */
@@ -128,6 +129,7 @@ main()
     cus();                      /* custom hardware */
     zero(lowbss, 416);          /* clear the freed low-memory bss */
     nmtab = NMOUNT;             /* publish the mount table's size, 0x3ea */
+    procstride = sizeof(struct proc);  /* and the process table's, 0x3ec */
     enable();                   /* enable interrupts */
     plogo();
     pinit();                    /* plist, see below */

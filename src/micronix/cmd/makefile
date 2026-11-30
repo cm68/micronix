@@ -168,6 +168,7 @@ all:
 	cd tr ; make all
 	cd tee ; make all
 	cd test ; make all
+	cd time ; make all
 	cd translit ; make all
 	cd tree ; make all
 	cd true ; make all
@@ -312,6 +313,7 @@ install:
 	cd tr ; make install
 	cd tee ; make install
 	cd test ; make install
+	cd time ; make install
 	cd translit ; make install
 	cd tree ; make install
 	cd true ; make install
@@ -457,6 +459,7 @@ clean:
 	cd tr ; make clean
 	cd tee ; make clean
 	cd test ; make clean
+	cd time ; make clean
 	cd translit ; make clean
 	cd tree ; make clean
 	cd true ; make clean
@@ -602,6 +605,7 @@ clobber:
 	cd tr ; make clobber
 	cd tee ; make clobber
 	cd test ; make clobber
+	cd time ; make clobber
 	cd translit ; make clobber
 	cd tree ; make clobber
 	cd true ; make clobber
@@ -749,6 +753,7 @@ verify:
 	cd tr ; make verify
 	cd tee ; make verify
 	cd test ; make verify
+	cd time ; make verify
 	cd translit ; make verify
 	cd tree ; make verify
 	cd true ; make verify

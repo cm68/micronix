@@ -34,11 +34,11 @@ real NmSs
 user N sys N
 .sp
 where real is the wall clock in minutes and seconds from time(2), and
-user and sys are the cycle counts that times(2) returns, differenced
-across the child's run.  The simulator has no separate system-time
-clock, so sys is always 0.  On a kernel whose times(2) is still unimp
-the user and sys lines are omitted.  Command is looked up in ., /bin
-and /usr/bin, so time cc hello.c works without a path.
+user and sys are the counts that times(2) returns, differenced across
+the child's run.  Under the simulator the counts are Z80 cycles and
+sys is always 0.  The kernel's times(2) is a no-op that answers zero,
+so on the machine both figures are 0 for now.  Command is looked up in
+., /bin and /usr/bin, so time cc hello.c works without a path.
 .sp
 Time's own exit status is the command's, or 1 if the command could not
 be found or forked.

@@ -68,8 +68,10 @@ The calls themselves:
 
 The other entries are the 1.6 calls under their old numbers: `sleep`
 is called `snooze` here and `permission` is the same call as access.
-`times` (43), `profil` (44) and `ptrace` (26) remain unimplemented, as
-in 1.6.
+`times` (43) exists but answers four zero counters: the kernel does
+not account CPU time yet, while the simulator fills the same structure
+with cycle counts.  `profil` (44) and `ptrace` (26) remain
+unimplemented, as in 1.6.
 
 ## Increased caching
 

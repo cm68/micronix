@@ -157,6 +157,8 @@ int aflag = 0,                  /* show processes belonging to all ttys */
 int myterm = 0;                 /* device number of local tty */
 
 struct user u = { 0 };
+static struct proc *ptab;
+static UINT uoff;
 
 
 /* prototypes for functions defined below */
@@ -164,6 +166,7 @@ char * cpystr(char *, char *);
 int doflag(char *);
 int init(int, char **);
 int save(char *);
+int readtable(int);
 char * ttyname(int);
 main(ac, av)
     int ac;
@@ -195,29 +198,59 @@ init(ac, av)
         myterm = s.st_addr[0];
 }
 
+readtable(mem)
+    int mem;
+{
+    static struct proc *pt;
+    static UINT uo;
+    static UINT8 stride;
+    static int i, n;
+
+    if (seek(mem, 0x1003, 0) < 0 ||
+        read(mem, &pt, sizeof pt) != sizeof pt)
+        return (0);
+    if (seek(mem, PROCSIZE_ADDR, 0) < 0 ||
+        read(mem, &stride, 1) != 1 || stride == 0)
+        return (0);
+    if (seek(mem, 0x1007, 0) < 0 ||
+        read(mem, &uo, sizeof uo) != sizeof uo)
+        return (0);
+    uo &= 0x0fff;
+    if (stride == sizeof plist[0]) {
+        if (seek(mem, pt, 0) < 0 ||
+            read(mem, plist, sizeof plist) != sizeof plist)
+            return (0);
+    } else {
+        for (i = 0; i < NPROC; i++) {
+            n = sizeof plist[i];
+            if (n > stride)
+                n = stride;
+            if (seek(mem, (unsigned) pt + i * stride, 0) < 0 ||
+                read(mem, &plist[i], n) != n)
+                return (0);
+        }
+    }
+    for (i = 0; i < NPROC; i++) {
+        n = ((unsigned) plist[i].parent - (unsigned) pt) / stride;
+        if (n < 0 || n >= NPROC)
+            n = 0;
+        plist[i].parent = (struct proc *)
+            ((unsigned) pt + n * sizeof(struct proc));
+    }
+    ptab = pt;
+    uoff = uo;
+    return (1);
+}
+
 ps()
 {
     static int mem, addr;
-    static struct proc *p, *ptab;
-    static UINT uoff;           /* the u structure's offset in its page */
+    static struct proc *p;
     struct tty tty;
     char *tname;
 
-    if ((mem = open(MEMORY, O_RDONLY)) < 0 || seek(mem, 0x1003, 0) < 0      /* pointer
-                                                                             * to
-                                                                             * process
-                                                                             * table
-                                                                             */
-        || read(mem, &ptab, sizeof ptab) != sizeof ptab)
+    if ((mem = open(MEMORY, O_RDONLY)) < 0 || !readtable(mem))
         fail();
-
-    /* and the hook that says where u sits in the u page */
-    if (seek(mem, 0x1007, 0) < 0 || read(mem, &uoff, sizeof uoff) != sizeof uoff)
-        fail();
-    uoff &= 0x0fff;
-
-    seek(mem, ptab, 0);
-    read(mem, plist, sizeof plist);
 
     heading();
 

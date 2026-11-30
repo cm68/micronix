@@ -326,6 +326,9 @@ BUILTINS
                     positional parameters; with no arguments, list
                     the variables
      shift         drop the first positional parameter
+     times         print the user and system time of the shell's
+                   children from times(2): Z80 cycles under the
+                   simulator, and zero on the machine for now
      trap [cmd] [n ...]  run cmd when signal n is caught; trap n
                     alone resets it; a null cmd ignores it; trap
                     alone prints the traps
@@ -494,4 +497,5 @@ NOTES
 .br
 This is the Seventh Edition Bourne shell, built with the tree's
 compiler and library.  It has no shell functions and no aliases.  The
-times builtin is not here: the kernel has no times call to answer one.
+times builtin answers from times(2): real counts under the simulator,
+and zero on the machine until the kernel accounts CPU time.

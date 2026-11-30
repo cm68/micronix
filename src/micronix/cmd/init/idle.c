@@ -37,7 +37,8 @@
 extern int errno;
 
 struct proc plist[NPROC] = 0;	/* as ps declares it; the read fills it */
-static struct proc *ptab_base;	/* the physical base the table came from */
+static unsigned ptab_base;	/* the physical base the table came from */
+static int pstride;		/* the kernel's sizeof(struct proc) */
 
 /*
  * &((struct tty *)0)->rawque.  The struct has no padding - it is the
@@ -53,21 +54,38 @@ static struct proc *ptab_base;	/* the physical base the table came from */
 static int
 readtable()
 {
-	int mem;
+	int mem, i, n;
 	struct proc *ptab;
+	unsigned char stride;
 
 	mem = open("/dev/mem", O_RDONLY);
 	if (mem < 0)
 		return (0);
 	if (seek(mem, 0x1003, 0) < 0 ||
 	    read(mem, &ptab, sizeof ptab) != sizeof ptab ||
-	    seek(mem, ptab, 0) < 0 ||
-	    read(mem, plist, sizeof plist) != sizeof plist) {
+	    seek(mem, PROCSIZE_ADDR, 0) < 0 ||
+	    read(mem, &stride, 1) != 1 || stride == 0) {
 		close(mem);
 		return (0);
 	}
+	/*
+	 * Walk by the published stride; read only what this binary's
+	 * struct proc covers, so a longer table entry at the kernel's
+	 * tail is skipped rather than shifting every later slot.
+	 */
+	for (i = 0; i < NPROC; i++) {
+		n = sizeof plist[i];
+		if (n > stride)
+			n = stride;
+		if (seek(mem, (unsigned) ptab + i * stride, 0) < 0 ||
+		    read(mem, &plist[i], n) != n) {
+			close(mem);
+			return (0);
+		}
+	}
 	close(mem);
-	ptab_base = ptab;
+	ptab_base = (unsigned) ptab;
+	pstride = stride;
 	return (1);
 }
 
@@ -98,7 +116,7 @@ int shellpid;
 		flags |= 1;
 	for (i = 0; i < NPROC; i++)
 		if (i != shell && (plist[i].mode & ALIVE) &&
-		    plist[i].parent == ptab_base + shell) {
+		    (unsigned) plist[i].parent == ptab_base + shell * pstride) {
 			flags |= 2;
 			break;
 		}

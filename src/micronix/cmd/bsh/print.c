@@ -13,6 +13,7 @@
 extern int write(int, char *, int);
 
 CHAR		numbuf[6];
+CHAR		longbuf[12];
 
 
 /* printing and io conversion */
@@ -20,6 +21,7 @@ CHAR		numbuf[6];
 
 /* prototypes for functions defined below */
 int prn(INT);
+int prl(L_INT);
 INT length(STRING);
 int itos(int);
 newline()
@@ -55,19 +57,31 @@ VOID	prc(c)
 	FI
 }
 
-prt(t)
-	L_INT		t;
+/*
+ * Print a 32-bit count in decimal.  prn() is 16-bit, and the counters
+ * times(2) returns are 32-bit - they are Z80 cycle counts under the
+ * simulator, where they do not fit in an INT.
+ */
+prl(n)
+	L_INT		n;
 {
-	REG INT	hr, min, sec;
+	REG CHAR	*p;
+	REG L_INT	q;
 
-	t += 30; t /= 60;
-	sec=t%60; t /= 60;
-	min=t%60;
-	IF hr=t/60
-	THEN	prn(hr); prc('h');
+	p = &longbuf[11];
+	*p = 0;
+	q = n;
+	IF q<0
+	THEN	q = -q;
 	FI
-	prn(min); prc('m');
-	prn(sec); prc('s');
+	REP
+		*--p = q%10 + '0';
+		q /= 10;
+	PER q DONE
+	IF n<0
+	THEN	*--p = '-';
+	FI
+	prs(p);
 }
 
 prn(n)

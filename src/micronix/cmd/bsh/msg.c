@@ -135,6 +135,7 @@ struct sysnod commands[] = {
 		{"shift",	SYSSHFT},
 		{"exit",	SYSEXIT},
 		{"exec",	SYSEXEC},
+		{"times",	SYSTIMES},
 		{"umask",	SYSUMASK},
 		{"jobs",	SYSJOBS},
 		{"fg",		SYSFG},

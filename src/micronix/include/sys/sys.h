@@ -27,13 +27,15 @@ extern UINT16 cdevseg[NCDEV];	/* char major -> module segment, 0 = none */
 
 /*
  * Where the low page publishes its sizes (uhdr.s): a byte at each fixed
- * address, in the freed low memory.  nmtab is NMOUNT at boot and nbufs
- * is the buffer cache's header count, so a program reading /dev/mem -
- * kstat, df - does not have to be built with either size.  The
- * convention is the one the pointers at 0x1003 and 0x1005 use.
+ * address, in the freed low memory.  nmtab is NMOUNT at boot, nbufs is
+ * the buffer cache's header count, and procstride is sizeof(struct
+ * proc), so a program reading /dev/mem - kstat, df, ps, init - does not
+ * have to be built with any of them.  The convention is the one the
+ * pointers at 0x1003 and 0x1005 use.
  */
 #define NMTAB_ADDR	0x3ea
 #define NBUFS_ADDR	0x3eb
+#define PROCSIZE_ADDR	0x3ec
 #define NOPEN	16
 #define NSIG	16
 #define MINRUN	2               /* minimum run time before swapout */
