@@ -21,14 +21,30 @@
 #include <stdlib.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <errno.h>
 #include <sys/ptrace.h>
 #include <obj.h>
 #include "disz80.h"
 
 extern long seekraw(int, unsigned, int);
+extern int errno;
 
 static int pid;
 static int pfd = -1;
+
+static int
+nofacility(e)
+int e;
+{
+    return e == ENOENT || e == ENXIO || e == ENODEV || e == ENOTTY;
+}
+
+static void
+nodebug()
+{
+    fprintf(stderr, "debug: kernel built without debug facility\n");
+    exit(1);
+}
 
 /* ------------------------------------------------------------------ */
 /* symbols							      */
@@ -585,28 +601,43 @@ char **argv;
 
     pfd = open("/dev/proc", O_RDWR);
     if (pfd < 0) {
-	perror("debug: open /dev/proc");
+	int e = errno;
+
 	if (gen) {
 	    close(pp[1]);
 	    kill(pid, 9);
 	}
+	if (nofacility(e))
+	    nodebug();
+	errno = e;
+	perror("debug: open /dev/proc");
 	exit(1);
     }
     if (ioctl(pfd, PIOCATTACH, (char *)&pid) < 0) {
-	perror("debug: attach");
+	int e = errno;
+
 	close(pfd);
 	if (gen) {
 	    close(pp[1]);
 	    kill(pid, 9);
 	}
+	if (nofacility(e))
+	    nodebug();
+	errno = e;
+	perror("debug: attach");
 	exit(1);
     }
     if (gen) {
 	if (ioctl(pfd, PIOCEXEC, (char *)0) < 0) {
-	    perror("debug: exec trace");
+	    int e = errno;
+
 	    close(pfd);
 	    close(pp[1]);
 	    kill(pid, 9);
+	    if (nofacility(e))
+		nodebug();
+	    errno = e;
+	    perror("debug: exec trace");
 	    exit(1);
 	}
 	if (write(pp[1], "x", 1) != 1) {

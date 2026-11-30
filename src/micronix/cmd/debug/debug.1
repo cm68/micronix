@@ -62,7 +62,11 @@ main.
 The debugger sees the process's own 64K address space and the CPU
 registers.  It does not see the kernel, the u page, or another
 process's memory.  Attaching requires the same user id as the target,
-or the super-user.
+or the super-user.  If the kernel was built without the process-tracing
+facility, there is no usable
+.bd
+/dev/proc;
+debug says the kernel was built without the debug facility and exits.
 .sp 2
 .in -5
 .bd
