@@ -32,7 +32,7 @@
 
 #define	NFILES	1024
 FILE	*pwdf, *dirf;
-/* char	stdbuf[BUFSIZ]; */
+char	stdbuf[BUFSIZ];
 
 struct lbuf {
 	union {
@@ -124,7 +124,7 @@ char *argv[];
 	char *t;
 	int compar();
 
-	/* setbuf(stdout, stdbuf); */
+	setbuf(stdout, stdbuf);
 	time(&lb.lmtime);
 	year = lb.lmtime - 6L*30L*24L*60L*60L; /* 6 months ago */
 	if (--argc > 0 && *argv[1] == '-') {
