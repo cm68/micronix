@@ -29,6 +29,7 @@ extern UINT8 utrap;              /* time.c: this trap came from user mode */
 extern INT16 fork(void);
 extern void expand_bufs(void), swap();
 #ifdef PTRACE
+#include <sys/ptrace.h>
 extern INT16 ptrace_traced(struct proc *);
 extern void ptrace_halt(struct proc *), ptrace_step(struct proc *);
 #endif
@@ -247,16 +248,50 @@ trap()
 #ifdef PTRACE
         if (ptrace_traced(u.p)) {
             /*
-             * The halt at the system-call vector has already pushed the
-             * return address; do the call, then stop the tracee on the
-             * far side of it.  A halt anywhere else is a breakpoint and
-             * is reported as it stands.
+             * A halt is the system entry only at the RST 1 vector.
+             * "SYS n" is a one-byte RST 1 at X: it pushes X+1 and
+             * jumps to 0x0008, where the image has a HALT (exec writes
+             * it there).  The firmware has already saved the return
+             * address on the user stack and left pc at 9, one past
+             * that HALT, so the address of the saved pc - not the word
+             * on the stack - is the reliable test.  A HALT at any
+             * other address is a breakpoint: its pc is that address
+             * plus one, and nothing may be popped from the stack.
+             * Whatever the stack happens to hold - even a word that
+             * points at the HALT opcode, or at a byte pair that looks
+             * like a syscall descriptor - is not read to decide.  Only
+             * a HALT at the vector reaches the decoder, and that is a
+             * system entry by definition.
+             *
+             * A plain trace runs the call and stops on the far side,
+             * so the tracer sees a completed call.  A system-call
+             * trace stops first, at the entry, with the descriptor
+             * still in the image and the registers still the caller's;
+             * the post-next block below then runs the call and lets
+             * the process run on.
              */
-            if ((UINT16)u.pc == 9)
-                r_system();
-            ptrace_halt(u.p);
+            if ((UINT16)u.pc == 9) {
+                if (u.p->trace & TRACESYS) {
+                    u.p->tracestop = PSYS_ENTRY;
+                    ptrace_halt(u.p);
+                } else {
+                    r_system();
+                    ptrace_halt(u.p);
+                }
+            } else
+                ptrace_halt(u.p);
         } else
 #endif
+            /*
+             * Not traced: any halt is the system entry.  This is what
+             * lets upm work.  It cannot use RST 1 because CP/M owns
+             * page zero, so its stubs CALL its own HALT and put the
+             * call number in the byte after the CALL; the address that
+             * CALL pushed is the descriptor, and r_system pops and
+             * decodes exactly that.  The kernel needs no separate upm
+             * case here because it is not deciding between a call and
+             * a breakpoint at all.
+             */
             r_system();
     } else if ((cause & IOTRAP) == 0)
         send(u.p, SIGILL);
@@ -273,6 +308,22 @@ trap()
      */
     if (resched)
         next(0);
+
+#ifdef PTRACE
+    /*
+     * A system-call trace stopped at the entry above, before running
+     * the call.  We are back here because the tracer continued the
+     * process, so run the call now and let the process run on.  The
+     * stop reason is cleared first: exec and exit never return to this
+     * point, and a call that blocks gives the scheduler other reasons
+     * to switch away and back.  Nothing here decodes the call; the
+     * tracer read the descriptor and the registers at the stop.
+     */
+    if (u.p->tracestop == PSYS_ENTRY) {
+        u.p->tracestop = PSYS_NONE;
+        r_system();
+    }
+#endif
 
     /*
      * Process any waiting signal

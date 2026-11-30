@@ -26,6 +26,8 @@
 #define PT_DETACH	11	/* release it and continue */
 #define PT_GETREGS	12	/* read all the Z80 registers */
 #define PT_SETREGS	13	/* write all the Z80 registers */
+#define PT_RUN		14	/* continue without waiting */
+#define PT_WAIT		15	/* wait for any tracee; pid and stop reason */
 
 /*
  * /dev/proc
@@ -47,6 +49,21 @@
 #define PIOCCONT	0x5006
 #define PIOCKILL	0x5007
 #define PIOCEXEC	0x5008	/* stop after the next exec */
+#define PIOCSYSCALL	0x5009	/* ioctl(fd, ..., &int): stop at syscalls */
+#define PIOCSYSSTOP	0x500a	/* ioctl(fd, ..., &int): why the last stop */
+#define PIOCFORK	0x500b	/* ioctl(fd, ..., &int): children inherit */
+#define PIOCRUN		0x500c	/* continue this handle's target, do not wait */
+#define PIOCWAIT	0x500d	/* ioctl(fd, ..., &int pid): wait for any */
+
+/*
+ * What PIOCSYSSTOP answers, and what PIOCWAIT puts beside the pid.  A
+ * syscall trace stop is PSYS_ENTRY; any other live stop (an attach, an
+ * exec entry, a breakpoint) leaves tracestop clear.  PSYS_EXIT is only
+ * a wait event: the process left, so there is no state to read.
+ */
+#define PSYS_NONE	0
+#define PSYS_ENTRY	1	/* stopped before the syscall runs */
+#define PSYS_EXIT	2	/* left the trace; close the handle */
 
 /*
  * The register save area is the MPZ80 task frame: the primary bank,

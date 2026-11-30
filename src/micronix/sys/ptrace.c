@@ -185,11 +185,12 @@ xfer(p, addr, buf, n, write)
 }
 
 /*
- * Run the child and wait for the next stop or its death.  The tracer
- * sleeps here while the tracee runs.
+ * Start a traced child: give it the mask it had, clear the stop, and
+ * let the scheduler consider it.  No wait here, so a tracer with more
+ * than one child can run one and wait for any.
  */
-static INT16
-run_traced(p, step)
+static void
+run_one(p, step)
     struct proc *p;
     UINT8 step;
 {
@@ -207,7 +208,16 @@ run_traced(p, step)
     p->mode |= AWAKE;
     p->event = 0;
     run(p);
+}
 
+/*
+ * Wait for one named child to stop or die, and undo a step if that is
+ * how it stopped.  The tracer sleeps here while the tracee runs.
+ */
+static INT16
+wait_one(p)
+    struct proc *p;
+{
     while ((p->mode & ALIVE) &&
 	   !(p->trace & (TRACESTOP | TRACEEXIT)))
 	sleep((INT16)u.p, PRIWAIT);
@@ -226,6 +236,73 @@ run_traced(p, step)
 	return 0;
     }
     return 1;
+}
+
+/*
+ * Run the child and wait for the next stop or its death.
+ */
+static INT16
+run_traced(p, step)
+    struct proc *p;
+    UINT8 step;
+{
+    run_one(p, step);
+    return wait_one(p);
+}
+
+/*
+ * Wait for any process this tracer owns to stop or exit.  This is what
+ * makes -f possible: one tracer can hold the parent and every child
+ * it chose to follow, and it asks which one moved.  A process that
+ * exits is reported once and then drops out of the set; when none is
+ * left, ESRCH tells the tracer to stop waiting.
+ */
+static INT16
+wait_any(addr)
+    INT16 addr;
+{
+    struct proc *p;
+    INT16 pid;
+    int me;
+    int found;
+    int why;
+
+    me = (u.p - plist) + 1;
+    for (;;) {
+	found = 0;
+	for (p = plist; p < plist + NPROC; p++) {
+	    if (p->tracer != me)
+		continue;
+	    found = 1;
+	    if (p->trace & TRACEEXIT) {
+		p->trace &= ~TRACEEXIT;
+		p->tracer = 0;
+		pid = p->pid;
+		why = PSYS_EXIT;
+		if (copyout((char *) &pid, (char *) addr, 2) ||
+		    copyout((char *) &why, (char *) (addr + 2), 2)) {
+		    u.error = EIO;
+		    return 0;
+		}
+		return 1;
+	    }
+	    if (p->trace & TRACESTOP) {
+		pid = p->pid;
+		why = p->tracestop;
+		if (copyout((char *) &pid, (char *) addr, 2) ||
+		    copyout((char *) &why, (char *) (addr + 2), 2)) {
+		    u.error = EIO;
+		    return 0;
+		}
+		return 1;
+	    }
+	}
+	if (!found) {
+	    u.error = ESRCH;
+	    return 0;
+	}
+	sleep((INT16)u.p, PRIWAIT);
+    }
 }
 
 /*
@@ -263,11 +340,21 @@ ptrace_run()
 	    return 0;
 	}
 	if (p->task == 0 || !(p->mode & LOADED)) {
-	    u.error = EBUSY;
-	    return 0;
+	    /*
+	     * A fork child held for a tracing parent has no hardware
+	     * task yet - it has never been scheduled - but its image and
+	     * u page are complete, which is all the tracer needs to read
+	     * it.  Let that one through; the first PIOCRUN gives it a
+	     * task.
+	     */
+	    if (!(p->trace & TRACESTOP) || !(p->mode & LOADED)) {
+		u.error = EBUSY;
+		return 0;
+	    }
 	}
 	p->tracer = (u.p - plist) + 1;
 	p->trace = 0;
+	p->tracestop = 0;
 	p->mode |= TRACE;
 	p->tracemask = getmask(p);
 	if (jctl[s] & JOBSTOP)
@@ -308,6 +395,7 @@ ptrace_run()
 	if (req == PT_KILL) {
 	    p->trace &= ~(TRACESTEP | TRACESTOP);
 		    p->mode &= ~TRACE;
+	    p->tracestop = PSYS_NONE;
 	    setmask(p, p->tracemask);
 	    *(UINT8 *)STOPHOOK = 0;
 	    send(p, SIGKILL);
@@ -323,6 +411,24 @@ ptrace_run()
 	}
 	if (p->trace & TRACEJOB)
 	    jctl[s] |= JOBSTOP;
+	/*
+	 * Release any fork child that was held for this tracer but not
+	 * attached yet.  Otherwise a tracer that quits between the
+	 * parent's fork and the child's attach would leave the child
+	 * stopped forever.  Attached children have TRACE and their own
+	 * handles; they are detached through those.
+	 */
+	{
+	    struct proc *q;
+
+	    for (q = plist; q < plist + NPROC; q++)
+		if (q->parent == p && (q->trace & TRACESTOP) &&
+		    !(q->mode & TRACE)) {
+		    q->trace &= ~TRACESTOP;
+		    q->mode |= AWAKE;
+		    run(q);
+		}
+	}
 	p->trace = 0;
 	p->tracer = 0;
 	p->mode &= ~TRACE;
@@ -330,6 +436,20 @@ ptrace_run()
 	p->event = 0;
 	run(p);
 	u.hl = 0;
+	return 0;
+
+    case PT_RUN:
+	p = traced(pid);
+	if (p == 0 || !(p->trace & TRACESTOP)) {
+	    u.error = ESRCH;
+	    return 0;
+	}
+	run_one(p, 0);
+	u.hl = 0;
+	return 0;
+
+    case PT_WAIT:
+	wait_any(addr);
 	return 0;
 
     case PT_READ_I:

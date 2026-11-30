@@ -354,6 +354,15 @@ unsigned char memory[65536];
 static unsigned char *trace_step;
 static unsigned char *trace_stopped;
 static unsigned char *trace_exec;
+static unsigned char *trace_syscall;	/* per slot: stop at syscalls */
+static unsigned char *trace_sysstop;	/* per slot: the stop reason */
+static unsigned char *trace_fork;	/* per slot: hold fork children */
+static unsigned char *trace_attached;	/* per slot: a tracer holds it */
+static unsigned char *trace_event;	/* per slot: it has stopped */
+static unsigned char *trace_exit;	/* per slot: it has left */
+static unsigned short *trace_exitpid;	/* the pid for that event */
+static int trace_slot = -1;		/* this process's slot, cached */
+static int fork_follow;			/* a fork child is wanted by -f */
 
 void
 put_byte(unsigned short addr, unsigned char value)
@@ -2559,6 +2568,36 @@ tracecheck()
 }
 
 /*
+ * System-call tracing, the usersim model of the kernel's TRACESYS:
+ * the target stops itself at the entry of a call, before it runs.  The
+ * flag is per process slot, unlike trace_step, because the tracing
+ * program is a guest too and makes syscalls of its own while the
+ * target's flag is set; a single global would make the tracer stop
+ * itself.
+ */
+static int
+syscalltrace()
+{
+    if (trace_slot < 0)
+        trace_slot = procslot(selfgpid());
+    return trace_slot >= 0 && trace_syscall[trace_slot];
+}
+
+static void
+syscallstop(why)
+    int why;
+{
+    if (trace_slot < 0)
+        trace_slot = procslot(selfgpid());
+    if (trace_slot < 0)
+        return;
+    trace_sysstop[trace_slot] = why;
+    trace_event[trace_slot] = 1;
+    trace_stopped[0] = 1;
+    kill(getpid(), SIGSTOP);
+}
+
+/*
  * this is the actual micronix emulator that emulates all the system calls
  * of micronix. initially, it starts with exec of the named file, and then 
  * jumps to the emulation
@@ -3082,7 +3121,7 @@ allocinum(int ui)
 #define PTAB        0x2000          /* where the process table lives */
 #define TTY         0x2a00          /* the one tty struct we hand ps */
 #define NPROCSL     20              /* NPROC, as ps and the kernel read it */
-#define PROCSTRIDE  125             /* sizeof(struct proc), the fake table's */
+#define PROCSTRIDE  127             /* sizeof(struct proc), the fake table's */
 #define PROCSIZE_ADDR 0x3ec       /* where the kernel publishes it */
 
 /* mode bits, as ps tests them */
@@ -3193,15 +3232,44 @@ initmemdev()
         PROT_READ|PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0, 0);
     trace_exec = (unsigned char *)mmap((void *)NULL, TRACEN,
         PROT_READ|PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0, 0);
+    trace_syscall = (unsigned char *)mmap((void *)NULL, TRACEN,
+        PROT_READ|PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0, 0);
+    trace_sysstop = (unsigned char *)mmap((void *)NULL, TRACEN,
+        PROT_READ|PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0, 0);
+    trace_fork = (unsigned char *)mmap((void *)NULL, TRACEN,
+        PROT_READ|PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0, 0);
+    trace_attached = (unsigned char *)mmap((void *)NULL, TRACEN,
+        PROT_READ|PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0, 0);
+    trace_event = (unsigned char *)mmap((void *)NULL, TRACEN,
+        PROT_READ|PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0, 0);
+    trace_exit = (unsigned char *)mmap((void *)NULL, TRACEN,
+        PROT_READ|PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0, 0);
+    trace_exitpid = (unsigned short *)mmap((void *)NULL,
+        TRACEN * sizeof(unsigned short),
+        PROT_READ|PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, 0, 0);
     if (trace_step == (unsigned char *)-1 ||
         trace_stopped == (unsigned char *)-1 ||
-        trace_exec == (unsigned char *)-1) {
+        trace_exec == (unsigned char *)-1 ||
+        trace_syscall == (unsigned char *)-1 ||
+        trace_sysstop == (unsigned char *)-1 ||
+        trace_fork == (unsigned char *)-1 ||
+        trace_attached == (unsigned char *)-1 ||
+        trace_event == (unsigned char *)-1 ||
+        trace_exit == (unsigned char *)-1 ||
+        trace_exitpid == (unsigned short *)-1) {
         perror("trace maps");
         exit(2);
     }
     memset(trace_step, 0, TRACEN);
     memset(trace_stopped, 0, TRACEN);
     memset(trace_exec, 0, TRACEN);
+    memset(trace_syscall, 0, TRACEN);
+    memset(trace_sysstop, 0, TRACEN);
+    memset(trace_fork, 0, TRACEN);
+    memset(trace_attached, 0, TRACEN);
+    memset(trace_event, 0, TRACEN);
+    memset(trace_exit, 0, TRACEN);
+    memset(trace_exitpid, 0, TRACEN * sizeof(unsigned short));
     /*
      * The lock lives in memory other processes hold too, so it has to
      * be one they can use.
@@ -3423,11 +3491,20 @@ procfree(int gpid)
 
     pthread_mutex_lock(&memdev->mutex);
     if ((slot = procslot(gpid)) >= 0) {
+        if (trace_attached[slot]) {
+            trace_exit[slot] = 1;
+            trace_exitpid[slot] = gpid;
+        }
         memdev->slotpid[slot] = 0;
         memdev->parent[slot] = 0xffff;
         memdev->cmd[slot][0] = 0;
         memdev->utime[slot] = 0;
         memdev->cutime[slot] = 0;
+        trace_attached[slot] = 0;
+        trace_event[slot] = 0;
+        trace_syscall[slot] = 0;
+        trace_fork[slot] = 0;
+        trace_sysstop[slot] = 0;
         procrender(gpid);
     }
     pthread_mutex_unlock(&memdev->mutex);
@@ -3613,6 +3690,12 @@ procattach(gpid)
     if (kill(lpid, SIGSTOP) < 0)
         return -1;
     usleep(10000);              /* let the stop land before the first read */
+    {
+        int slot = procslot(gpid);
+
+        if (slot >= 0)
+            trace_attached[slot] = 1;
+    }
     return 0;
 }
 
@@ -3621,8 +3704,16 @@ procdetach(gpid)
     int gpid;
 {
     int lpid;
+    int slot;
 
-    if (gpid > 0 && (lpid = hostpid(gpid)) > 0)
+    if (gpid <= 0)
+        return;
+    if ((slot = procslot(gpid)) >= 0) {
+        trace_attached[slot] = 0;
+        trace_event[slot] = 0;
+        trace_exit[slot] = 0;
+    }
+    if ((lpid = hostpid(gpid)) > 0)
         kill(lpid, SIGCONT);
 }
 
@@ -3642,7 +3733,7 @@ proctrace(gpid, step)
         errno = ESRCH;
         return -1;
     }
-    wait = step || trace_exec[0];
+    wait = step || trace_exec[0] || trace_syscall[slot];
     trace_step[0] = step ? 1 : 0;
     trace_stopped[0] = 0;
     if (kill(lpid, SIGCONT) < 0)
@@ -3670,7 +3761,91 @@ proctrace(gpid, step)
                 return 0;
             }
         }
+        /*
+         * A target that exits without another stop is a zombie, not a
+         * live process: kill(pid, 0) still succeeds, so reap it here
+         * and answer ESRCH the way the kernel's TRACEEXIT does.  A
+         * target that is not our child is covered by the fixup branch
+         * above.
+         */
+        {
+            int st;
+            pid_t w = waitpid(lpid, &st, WNOHANG);
+
+            if (w == lpid) {
+                trace_stopped[0] = 0;
+                errno = ESRCH;
+                return -1;
+            }
+        }
         if (kill(lpid, 0) < 0) {
+            errno = ESRCH;
+            return -1;
+        }
+        usleep(1000);
+    }
+}
+
+/*
+ * Run one tracee without waiting.  A tracer following forks has
+ * several children and asks procwaitany which one moved.
+ */
+static int
+procrunsolo(gpid)
+    int gpid;
+{
+    int lpid;
+
+    if (gpid <= 0 || (lpid = hostpid(gpid)) < 0) {
+        errno = ESRCH;
+        return -1;
+    }
+    trace_stopped[0] = 0;
+    if (kill(lpid, SIGCONT) < 0)
+        return -1;
+    return 0;
+}
+
+/*
+ * Wait for any attached tracee to stop, and answer its guest pid and
+ * the stop reason.  A stop is the event syscallstop posted; a process
+ * that is attached and running is not one.  When no attached tracee
+ * remains, ESRCH tells the tracer it is done.
+ */
+static int
+procwaitany(addr)
+    int addr;
+{
+    int slot;
+    int any;
+
+    for (;;) {
+        any = 0;
+        /*
+         * A process that left is reported before anything still live:
+         * its slot may already be free, so the pid is parked in the
+         * exit array rather than read back from the table.
+         */
+        for (slot = 0; slot < NPROCSL; slot++) {
+            if (!trace_exit[slot])
+                continue;
+            put_word(addr, trace_exitpid[slot]);
+            put_word(addr + 2, PSYS_EXIT);
+            trace_exit[slot] = 0;
+            return 0;
+        }
+        for (slot = 0; slot < NPROCSL; slot++) {
+            if (!trace_attached[slot] || !memdev->slotpid[slot])
+                continue;
+            any = 1;
+            if (trace_event[slot]) {
+                trace_event[slot] = 0;
+                put_word(addr, memdev->slotpid[slot]);
+                put_word(addr + 2, trace_sysstop[slot]);
+                return 0;
+            }
+        }
+        if (!any) {
             errno = ESRCH;
             return -1;
         }
@@ -4302,6 +4477,39 @@ openmem(void)
 }
 
 /*
+ * Is the HALT that just executed a system call, or a breakpoint a
+ * tracer planted in the image?
+ *
+ * The system entry is not just any HALT: it is the one instruction at
+ * the RST 1 vector, address 8, which exec puts there for every image
+ * (exec.c writes HALT at rst1).  "SYS n" is a one-byte RST 1 at X: it
+ * pushes X+1 and jumps to 8, so the word on the stack names the call
+ * descriptor.  The kernel decides by pc and never by that word: the
+ * firmware leaves pc one past the HALT, at 9, and trap() answers
+ * u.pc == 9 for the vector and calls every other HALT a breakpoint.
+ * The z80 core here leaves pc at the HALT itself, so the test is
+ * pc == 8.
+ *
+ * upm is different but must not be mistaken for this.  CP/M owns page
+ * zero, so upm's stubs CALL its own HALT and the pushed address is the
+ * byte after the CALL.  Untraced, that still works: the kernel runs
+ * r_system() for any HALT and r_system pops whatever address the trap
+ * pushed.  But a traced upm halt has pc != 9, so the kernel calls it a
+ * breakpoint, exactly as it calls any other non-vector HALT one.  This
+ * model does the same.  The stack is therefore never consulted to
+ * decide what a stop is: a breakpoint HALT pushes nothing, so the word
+ * at the top of the stack may point at a HALT opcode or at anything
+ * else and is still irrelevant.  Only the pc is tested, and the address
+ * on the stack is read later, by the tracer, only for a stop the kernel
+ * already labelled PSYS_ENTRY.
+ */
+static int
+issyscallhalt()
+{
+    return z80_get_reg16(pc_reg) == 8;	/* the RST 1 vector */
+}
+
+/*
  * in any event, we need to adjust the return address on the stack to
  * to skip over the system call args. and return to after the syscall.
  */
@@ -4348,6 +4556,33 @@ SystemCall()
     struct syscall *sp;
     char name1[256];
     char name2[256];
+
+    /*
+     * A syscall trace stops at the entry: the return address is still
+     * on the stack and the registers are still the caller's, so the
+     * tracing program can read the descriptor and decode the call
+     * itself.  A HALT that is not a system call is a breakpoint the
+     * tracer planted, and the kernel's answer is a stop, not a call;
+     * do that instead of reading the stack as a descriptor.  After the
+     * tracer continues past a breakpoint, leave the halt state cleanly
+     * so the restored instruction runs from the pc it set.
+     */
+    if (!issyscallhalt()) {
+        if (syscalltrace()) {
+            syscallstop(PSYS_NONE);
+            /*
+             * Leave the halt state the way the unhalt hook does, but
+             * land on the pc the tracer set, not one past it: the
+             * hook clears the HALT pin on the next tick and bumps pc,
+             * so pre-decrement it here.  The tracer has put the
+             * original instruction back and pointed pc at it.
+             */
+            unhalt = 1;
+            z80_set_reg16(pc_reg, z80_get_reg16(pc_reg) - 1);
+            return;
+        }
+    } else if (syscalltrace())
+        syscallstop(PSYS_ENTRY);
 
     savemode = verbose;
 
@@ -4557,6 +4792,7 @@ SystemCall()
          * out from under a child that had not run yet.
          */
         holdfds();
+        fork_follow = trace_slot >= 0 && trace_fork[trace_slot];
         ret = fork();
         if (ret == 0xffff) {
             /*
@@ -4577,7 +4813,26 @@ SystemCall()
             push(pop() + 3);
         } else {
             mypid = getpid();
+            trace_slot = -1;	/* the parent's cached slot is not ours */
             set_alarm();
+            /*
+             * PR_SET_PTRACER is cleared in a fork child, and the guest
+             * exec is emulated in this same process rather than a real
+             * execve, so nothing else would set it again.  Without it
+             * a /dev/proc handle on a sibling - strace -p, debug -p -
+             * cannot read the target's registers or memory.
+             */
+#ifdef __linux__
+            prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY);
+#endif
+            /*
+             * A tracer following forks wants the child before it
+             * runs, so it can bind a handle and put back any
+             * breakpoint byte the fork copied.  Stop here; the
+             * tracer's attach and continue release it.
+             */
+            if (fork_follow)
+                kill(getpid(), SIGSTOP);
         }
         carry_clear();
         break;
@@ -6553,6 +6808,57 @@ SystemCall()
                 ret = 0;
                 carry_clear();
                 break;
+            case PIOCSYSCALL:
+            case PIOCSYSSTOP:
+            case PIOCFORK:
+                {
+                    int sslot = procslot(files[fd].procpid);
+
+                    if (!files[fd].procpid || sslot < 0) {
+                        ret = EBADF;
+                        carry_set();
+                        break;
+                    }
+                    if (arg1 == PIOCSYSCALL) {
+                        trace_syscall[sslot] = get_word(arg2) ? 1 : 0;
+                        if (!trace_syscall[sslot])
+                            trace_sysstop[sslot] = 0;
+                        ret = 0;
+                        carry_clear();
+                    } else if (arg1 == PIOCFORK) {
+                        trace_fork[sslot] = get_word(arg2) ? 1 : 0;
+                        ret = 0;
+                        carry_clear();
+                    } else {
+                        put_word(arg2, trace_sysstop[sslot]);
+                        ret = 0;
+                        carry_clear();
+                    }
+                }
+                break;
+            case PIOCRUN:
+                if (!files[fd].procpid) {
+                    ret = EBADF;
+                    carry_set();
+                    break;
+                }
+                if (procrunsolo(files[fd].procpid) < 0) {
+                    ret = errno;
+                    carry_set();
+                    break;
+                }
+                ret = 0;
+                carry_clear();
+                break;
+            case PIOCWAIT:
+                if (procwaitany(arg2) < 0) {
+                    ret = errno;
+                    carry_set();
+                    break;
+                }
+                ret = 0;
+                carry_clear();
+                break;
             case PIOCSTEP:
             case PIOCCONT:
                 if (!files[fd].procpid) {
@@ -6759,4 +7065,11 @@ SystemCall()
         message("code = %d\n", code);
         dumpcpu();
     }
+    /*
+     * The syscall has returned: pc is back on the caller's side and hl
+     * holds the result (and the carry the error).  There is no stop
+     * here.  A tracing program that wants the result sets a HALT
+     * breakpoint at the return address; the next HALT enters this
+     * function with pc != 8, and the top of the function stops there.
+     */
 }

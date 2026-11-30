@@ -112,10 +112,24 @@ extern INT16 ncalls;
 extern UINT8 valid(UINT16, UINT16);             /* sys/malloc.c: make the page grown */
 
 /*
- * Entry point for system calls. A typical call:
- * "rst1; func; arg0; arg1". At the rst1 location:
- * "hlt".
- * See trap() for the stack setup.
+ * Entry point for system calls.  A typical call is
+ *
+ *	rst	1		; one byte, at X
+ *	.db	func		; at X+1, the call number
+ *	.dw	arg0		; X+2
+ *	.dw	arg1		; X+4
+ *
+ * RST 1 is a one-byte subroutine call to 0x0008, which holds HALT.
+ * It pushes X+1, the address of the call number, so the word waiting
+ * on the user stack names the descriptor.  The firmware's HALT trap
+ * saves its own pc one past the HALT, at 9; trap() uses that saved pc,
+ * not the stack, to tell this halt from a breakpoint.
+ *
+ * upm reaches the same decoder differently.  CP/M owns page zero
+ * there, so a stub does "call unix" and `unix` is the HALT; the CALL
+ * pushes the address of the call-number byte after it.  The pop below
+ * is the same either way, which is why an untraced halt can be a call
+ * whether or not it was RST 1.
  */
 
 /* prototypes for functions defined below */
@@ -131,7 +145,7 @@ system()
     u.p->mode |= SYS;
     u.p->pri = PRISYS;
     /*
-     * The rst1 trap pushes its return address on the user stack, and
+     * The trap pushes its return address on the user stack, and
      * that push may be the first touch of a page that is still GROW.
      * The hardware writes it without a fault, so nothing has marked
      * the page FULL - and fork() copies only FULL pages, while the
@@ -143,7 +157,15 @@ system()
      * it to FULL, which is what the copy and the window want.
      */
     valid(u.sp, 2);
-    u.pc = getword(u.sp++);     /* return from rst1 */
+    /*
+     * Pop the pushed address.  For RST 1 it is X+1, the call-number
+     * byte; for upm's CALL it is the byte after the CALL.  Either way
+     * it points at the descriptor docall() reads.  trap() has already
+     * decided this really was a system entry (or we are untraced, in
+     * which case every halt is one); nothing here re-examines the
+     * stack to make that decision.
+     */
+    u.pc = getword(u.sp++);     /* return from the trap */
     enable();
     u.segflg = USEG;
     u.error = 0;

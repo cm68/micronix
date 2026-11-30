@@ -119,6 +119,7 @@ send(p, sig)
         jctl[p - plist] &= ~JOBSTOP;
 #ifdef PTRACE
         p->trace &= ~TRACESTOP;
+        p->tracestop = 0;	/* do not run a pending call on the way out */
 #endif
     }
     if (p->pri < SIGPRI && !(p->mode & AWAKE) && sig != SIGTINT)

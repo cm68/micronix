@@ -286,6 +286,84 @@ inspecting or including the files
 Succeeding in-line arguments, if any, are always 2-byte quantities.
 A "name" argument is always a pointer to a null-terminated string.
 
+.ce
+.bd
+How a System Call Reaches the Kernel
+.sp
+A
+.bd
+sys
+instruction is one byte, and it is the Z80's restart 1.  It is a
+subroutine call to address 0x0008, and it pushes the address of the
+byte that follows it - the call number and its inline arguments - on
+the user's stack.  Every image has a
+.bd
+halt
+at 0x0008; exec installs it, and the kernel installs the same byte
+before init runs.  A system call is therefore a call to 0x0008
+followed by a HALT.
+.sp
+The HALT is the system entry.  The firmware saves the halted pc, one
+past the HALT, at 9, and the kernel takes that saved pc - not the word
+on the stack - as its test for a system call.  Only after it has
+decided does it pop the pushed address and read the call number and
+inline arguments there.  A HALT at any other address saves a different
+pc, and for a process being traced that is a breakpoint, not a call.
+An untraced process is not asked to make the distinction: every HALT
+is taken as a system call.
+.sp
+The upm program reaches the same decoder by a different road.  CP/M
+owns page zero under upm, so its stubs cannot use restart 1.  Each stub
+does a
+.bd
+call
+to a shared
+.bd
+halt
+in upm's own image, and the call number and inline arguments follow
+the CALL.  The CALL pushes that address, so an untraced upm is a system
+call like any other: the kernel pops the address the CALL pushed and
+decodes what it finds there.  When upm is being traced, the kernel's
+test sees a HALT that is not at 0x0008 and calls it a breakpoint, so a
+tracer sees upm's calls as breakpoints rather than as entries.
+.sp
+A debugger or tracing program must not decide from the word on the
+stack whether it is looking at a call.  That word is a descriptor only
+after the kernel has said the stop is a system entry; at a breakpoint
+it is whatever the HALT did not push - usually the return address of
+the call that entered the current routine - and decoding it would turn
+an ordinary call into a phantom system call.  Use the kernel's answer
+(the saved pc of 9, or the stop reason a
+.bd
+/dev/proc
+handle reports) and read the stack only when that answer is a call.
+.sp
+The word on the stack cannot make a breakpoint look like a call.  The
+kernel does not read it to decide: a HALT that is not at the vector
+pushes nothing, so whatever happens to sit at the top of the user
+stack - even a word that points at a HALT opcode, or at a byte pair
+that looks like a descriptor - is never examined.  Only a HALT at the
+vector address itself reaches the decoder, and that is the system
+entry by definition.  A tracing program has the same answer available:
+it asks the kernel which stop this is and reads the stack only for the
+entry.  A HALT at address 8, the vector, is the one place where the
+two cases meet, and that address is reserved for the entry; a program
+that jumps there without restart 1 is deliberately entering the system
+call path, and the kernel has nothing else to distinguish.
+.sp
+The rule makes the tracing facility depend on location 8 being the
+system call vector.  For a process that is being traced, every HALT
+anywhere else is a breakpoint.  A program that reaches the kernel
+through a HALT of its own - upm's CP/M stubs are the one such case
+here - therefore cannot be syscall traced, and it cannot be usefully
+debugged through a system call either: continuing from the breakpoint
+does not run the call.  The same program runs correctly when it is not
+traced, because then every HALT is taken as a call.  This is a
+property of the trace path, not of upm or of the CP/M calls; a tracing
+or debugging facility that wants to follow such a program would have
+to be told its entry address rather than infer it from the stack.
+.sp
+
 Registers are preserved across system calls,
 except for the error flag and error number (see below),
 and for any return values (see the individual sections).

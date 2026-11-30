@@ -69,9 +69,17 @@ struct proc {
      * traced; these carry the rest.  They live here rather than in a
      * side table so there is no second array indexed by process slot.
      */
-    UINT8 trace;                  /* TRACESTOP, TRACESTEP, ... */
+    UINT16 trace;                 /* TRACESTOP, TRACESTEP, ... */
     UINT8 tracer;                 /* tracer slot + 1, 0 for none */
     UINT8 tracemask;              /* saved user mask while stepping */
+    /*
+     * Why a traced process is stopped right now, when the stop is a
+     * system-call one: PSYS_NONE or PSYS_ENTRY (sys/ptrace.h).  It is a
+     * byte of its own rather than more trace bits so that the stop
+     * reason can grow without spending the last TRACE bits, and it is
+     * what a syscall trace client reads through PIOCSYSSTOP.
+     */
+    UINT8 tracestop;
 } plist[];
 
 /*
@@ -83,6 +91,8 @@ struct proc {
 #define TRACELOCK	020
 #define TRACEJOB	040
 #define TRACEEXEC	0100	/* stop after the next exec */
+#define TRACESYS	0200	/* stop at every system call */
+#define TRACEFORK	0400	/* hold a fork child for the tracer */
 
 #define priority(p)	(*(UINT16 *)(&(p)->nice))
 

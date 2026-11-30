@@ -27,6 +27,7 @@ extern struct proc *procptr(INT16);
 extern void ptrace_call(INT16, INT16, INT16);
 extern UINT8 valid(UINT16, UINT16);
 extern INT16 copyin(char *, char *, int);
+extern INT16 copyout(char *, char *, int);
 extern void iomove(UINT8, UINT8 *, INT16);
 extern INT16 arg[];
 
@@ -283,6 +284,99 @@ procioctl(dev, cmd, ap)
 	    return;
 	p->trace |= TRACEEXEC;
 	u.error = 0;
+	return;
+
+    /*
+     * Turn the system-call stops on or off.  Enabling costs one stop
+     * at every call's entry, before the call runs; the driver never
+     * looks inside the call, so all the decoding stays in the tracing
+     * program.
+     */
+    case PIOCSYSCALL:
+	{
+	    INT16 on;
+
+	    if (!valid((UINT16) ap, 2))
+		return;
+	    if (copyin((char *) ap, (char *) &on, 2)) {
+		u.error = EIO;
+		return;
+	    }
+	    p = phtarget(h);
+	    if (p == 0)
+		return;
+	    if (on)
+		p->trace |= TRACESYS;
+	    else
+		p->trace &= ~TRACESYS;
+	    u.error = 0;
+	}
+	return;
+
+    case PIOCSYSSTOP:
+	{
+	    INT16 why;
+
+	    if (!valid((UINT16) ap, 2))
+		return;
+	    p = phtarget(h);
+	    if (p == 0)
+		return;
+	    why = p->tracestop;
+	    if (copyout((char *) &why, (char *) ap, 2)) {
+		u.error = EIO;
+		return;
+	    }
+	    u.error = 0;
+	}
+	return;
+
+    /*
+     * Follow forks: a child made by this process is held at birth so
+     * the tracer can bind a handle to it before it runs.  The tracer
+     * learns its pid from the fork return, which it already captures.
+     */
+    case PIOCFORK:
+	{
+	    INT16 on;
+
+	    if (!valid((UINT16) ap, 2))
+		return;
+	    if (copyin((char *) ap, (char *) &on, 2)) {
+		u.error = EIO;
+		return;
+	    }
+	    p = phtarget(h);
+	    if (p == 0)
+		return;
+	    if (on)
+		p->trace |= TRACEFORK;
+	    else
+		p->trace &= ~TRACEFORK;
+	    u.error = 0;
+	}
+	return;
+
+    /*
+     * Continue the handle's target without waiting, and wait for any
+     * process this tracer owns.  Together they let one tracer hold a
+     * whole tree of tracees; PIOCWAIT answers the pid and the stop
+     * reason of whichever one moved.
+     */
+    case PIOCRUN:
+	if (h->pid == 0) {
+	    u.error = EBADF;
+	    return;
+	}
+	u.error = 0;
+	proccall(PT_RUN, h->pid, 0);
+	return;
+
+    case PIOCWAIT:
+	if (!valid((UINT16) ap, 4))
+	    return;
+	u.error = 0;
+	proccall(PT_WAIT, 0, (INT16) ap);
 	return;
 
     case PIOCGETREGS:

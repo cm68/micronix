@@ -1,0 +1,185 @@
+.he "strace (1)                   11/30/26                   strace (1)"
+.fo "                               -#-"
+.in 5
+.rm 65
+.bd
+NAME
+.in +5
+.br
+.bd
+strace
+- trace the system calls of a process
+.sp 2
+.in -5
+.bd
+SYNTAX
+.in +5
+.br
+.bd
+strace [ -f ] [ -o file ] [ -v ] [ -n number ] -p pid
+.br
+strace [ -f ] [ -o file ] [ -v ] [ -n number ] program [ args ... ]
+.sp 2
+.in -5
+.bd
+DESCRIPTION
+.in +5
+.br
+.bd
+strace
+attaches to a process and prints every system call it makes, with
+the arguments and the returned value.  It can attach to a process
+named by pid, or start a program itself and attach to the child.
+It reaches the target through
+.bd
+/dev/proc,
+the process-handle device, and it uses only two stops: the entry of
+a system call and a breakpoint at the instruction after it.
+.sp
+At the entry stop the call has not run yet.  The registers are still
+the caller's and the system call's inline descriptor is still in the
+image, so this program reads the call number and arguments itself.
+It then writes a
+.bd
+halt
+instruction over the first byte after the descriptor and lets the
+target run.  When the call returns, the target reaches that halt,
+the kernel reports the breakpoint, and
+.bd
+strace
+reads the result from
+.bd
+hl
+and the error flag from
+.bd
+af.
+The byte is put back and the process is pointed at it again, so the
+instruction the breakpoint displaced runs normally.
+.sp
+With
+.bd
+-f
+a fork child is held at birth, attached, and traced too; every
+report is then prefixed with the pid it belongs to.  The child is
+given back the breakpoint byte it inherited from the parent before
+it runs.
+.sp
+The kernel is asked only for stops and memory.  It does no decoding
+of system calls, and a build without the process-tracing facility
+has no usable
+.bd
+/dev/proc:
+.bd
+strace
+says the kernel was built without the debug facility and exits.
+.sp 2
+.in -5
+.bd
+OPTION
+.in +5
+.br
+.in +10
+.ti -10
+-f		Follow forks.  A child is stopped at birth, bound to a
+		handle, and traced with the parent; its pid is put in
+		front of each report.
+.sp
+.ti -10
+-o file		Write the trace to file instead of standard error.  The
+		file is opened after the target is forked, so the target
+		does not inherit it.
+.sp
+.ti -10
+-v		Decode structures and vectors: the block written by
+		stat and fstat, the counters written by times, the
+		status returned by wait, and the argument and
+		environment vectors of exec and execve.
+.sp
+.ti -10
+-n number	Show at most number bytes of each read or write buffer,
+		after the call line.  The most shown is 128.  A write
+		is read at its result because the kernel does not
+		change it; a read is read for as many bytes as the call
+		returned.
+.sp
+.ti -10
+-p pid		Attach to an existing process.  The program form cannot
+		be combined with this one.
+.sp 2
+.in -5
+.bd
+EXAMPLE
+.in +5
+.br
+.nf
+     strace ls -l
+     strace -f sh -c 'make'
+     strace -v -n 32 -o /tmp/trace -p 12
+.fi
+.sp 2
+.in -5
+.bd
+NOTES
+.in +5
+.br
+A call that does not return has no result line.  When
+.bd
+exec
+replaces the image, or
+.bd
+exit
+ends the process, the next thing seen is the next call (or the end
+of the process), and the line for the call that left is printed with
+.bd
+= ?
+for its result.
+.sp
+The breakpoint is one byte in the target's own image, so a child
+made by
+.bd
+fork
+inherits it.  Without
+.bd
+-f
+a child that forks again could reach the planted byte; with
+.bd
+-f
+the child is held at birth and the byte is put back before it runs.
+The trace still does not follow a child that is not reported through
+the parent's fork return.
+.sp
+The trace depends on location 8 being the system call vector.  That
+is where
+.bd
+rst 1
+lands in every Micronix image, and the kernel uses the saved pc - one
+past the HALT, at 9 - to tell a call from a breakpoint.  Every other
+HALT in a traced process is assumed to be a breakpoint.  A process
+that reaches the kernel through a HALT somewhere else, as upm does
+for a CP/M program, therefore appears as a breakpoint and not as a
+call;
+.bd
+strace
+cannot trace it.  The same assumption means a breakpoint planted at
+address 8 would be indistinguishable from the vector, so no tracer
+should put one there.
+.sp
+Attaching requires the same user id as the target, or the
+super-user.  A process that has exited cannot be attached to, and a
+swapped-out process has no memory to read.
+.sp 2
+.in -5
+.bd
+FILES
+.in +5
+.br
+.nf
+/dev/proc	process-handle character device
+.fi
+.sp 2
+.in -5
+.bd
+SEE ALSO
+.in +5
+.br
+debug (1), ps (1)

@@ -79,9 +79,22 @@ ptrace_fork(p, c)
     c->trace = 0;
     c->tracer = 0;
     c->tracemask = 0;
+    c->tracestop = 0;
     c->mode &= ~TRACE;
     if (p->trace & TRACELOCK)
 	c->mode &= ~LOCKED;
+    /*
+     * A tracer following forks wants the child before it runs, so it
+     * can bind a handle and put back the breakpoint byte it is about
+     * to inherit.  Hold it here without TRACE yet: the child has no
+     * task and the tracer attaches to it the normal way, once the
+     * parent returns the pid.  The scheduler already skips TRACESTOP.
+     */
+    if (p->trace & TRACEFORK) {
+	c->trace |= TRACESTOP;
+	c->mode &= ~AWAKE;
+	c->event = (UINT16) c;
+    }
 }
 
 void

@@ -226,10 +226,68 @@ pipe, and waits for `PIOCCONT` to return at the entry stop.  The
 program file is the default symbol file, so the listing is ready at
 the first prompt.
 
+## Tracing system calls
+
+`PIOCSYSCALL` sets or clears `TRACESYS`.  With it set, `trap()` stops
+an attached process at the entry of each system call, before the call
+runs.  The stop is the existing `ptrace_halt` path, so the target is
+held exactly as a breakpoint holds it.  The tracer reads the call
+number and arguments from the target's image and registers itself.
+`PIOCSYSSTOP` says whether the current stop is such an entry
+(`PSYS_ENTRY`) or something else (`PSYS_NONE`).
+
+`trap()` decides what a HALT is by its saved pc, not by the stack.
+`SYS n` is a one-byte RST 1 at X: it pushes X+1 and jumps to 0x0008,
+where every image has a HALT.  The firmware saves pc one past that
+HALT, at 9; that is the system entry.  A HALT at any other address
+saves a different pc and is a breakpoint for a traced process.  Only
+after the pc test does `r_system()` pop the pushed address and decode
+the descriptor.  This is the rule a tracing program must follow too:
+the word on the stack is a descriptor only when the kernel has called
+the stop an entry.
+
+`PIOCFORK` sets `TRACEFORK`: a fork child is held at birth instead of
+being left to run, so the tracer can bind a handle to it before it
+inherits and executes anything.  `PIOCRUN` continues one tracee
+without waiting, and `PIOCWAIT` waits for any process the tracer owns,
+answering its pid and its stop reason.  Together they give `-f` one
+event stream for a whole tree.  A held child has no hardware task yet;
+`PT_ATTACH` accepts it, and the first `PIOCRUN` gives it one.
+Detaching the parent releases any child held for it that was never
+attached.  `fork` is also the one call whose return address is three
+bytes past the descriptor, because the child takes the stub's jump
+and the parent skips it; the tracer accounts for that when it plants
+the result breakpoint.
+
+`upm` reaches the same decoder by a different road.  CP/M owns page
+zero, so its stubs CALL a HALT in upm's own image and put the call
+number after the CALL.  An untraced upm works because every HALT is
+taken as a call; a traced upm's HALT has a pc other than 9, so the
+kernel calls it a breakpoint, not an entry.  The usersim model makes
+the same choice.  See `Intro.2` for the full statement.
+
+That rule makes the trace depend on address 8 being the vector.  It
+also means a traced upm cannot be debugged through its system calls:
+continuing from the classification stop does not run the call.  Both
+`Intro.2` and `strace(1)` say so.  A second registered vector per
+process would remove the limitation without a stack guess, but is not
+implemented.
+
+`cmd/strace` uses the entry stop for the call and arms a HALT
+breakpoint at the instruction after the descriptor for the return
+value.  It decodes the call and arguments itself; the kernel only
+stops and moves memory.  A call that does not return (exec, exit) has
+no breakpoint to hit, so its result is shown as unknown.  With `-f`
+it attaches each held child, puts back the breakpoint byte the child
+inherited, and prefixes every report with its pid.  `-o` sends the
+trace to a file, `-v` decodes stat, times, wait status and exec
+vectors, and `-n` shows read/write buffers.
+
 The per-process trace state is in `struct proc` (`trace`, `tracer`,
-`tracemask`); a handle stores the target slot and owner slot, and the
-trace functions work from the proc entry itself.  `cmd/debug/debug.c` opens one `/dev/proc` handle, attaches,
-then uses read/write and the `PIOC*` requests.
+`tracemask`, `tracestop`); a handle stores the target slot and owner
+slot, and the trace functions work from the proc entry itself.
+`cmd/debug/debug.c` opens one `/dev/proc` handle, attaches, then uses
+read/write and the `PIOC*` requests.
 
 The old `ptrace()` syscall is gone.  Syscall 26 is `unimp`, `ptrace.s`
 has been removed from libunix, and `sys/ptrace.h` is an ioctl/request
