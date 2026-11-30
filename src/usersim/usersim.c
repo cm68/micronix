@@ -3072,7 +3072,7 @@ allocinum(int ui)
 #define PTAB        0x2000          /* where the process table lives */
 #define TTY         0x2a00          /* the one tty struct we hand ps */
 #define NPROCSL     20              /* NPROC, as ps and the kernel read it */
-#define PROCSTRIDE  122             /* sizeof(struct proc), the fake table's */
+#define PROCSTRIDE  125             /* sizeof(struct proc), the fake table's */
 #define PROCSIZE_ADDR 0x3ec       /* where the kernel publishes it */
 
 /* mode bits, as ps tests them */

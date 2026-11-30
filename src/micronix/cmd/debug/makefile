@@ -14,7 +14,7 @@ BIN	= /bin
 MAN	= debug.1
 MANDIR	= /usr/man/man1
 PROG	= debug
-OBJS	= debug.o z80dis.o
+OBJS	= debug.o z80lib.o mnixlib.o
 
 all: $(PROG)
 
@@ -28,7 +28,7 @@ install: $(PROG)
 	cp $(MAN) $(MANDIR)/$(MAN)
 
 clean:
-	rm -f $(OBJS) *.nam *.tok *.x
+	rm -f $(OBJS) z80dis.o *.nam *.tok *.x
 
 clobber: clean
 	rm -f $(PROG)

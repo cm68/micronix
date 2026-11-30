@@ -16,7 +16,7 @@ SYNTAX
 .in +5
 .br
 .bd
-debug -p pid
+debug -p pid [ -s symbolfile ]
 .sp 2
 .in -5
 .bd
@@ -37,7 +37,11 @@ stop/step state are all operations on that handle.
 Attaching stops the target.  The memory and register commands examine
 it while it is stopped.  The trace command runs it one instruction at
 a time, and continue lets it run until it stops or exits.  Quitting
-detaches and lets it run again.
+detaches and lets it run again.  With
+.bd
+-s
+the listing command resolves addresses through a symbol file and prints
+names instead of bare numbers.
 .sp
 The debugger sees the process's own 64K address space and the CPU
 registers.  It does not see the kernel, the u page, or another
@@ -53,6 +57,13 @@ OPTION
 .ti -10
 -p pid		The process to attach to.  There is no default and no
 		way to start a new process from debug.
+.sp
+.ti -10
+-s symbolfile	Add symbols to the disassembly listing.  The file may be
+		a Whitesmiths object or executable with a symbol table,
+		or a text symbol file in the form written by nm and the
+		kernel's .sym files.  Addresses with an exact symbol
+		are printed by name.
 .sp 2
 .in -5
 .bd
@@ -101,7 +112,7 @@ EXAMPLE
 .in +5
 .br
 .nf
-     debug -p 12
+     debug -p 12 -s /bin/prog
      debug> d 1400,32
      debug> l 0147,3
      debug> r pc
@@ -138,6 +149,19 @@ FILES
 .nf
 /dev/proc	process-handle character device
 .fi
+.sp
+A symbol file is read by
+.bd
+-s;
+it is not otherwise opened by debug.  A Whitesmiths object's text and
+data sizes locate its symbol table, and the table's defined symbols are
+the ones added.  A text file accepts either
+.bd
+value name
+or
+.bd
+type name 0xvalue
+lines; blank lines and lines beginning with # are ignored.
 .sp 2
 .in -5
 .bd

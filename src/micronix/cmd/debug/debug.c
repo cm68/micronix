@@ -1,7 +1,7 @@
 /*
  * debug - a small /dev/proc debugger
  *
- * debug -p pid
+ * debug -p pid [-s symbolfile]
  *
  * Commands:
  *	d <addr>[,count]	dump memory, 16 bytes and ascii per line
@@ -21,12 +21,131 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/ptrace.h>
+#include <obj.h>
+#include "disz80.h"
 
 extern long seekraw(int, unsigned, int);
-extern int disasm(long, int, char *);
 
 static int pid;
 static int pfd = -1;
+
+/* ------------------------------------------------------------------ */
+/* symbols							      */
+/* ------------------------------------------------------------------ */
+
+struct sym {
+    char name[16];
+    unsigned short value;
+    struct sym *next;
+};
+
+static struct sym *syms;
+
+static void
+add_sym(name, value)
+char *name;
+unsigned short value;
+{
+    struct sym *s;
+
+    if ((s = malloc(sizeof(*s))) == 0)
+	return;
+    strncpy(s->name, name, 15);
+    s->name[15] = 0;
+    s->value = value;
+    s->next = syms;
+    syms = s;
+}
+
+char *
+get_symname(value)
+unsigned short value;
+{
+    struct sym *s;
+
+    for (s = syms; s; s = s->next)
+	if (s->value == value)
+	    return s->name;
+    return 0;
+}
+
+unsigned int
+get_reloc(addr)
+unsigned short addr;
+{
+    return 0;
+}
+
+int fmt_indir_sc = 1;
+
+static int
+load_symtext(name)
+char *name;
+{
+    FILE *f;
+    char line[120];
+    char a[24], b[24];
+    unsigned v;
+    int n = 0;
+
+    if ((f = fopen(name, "r")) == 0)
+	return -1;
+    while (fgets(line, sizeof line, f)) {
+	if (line[0] == '#')
+	    continue;
+	if (sscanf(line, "%s %s 0x%x", a, b, &v) == 3) {
+	    add_sym(b, (unsigned short)v);
+	    n++;
+	} else if (sscanf(line, "%x %s", &v, a) == 2) {
+	    add_sym(a, (unsigned short)v);
+	    n++;
+	}
+    }
+    fclose(f);
+    return n;
+}
+
+static int
+load_syms(name)
+char *name;
+{
+    FILE *f;
+    struct obj h;
+    unsigned char flag;
+    unsigned short value;
+    char nm[16];
+    int symlen, n, i;
+
+    if ((f = fopen(name, "rb")) == 0)
+	return -1;
+    if (fread(&h, 1, sizeof h, f) != sizeof h || h.ident != OBJECT) {
+	fclose(f);
+	return load_symtext(name);
+    }
+    if (h.table == 0) {
+	fclose(f);
+	return 0;
+    }
+    symlen = (h.conf & CONF_SYMASK) * 2 + 1;
+    if (fseek(f, 16L + h.text + h.data, 0) < 0) {
+	fclose(f);
+	return -1;
+    }
+    n = 0;
+    for (i = 0; i < h.table / (symlen + 3); i++) {
+	if (fread(&value, 1, 2, f) != 2 ||
+	    fread(&flag, 1, 1, f) != 1 ||
+	    fread(nm, 1, symlen, f) != symlen)
+	    break;
+	nm[symlen] = 0;
+	if (flag & SF_DEF) {
+	    add_sym(nm, value);
+	    n++;
+	}
+    }
+    fclose(f);
+    return n;
+}
 
 /* ------------------------------------------------------------------ */
 /* numbers and names						      */
@@ -119,6 +238,16 @@ unsigned short a;
     return (a & 1) ? ((w >> 8) & 0xff) : (w & 0xff);
 }
 
+unsigned char
+dis_byte(a)
+unsigned short a;
+{
+    int c;
+
+    c = db_byte(a);
+    return (c < 0) ? 0xff : (unsigned char)c;
+}
+
 static int
 printable(c)
 int c;
@@ -169,7 +298,7 @@ unsigned count;
 	    printf("debug: cannot read %04x\n", addr);
 	    return;
 	}
-	len = disasm((long)addr, (int)addr, buf);
+	len = format_instr(addr, buf);
 	printf("%04x: ", addr);
 	for (i = 0; i < len; i++) {
 	    c = db_byte((addr + i) & 0xffff);
@@ -334,7 +463,7 @@ unsigned short a;
     char buf[80];
     int len, i, b;
 
-    len = disasm((long)a, (int)a, buf);
+    len = format_instr(a, buf);
     printf("%04x: ", a);
     for (i = 0; i < len; i++) {
 	b = db_byte((a + i) & 0xffff);
@@ -389,7 +518,7 @@ cont()
 static void
 usage()
 {
-    fprintf(stderr, "usage: debug -p pid\n");
+    fprintf(stderr, "usage: debug -p pid [-s symbolfile]\n");
     exit(1);
 }
 
@@ -399,13 +528,25 @@ int argc;
 char **argv;
 {
     char line[128], *p, cmd;
+    char *symfile = 0;
     unsigned addr, count;
+    int i;
 
-    if (argc != 3 || strcmp(argv[1], "-p") != 0)
-	usage();
-    pid = atoi(argv[2]);
+    pid = 0;
+    for (i = 1; i < argc; i++) {
+	if (!strcmp(argv[i], "-p") && i + 1 < argc)
+	    pid = atoi(argv[++i]);
+	else if (!strcmp(argv[i], "-s") && i + 1 < argc)
+	    symfile = argv[++i];
+	else
+	    usage();
+    }
     if (pid <= 0)
 	usage();
+    if (symfile && load_syms(symfile) < 0) {
+	perror("debug: symbols");
+	exit(1);
+    }
 
     pfd = open("/dev/proc", O_RDWR);
     if (pfd < 0) {

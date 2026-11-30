@@ -11,6 +11,7 @@
 #include <stdio.h>
 
 extern int db_byte(unsigned short);
+extern char *get_symname(unsigned short);
 
 char *r8[] = { "b", "c", "d", "e", "h", "l", "(hl)", "a" };
 char *r16[] = { "bc", "de", "hl", "sp" };
@@ -25,6 +26,12 @@ fmt_addr(buf, val)
 char *buf;
 unsigned short val;
 {
+    char *s;
+
+    if ((s = get_symname(val)) != 0) {
+        sprintf(buf, "%s", s);
+        return;
+    }
     if ((val >> 12) >= 10)
         sprintf(buf, "0%04xh", val);
     else
