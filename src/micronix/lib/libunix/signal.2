@@ -56,7 +56,7 @@ There are 15 signals:
 3    quit (caused by typing control \) *
 4    illegal instruction *
 5    -- (trace trap)
-6    background (caused by typing control b)
+6    job-control notification (^Z)
 7    record available at terminal **
 8    -- (floating point exception)
 9    kill (cannot be caught or ignored)
@@ -82,11 +82,12 @@ Signals marked "--" are not currently sent by the system.
 (The Unix V6 descriptions are given).
 
 A "func" of 0 tells the system to institute the default
-action for the given signal. For all signals but 6 and 7,
-this means process termination on receipt of the signal.
-For signal 6, the default action is to put the process
-into the "background" (all further signals, except 9, will be
-ignored, and reads on a terminal will return eof).
+action for the given signal.  For all signals but 7, this means
+process termination on receipt of the signal.  Signal 6 is the
+job-control notification the tty driver sends the shell when the
+foreground is taken back (^Z); the tty only sends it to a shell that
+has installed a handler.  The old ^B background action is gone;
+background jobs are handled by the shell's job-control facility.
 For signal 7, the default action is to ignore the signal.
 .bp
 If "func" is 1, the signal will be ignored.

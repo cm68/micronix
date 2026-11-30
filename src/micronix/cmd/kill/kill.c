@@ -51,8 +51,9 @@
  * <sys/signal.h> is here - the table that is really raised, and the one
  * ed and tar read for the same reason.  Note that the C library's
  * <signal.h> still carries the two CP/M names for 6 and 7, IOT and EMT,
- * which this kernel does not raise: 6 is the terminal's ^B and 7 its
- * "input record available", and they are listed under those names.
+ * which this kernel does not raise: 6 is the terminal's job-control
+ * notification (once ^B) and 7 its "input record available", and they
+ * are listed under those names.
  *
  * vim: tabstop=8 shiftwidth=8 noexpandtab:
  */
@@ -82,7 +83,7 @@ struct	sig sigs[NSIG] = {
 	{ "QUIT", "quit" },
 	{ "ILL",  "illegal instruction" },
 	{ "TRAP", "trace trap" },
-	{ "BACK", "control-B typed" },
+	{ "BACK", "job-control notification (^Z)" },
 	{ "TINT", "tty input record available" },
 	{ "FPE",  "floating point exception" },
 	{ "KILL", "kill (cannot be caught or ignored)" },

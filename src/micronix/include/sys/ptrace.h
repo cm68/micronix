@@ -1,19 +1,18 @@
 /*
- * ptrace(2) - process tracing
+ * process tracing requests
  *
  * sys/ptrace.h
  *
- * The request numbers are the ones the V7 debuggers use; ATTACH and
- * DETACH are the additions this system needs because a debugger is
- * started with a pid rather than by forking the victim.  GETREGS and
- * SETREGS carry one struct regs in the tracer's address space, named by
- * the addr argument.
+ * There is no ptrace system call.  /dev/proc is the interface: an open
+ * file is a handle, PIOC* names the operation, and lseek/read/write move
+ * process memory.  The PT_* numbers below are the internal request codes
+ * the resident core hands to the ptrace service module; they remain
+ * here because the cdev and the register structure share them.
  */
 
 #ifndef _PTRACE_
 #define _PTRACE_
 
-#define PT_TRACE_ME	0	/* child declares that it is traced */
 #define PT_READ_I	1	/* read a word in the child's text */
 #define PT_READ_D	2	/* read a word in the child's data */
 #define PT_READ_U	3	/* read a word in the child's user area */

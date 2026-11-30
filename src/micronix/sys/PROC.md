@@ -85,7 +85,7 @@ cannot reach a module without an `ovlcmap`/`ovlcall` detour.  The cdev
 itself is `proc.mod` (`sys/proc.c` and `sys/prochdr.c`), so its handle
 table and the memory-copy work cost no resident bytes.  Its ioctl
 handler reaches the request handlers in the separate ptrace service
-module through the resident `ptrace()` wrapper.
+module through the resident `ptrace_call()` wrapper.
 
 The cdev module is linked at `OVLBASE` with char major `PROC_MAJOR`.
 `ciosw[]` points at the ordinary `ovlc` trampolines; `ovlplace()`
@@ -206,22 +206,14 @@ The operation set maps directly:
 | `PT_READ_U`, `PT_WRITE_U` | `PIOCREADU`, `PIOCWRITEU`, or drop if no caller needs them |
 | `PT_TRACE_ME` | the same attach, or a parent-only convenience |
 
-The `tstate[]`, `tracer[]`, `tmask[]` and `tjob[]` side tables remain; a
-handle stores the target slot and owner slot and the trace functions
-still key on the slot.  `cmd/debug/debug.c` now opens one `/dev/proc`
-handle, attaches, then uses read/write and the `PIOC*` requests.  The
-old `ptrace()` syscall remains only as a compatibility wrapper.
+The resident trace state (`tstate[]`, `tracer[]`) remains; a handle
+stores the target slot and owner slot, and the trace functions still key
+on the slot.  `cmd/debug/debug.c` opens one `/dev/proc` handle, attaches,
+then uses read/write and the `PIOC*` requests.
 
-Compatibility options:
-
-- keep syscall 26 as a shim over the same core for a transition, and mark
-  it deprecated;
-- or remove it once every image has been rebuilt, making `sys/ptrace.h`
-  an ioctl header and `libunix/ptrace.s` unnecessary.  Removing it is an
-  ABI break for any old binary, including an installed `/bin/debug`.
-
-The syscall table already has room (`syssw[]` in `sys/consts.c`), so
-keeping a shim costs little and gives a migration path.
+The old `ptrace()` syscall is gone.  Syscall 26 is `unimp`, `ptrace.s`
+has been removed from libunix, and `sys/ptrace.h` is an ioctl/request
+header rather than a syscall interface.
 
 ## Rejected: the `/proc/<pid>` namespace
 
@@ -253,8 +245,8 @@ The interface is:
 - `close()` detaches and frees the handle;
 - the handle table is in the cdev module page, beside no resident state;
   the trace hooks in `trap.c`, `fork.c` and `exit.c` remain resident;
-- the old `ptrace` syscall can remain as a shim during migration and be
-  removed after the images and `cmd/debug` have been rebuilt.
+- the old `ptrace` syscall is removed; `/dev/proc` is the only
+  interface.
 
 This keeps the target identity in the open file, survives proc-table slot
 reuse, and adds no resident code beyond the trace hooks that were already
@@ -265,7 +257,7 @@ there.
 1. `include/sys/ptrace.h`: `PROC_MAJOR` and the `PIOC*` commands.
 2. `sys/proc.c`, `sys/prochdr.c`: the cdev module, its 32-entry handle
    table, memory copy and ioctl dispatcher.
-3. `sys/ptrace_core.c`: the resident `ptrace()` wrapper now carries the
+3. `sys/ptrace_core.c`: the resident `ptrace_call()` wrapper now carries the
    request, pid and address so a cdev call needs no direct `arg[]` use.
 4. `sys/consts.c`: the `ovlc` row for major 7.
 5. `sys/GNUmakefile`: `proc` in `MODS`, `proc.c`/`prochdr.c` in `CSRCS`.
@@ -322,8 +314,8 @@ read, write, `PIOCGETREGS`, detach and close under usersim (`PASS`).
 `cmd/debug` has been moved onto `/dev/proc`.  A wrapper that forks a
 target and then execs the debugger was driven through `d`, `l`, `r`,
 `t 2` and `c`; the dump, disassembly, register display, two single steps
-and continue all produced the expected output.  The usersim ptrace model
-remains for old clients.
+and continue all produced the expected output.  The usersim ptrace
+syscall model is gone; only the `/dev/proc` model remains.
 
 That is still a simulator model: it tests the userland cdev protocol
 and the shape of the kernel interface, not `sys/proc.c` itself.  To
@@ -345,7 +337,7 @@ it is not part of this implementation.
 - `include/sys/proc.h` — `mem[17]`, `task`, `pid`, `uid`, mode bits.
 - `include/sys/ptrace.h` — `PROC_MAJOR`, `PIOC*`, `struct regs`.
 - `sys/proc.c`, `sys/prochdr.c` — the `/dev/proc` cdev module.
-- `sys/ptrace_core.c` — resident trace state and the `ptrace()` wrapper.
+- `sys/ptrace_core.c` — resident trace state and the `ptrace_call()` wrapper.
 - `sys/ptrace.c` — attach, stop, run, registers, `xfer`.
 - `sys/malloc.c` — `mfree`, `taskload`, `newmap`.
 - `sys/open.c`, `sys/cio.c`, `sys/rdwri.c` — clone `u.fdev`, device

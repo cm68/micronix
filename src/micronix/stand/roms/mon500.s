@@ -326,6 +326,19 @@ map:	ds	200h			;Task Memory map image
 
 ;****************************************************************
 ;*								*
+;* Stop hook.  When this byte is nonzero, a STOP trap in a user	*
+;* task goes to the supervisor instead of the monitor.  The	*
+;* kernel sets it while it is single-stepping a traced process	*
+;* (RUN ENBL low).  It lives in the tail of the map image, after	*
+;* the kernel's nmtab/nbufs/procstride bytes, which the monitor	*
+;* does not use after the maps are initialized.			*
+;*								*
+;****************************************************************
+
+stophook equ	map + 1edh		;03edh, see sys/trap.c
+
+;****************************************************************
+;*								*
 ;* Decision One local I/O map, the following registers are	*
 ;* memory mapped into task 0, and are always visible to task	*
 ;* zero only.							*
@@ -442,6 +455,7 @@ setup:	ld	a,06h		;debug bar: checking the ram
 	xor	a
 	ld	(mapram + 2),a		;a window for DMA device commands
 	ld	(ersav),a		;null the error save byte
+	ld	(stophook),a		;STOP stays with the monitor
 	ld	a,hstrap		;initialize the mask register
 	ld	(mask),a		; -to trap on halts and stops
 	ld	(cmask),a
@@ -1100,6 +1114,9 @@ alltrp:	ex 	Af,Af'			;save user's auxiliary registers
 	ld	a,(stats)
 	bit	4,a
 	jr	nz,gosupr		;go to super unless it was a stop trap 
+	ld	a,(stophook)
+	or	a
+	jr	nz,gosupr		;the kernel is stepping: STOP goes there
 
 gowhat:	xor 	a
 	ld	(ctask),a

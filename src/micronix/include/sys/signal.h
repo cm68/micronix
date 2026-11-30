@@ -13,7 +13,7 @@
 #define	SIGQUIT		3
 #define	SIGILL		4
 #define	SIGTRAP		5
-#define	SIGBACK		6       /* control - b typed */
+#define	SIGBACK		6       /* job-control notification (^Z) */
 #define	SIGTINT		7       /* tty input record available */
 #define	SIGFPE		8       /* floating point exception */
 #define	SIGKILL		9

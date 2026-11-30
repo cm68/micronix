@@ -424,18 +424,6 @@ ptrace_run()
 	u.hl = 0;
 	return 0;
 
-    case PT_TRACE_ME:
-	if (u.p->parent == 0) {
-	    u.error = EPERM;
-	    return 0;
-	}
-	s = u.p - plist;
-	tracer[s] = (u.p->parent - plist) + 1;
-	tstate[s] = 0;
-	p->mode |= TRACE;
-	tmask[s] = getmask(u.p);
-	u.hl = 0;
-	return 0;
     }
 
     u.error = EINVAL;

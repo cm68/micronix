@@ -17,9 +17,6 @@ struct syscall
 };
 
 extern void indir(), exit(), r_fork(), read(), write(), open(), r_close(), wait(), link(), unlink(), exec(), execve(), chdir(), r_time(), mknod(), chmod(), chown(), brake(), stat(), r_seek(), getpid(), mount(), umount(), setuid(), getuid(), stime(), times(), unimp(), alarm(), fstat(), r_ftruncate(), pause(), badcall(), s_stty(), s_gtty(), r_ioctl(), permission(), nice(), snooze(), sync(), reboot(), kill(), dup(), dup2(), r_pipe(), signal(), jobctl(), select();
-#ifdef PTRACE
-extern void ptrace();
-#endif
 extern void creat();
 
 /*
@@ -55,11 +52,7 @@ struct syscall syssw[] = {
     0, &setuid,                 /* 23 */
     0, &getuid,                 /* 24 */
     0, &stime,                  /* 25 */
-#ifdef PTRACE
-    8, &ptrace,                 /* 26 ptrace(request, pid, addr, data) */
-#else
-    6, &unimp,                  /* 26 ptrace */
-#endif
+    6, &unimp,                  /* 26 ptrace removed; /dev/proc is the interface */
     0, &alarm,                  /* 27 */
     2, &fstat,                  /* 28 */
     0, &pause,                  /* 29 */

@@ -65,7 +65,7 @@ SIGNALS
 .br
  5  TRAP  trace trap
 .br
- 6  BACK  control-B typed
+ 6  BACK  job-control notification (^Z)
 .br
  7  TINT  tty input record available
 .br
@@ -87,7 +87,10 @@ SIGNALS
 .sp
 The two names that are not the familiar ones are the kernel's: 6 and 7
 are the signals the terminal driver raises, and this system has no IOT
-or EMT for them to mean.
+or EMT for them to mean.  Signal 6 is the job-control notification the
+terminal driver sends the shell when it takes back the foreground
+(^Z).  The old ^B background control is gone; background jobs are
+handled by the shell's job-control facility.
 .sp 2
 .in -5
 .bd

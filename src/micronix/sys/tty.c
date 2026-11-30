@@ -415,10 +415,10 @@ ttyin(c, tty)
         switch (c) {
 
             /*
-             * case BACKGRND:
-             * killall(tty, SIGBACK);
-             * ustart(tty);
-             * return;
+             * ^B was the old "background the job" control.  It is
+             * gone: background jobs are the shell's job-control
+             * facility, and ^Z below notifies the shell, which sets
+             * JOBSTOP, JOBCONT and JOBTTYOUT.
              */
 
         case SUSP:

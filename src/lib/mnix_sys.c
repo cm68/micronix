@@ -48,7 +48,7 @@ struct syscall syscalls[] = {
 /* 23  */	{1, "setuid", 0 },
 /* 24  */	{1, "getuid", 0 },
 /* 25  */	{1, "stime", 0 },
-/* 26  */	{9, "ptrace", SF_ARG1|SF_ARG2|SF_ARG3|SF_ARG4 },/* req pid addr data */
+/* 26  */	{0, "unimp", 0 },                  /* ptrace removed */
 /* 27  */	{1, "alarm", SF_FD },
 /* 28  */	{3, "fstat", SF_FD|SF_ARG1 },
 /* 29  */	{1, "pause", 0 },

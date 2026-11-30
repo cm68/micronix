@@ -123,11 +123,14 @@ In cooked mode the following are recognised:
 ^D  end-of-file, alone on a line
 ^\  quit signal to the tty's processes
 DEL interrupt signal to the same
-^B  background signal to the same
+^Z  suspend the foreground job (job control)
 ESC freeze output from this tty
 ^S  same as ESC
 .in -4
 .fi
+.sp
+The old ^B background character is gone; background jobs are handled
+by the shell's job-control facility (^Z and JOBSTOP/JOBTTYOUT).
 .sp
 Even in raw mode the other mode bits still apply.  With
 cr->lf mapping, input crs become lfs and output crs or lfs

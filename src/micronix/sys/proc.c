@@ -23,7 +23,7 @@
 #include "ptrace_priv.h"
 
 extern struct proc *procptr(INT16);
-extern void ptrace(INT16, INT16, INT16);
+extern void ptrace_call(INT16, INT16, INT16);
 extern UINT8 valid(UINT16, UINT16);
 extern INT16 copyin(char *, char *, int);
 extern void iomove(UINT8, UINT8 *, INT16);
@@ -36,7 +36,7 @@ proccall(req, pid, addr)
     arg[0] = req;
     arg[1] = pid;
     arg[2] = addr;
-    ptrace(req, pid, addr);
+    ptrace_call(req, pid, addr);
 }
 
 #define NPHANDLE	32

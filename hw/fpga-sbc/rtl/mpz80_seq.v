@@ -87,6 +87,7 @@ module mpz80_seq (
     localparam MASK_STOP = 0,
                MASK_AUX  = 1,
                MASK_TINT = 2,
+               MASK_STEP = 3,
                MASK_HALT = 4,
                MASK_SINT = 5,
                MASK_IO   = 6,
@@ -136,6 +137,8 @@ module mpz80_seq (
     reg       trap_win_r;       // 0 = idle, 1 = trap window running
     reg       rom_half;         // 0 = lower 1K, 1 = upper 1K
     reg       trap_arm;         // a trap is armed, window not started
+    reg       step_arm;         // single-step armed on entry to a task
+    reg       step_seen;        // the user instruction to step has begun
     reg       prefix;
     reg       m1_d;
     reg       memread_d;
@@ -197,6 +200,18 @@ module mpz80_seq (
     wire int_trap   = int_req && !supervisor && maskreg[MASK_TINT];
 
     // ---------------------------------------------------------------
+    // single step: RUN ENBL low (mask bit 3) runs one instruction in the
+    // task, then traps to task 0 with a STOP trap.  A prefix M1 is part
+    // of the instruction that follows it, so a boundary is an M1 fetch
+    // whose previous M1 was not a prefix.
+    // ---------------------------------------------------------------
+    wire       instr_boundary = m1_fetch_p && !prefix;
+    wire       step_en        = !supervisor && !maskreg[MASK_STEP];
+    wire       step_start     = step_arm && step_seen && step_en &&
+                                instr_boundary && (delay == 4'd0) &&
+                                !delay_final && !trap_arm && !trap_win_r;
+
+    // ---------------------------------------------------------------
     // local page decode and data
     // ---------------------------------------------------------------
     wire [2:0] lsel = a[11:9];
@@ -220,7 +235,8 @@ module mpz80_seq (
     // ---------------------------------------------------------------
     // trap window address and start
     // ---------------------------------------------------------------
-    wire start_window = trap_arm && m1_fetch_p && (delay == 4'd0) && (trap_win_r == 1'b0);
+    wire start_window = (trap_arm && m1_fetch_p && (delay == 4'd0) &&
+                         (trap_win_r == 1'b0)) || step_start;
     wire [3:0] wcount = start_window ? 4'd15 : trapcount;
     wire [9:0] woff   = 10'h3F0 + {6'b0, (4'hF - wcount)};
     wire [10:0] trap_rom_addr = {rom_half, woff};
@@ -324,6 +340,8 @@ module mpz80_seq (
             trap_win_r  <= 1'b0;
             rom_half    <= 1'b0;
             trap_arm<= 1'b1;         // reset window starts on the first read
+            step_arm    <= 1'b0;
+            step_seen   <= 1'b0;
             prefix      <= 1'b0;
             m1_d        <= 1'b0;
             memread_d   <= 1'b0;
@@ -404,12 +422,33 @@ module mpz80_seq (
                 end
             end
 
+            // entering a task with RUN ENBL low arms one instruction.
+            // If the countdown's final M1 is the user's first fetch, that
+            // instruction is already the one to step; otherwise the first
+            // user-mode boundary after the supervisor's return stub is.
+            if (delay_final) begin
+                step_arm  <= (next_taskreg[3:0] != 4'd0) &&
+                             !maskreg[MASK_STEP];
+                step_seen <= (next_taskreg[3:0] != 4'd0) &&
+                             !maskreg[MASK_STEP] && (a[15:12] != 4'h0);
+            end else if (instr_boundary && (delay == 4'd0) &&
+                         !trap_win_r && !trap_arm && step_arm &&
+                         step_en && !step_seen) begin
+                step_seen <= 1'b1;
+            end
+
             // trap window: the first read is the M1 that starts it
             if (start_window) begin
                 trap_win_r   <= 1'b1;
                 trapcount    <= 4'd14;
                 trap_arm <= 1'b0;
-                if (trapstat == TS_FAULT)
+                if (step_start) begin
+                    taskreg  <= 8'h00;
+                    rom_half <= 1'b1;
+                    trapstat <= TS_STOP_RD;
+                    step_arm <= 1'b0;
+                    step_seen <= 1'b0;
+                end else if (trapstat == TS_FAULT)
                     trapreg <= fault_trapreg;
             end else if ((trap_win_r == 1'b1) && memread_p) begin
                 if (trapcount == 4'd1) begin
@@ -418,6 +457,12 @@ module mpz80_seq (
                 end else begin
                     trapcount <= trapcount - 4'd1;
                 end
+            end
+
+            // a raised RUN bit or task 0 itself cancels any armed step
+            if (supervisor || maskreg[MASK_STEP]) begin
+                step_arm  <= 1'b0;
+                step_seen <= 1'b0;
             end
 
             // trap-address shift: current page then previous page;

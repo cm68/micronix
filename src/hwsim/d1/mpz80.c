@@ -108,12 +108,15 @@ static int nfloor;
 static void sp_check(vaddr sp);
 #endif
 
+static void step_check(word pc);
+
 void
 z80_run()
 {
 	do {
 		z80_exec(&z80, 1);
 	} while (!z80_opdone(&z80));
+	step_check(z80_get_reg16(pc_reg));
 #ifndef NODEBUG
 	if (nfloor)
 		sp_check(z80_get_reg16(sp_reg));
@@ -182,6 +185,26 @@ static byte super_flag;
 static paddr segbase;
 static byte *maptab;
 
+byte maskreg;
+#define MASK    0x403       // mask register
+#define     MASK_STOP   0x01
+#define     MASK_AUX    0x02        
+#define     MASK_TINT   0x04
+#define     MASK_STEP   0x08
+
+/*
+ * The mask register's RUN bit is the hardware single-step control:
+ * high lets the task run, low lets it execute one instruction and then
+ * traps back to task 0 with a STOP trap.  The monitor's 'u' command
+ * does exactly this (and 0f6h, clearing STOP ENBL and RUN ENBL).
+ *
+ * A switch into a stepped task arms one step.  The first user-mode
+ * instruction boundary after the switch is the start of the instruction
+ * to step; the next one is where the STOP trap is taken.
+ */
+static byte step_arm;               /* a stepped task has just been entered */
+static byte step_seen;              /* the instruction to step has begun */
+
 static void
 set_taskreg(byte t)
 {
@@ -189,14 +212,32 @@ set_taskreg(byte t)
     super_flag = (t & 0xf) == 0;
     segbase = (paddr)(t & 0xf0) << 16;
     maptab = &maps[(t & 0xf) << 5];
+    step_arm = 0;
+    step_seen = 0;
 }
 
-byte maskreg;
-#define MASK    0x403       // mask register
-#define     MASK_STOP   0x01
-#define     MASK_AUX    0x02        
-#define     MASK_TINT   0x04
-#define     MASK_STEP   0x08
+/*
+ * The final M1 of the task-switch countdown decides where the switch
+ * happened.  If it fetched the monitor's low-memory trampoline, the
+ * user instruction to step has not begun yet; if it fetched a user
+ * page, that instruction is the one being stepped.
+ */
+static void
+step_enter(byte t, word fetchaddr)
+{
+    step_arm = 0;
+    step_seen = 0;
+    if ((t & 0xf) != 0 && !(maskreg & MASK_STEP)) {
+        step_arm = 1;
+        /*
+         * Low memory is the monitor's return trampoline (the jp at
+         * 'user'); a final M1 there is not the instruction to step.
+         * A final M1 in the user's own pages is.
+         */
+        step_seen = (fetchaddr >= 0x1000);
+    }
+}
+
 #define     MASK_HALT   0x10
 #define     MASK_SINT   0x20
 #define     MASK_IO     0x40
@@ -706,8 +747,8 @@ static byte delay;
  */
 static byte local;
 
-void
-trap(byte trapbits, word from)
+static void
+trap_at(byte trapbits, word from, int advance)
 {
     /*
      * `from` is the address of the trapping instruction, passed by the
@@ -738,6 +779,8 @@ trap(byte trapbits, word from)
             why = "interrupt";
         } else if (!(trapbits & ST_HALT)) {
             why = "halt";
+        } else if (!(trapbits & ST_STOP)) {
+            why = "stop";
         } else {
             why = "reset";
         }
@@ -783,11 +826,19 @@ trap(byte trapbits, word from)
      * happened to have at the user's pc - here d2, a jp into unmapped
      * space, and from there a nop slide, a wrecked stack and a reboot.
      */
-    trapaddr = from;
-    if (trapbits & ST_INT) {            // a halt or a reset, not an interrupt
-        trapaddr++;
-    }
+    trapaddr = from + advance;
     trapstat = trapbits;
+}
+
+void
+trap(byte trapbits, word from)
+{
+    /*
+     * The plus one belongs to the halt and to the reset, not to anything
+     * taken between instructions (an interrupt, a single step, a memory
+     * fault).  The caller's trap bits say which this is.
+     */
+    trap_at(trapbits, from, (trapbits & ST_INT) ? 1 : 0);
 }
 
 /*
@@ -833,17 +884,56 @@ static int int_pending_trap;
 static int mem_pending_fault;
 static byte fault_trapreg;      /* trap-address latched at the faulting reference */
 
+/*
+ * The RUN bit (mask bit 3) is the MPZ80's single-step control.  When it
+ * is low the task executes one instruction and traps back to task 0 with
+ * a STOP trap (status 2Fh; the monitor's 'u' command tests bit 4).  It is
+ * a trap between instructions, so trapaddr is the next pc with no +1.
+ */
+#define STEPTRAP (ST_RESET & ~ST_STOP & ~ST_READ)
+
+static int step_pending_trap;
+static word step_trap_pc;
+
+/*
+ * Called at every instruction boundary.  step_enter() has already
+ * noticed the RUN bit on entry to a task.  The first user-mode boundary
+ * is the start of the instruction to step; the next one is where the
+ * STOP trap is taken.  Supervisor boundaries in between are ignored.
+ */
+static void
+step_check(word pc)
+{
+    if (!step_arm)
+        return;
+    if (super_flag || (maskreg & MASK_STEP)) {
+        step_arm = step_seen = 0;
+        return;
+    }
+    if (step_seen) {
+        step_arm = step_seen = 0;
+        step_trap_pc = pc;
+        step_pending_trap = 1;
+    } else {
+        step_seen = 1;
+    }
+}
+
 void
 take_pending_trap()
 {
     if (mem_pending_fault) {
         mem_pending_fault = 0;
+        step_pending_trap = 0;          /* the fault happened first */
         trapreg = fault_trapreg;        /* the shift register kept shifting since the fault */
         trap((ST_RESET & ~ST_INT) | ST_R10, z80_get_reg16(pc_reg));
-    }
-    if (int_pending_trap) {
+    } else if (int_pending_trap) {
         int_pending_trap = 0;
+        step_pending_trap = 0;          /* the interrupt is taken first */
         trap(ST_RESET & ~ST_INT, z80_get_reg16(pc_reg));
+    } else if (step_pending_trap) {
+        step_pending_trap = 0;
+        trap_at(STEPTRAP, step_trap_pc, 0);
     }
 }
 
@@ -877,8 +967,9 @@ unsigned long long batch_stop;
 static int
 batch_trap(uint16_t pc, int ticks, uint64_t pins, void *user_data)
 {
-    (void)pc; (void)ticks; (void)pins; (void)user_data;
-    if (mem_pending_fault || int_pending_trap)
+    (void)ticks; (void)pins; (void)user_data;
+    step_check((word)pc);
+    if (mem_pending_fault || int_pending_trap || step_pending_trap)
         return 1;                       /* a trap must be taken before the next instruction */
     return sim_cycles >= batch_stop;
 }
@@ -1159,6 +1250,7 @@ get_byte(vaddr addr)
         if (delay == 0) {
             trace(trace_mpz80, "switching taskreg to %02x\n", next_taskreg);
             set_taskreg(next_taskreg);
+            step_enter(next_taskreg, orig);
             interrupt_check();          // this may cause an interrupt
         }
     }

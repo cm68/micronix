@@ -111,12 +111,16 @@ are recognized:
 ^D  end-of-file (when typed alone on a line)
 ^\  send a quit signal to this tty's processes
 DEL send an interrupt signal to same
-^B  send a background signal to same
+^Z  suspend the foreground job (job control)
 ESC freeze the output from this tty
 ^S  same as ESC
 .in -4
 
 .fi
+The old ^B background character is gone; background jobs are handled
+by the shell's job-control facility (^Z and the JOBSTOP/JOBTTYOUT
+controls).
+.sp
 Note that even while the tty is in raw mode,
 the other modes still have an effect.
 

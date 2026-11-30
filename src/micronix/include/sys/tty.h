@@ -17,7 +17,7 @@
 /*
  * Special characters
  */
-#define BACKGRND 02             /* cntrl-b background signal */
+#define BACKGRND 02             /* obsolete ^B; job control is JOBSTOP/JOBTTYOUT */
 #define EOT	004             /* End Of Transmission (cntrl D) */
 #define XON	021             /* sent to input devices to restart input */
 #define XOFF	023             /* sent by printers to hold up output */

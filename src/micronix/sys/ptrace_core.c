@@ -113,11 +113,11 @@ ptrace_exit(p)
 }
 
 /*
- * The syscall entry.  Everything that needs the kernel's own address
- * space is in the module; this only maps it and calls it.
+ * The cdev entry.  Everything that needs the kernel's own address space
+ * is in the module; this only maps it and calls it.
  */
 void
-ptrace(req, pid, addr)
+ptrace_call(req, pid, addr)
     INT16 req;
     INT16 pid;
     INT16 addr;
