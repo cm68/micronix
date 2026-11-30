@@ -22,24 +22,28 @@
 all:
 	cd libunix ; make all
 	cd libc ; make all
+	cd libfloat ; make all
 	cd libutil ; make all
 	cd libccc ; make all
 
 install:
 	cd libunix ; make install
 	cd libc ; make install
+	cd libfloat ; make install
 	cd libutil ; make install
 	cd libccc ; make install
 
 clean:
 	cd libunix ; make clean
 	cd libc ; make clean
+	cd libfloat ; make clean
 	cd libutil ; make clean
 	cd libccc ; make clean
 
 clobber:
 	cd libunix ; make clobber
 	cd libc ; make clobber
+	cd libfloat ; make clobber
 	cd libutil ; make clobber
 	cd libccc ; make clobber
 

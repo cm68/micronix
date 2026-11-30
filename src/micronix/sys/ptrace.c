@@ -42,8 +42,6 @@ extern INT16 arg[];
 #define MASK_STOP	0x01
 #define MASK_STEP	0x08
 
-static UINT8 tmask[NPROC];
-
 static UINT16
 uoffset()
 {
@@ -86,7 +84,7 @@ traced(pid)
     if (p == 0 || p == u.p)
 	return 0;
     s = p - plist;
-    if (!(p->mode & TRACE) || tracer[s] != (u.p - plist) + 1)
+    if (!(p->mode & TRACE) || p->tracer != (u.p - plist) + 1)
 	return 0;
     return p;
 }
@@ -194,38 +192,34 @@ run_traced(p, step)
     struct proc *p;
     UINT8 step;
 {
-    int s;
-
-    s = p - plist;
-    tmask[s] = getmask(p);
+    p->tracemask = getmask(p);
     if (step) {
-	setmask(p, tmask[s] & ~(MASK_STEP | MASK_STOP));
-	tstate[s] |= TRACESTEP;
+	setmask(p, p->tracemask & ~(MASK_STEP | MASK_STOP));
+	p->trace |= TRACESTEP;
 	*(UINT8 *)STOPHOOK = 1;
     } else {
-	setmask(p, tmask[s]);
-	tstate[s] &= ~TRACESTEP;
+	setmask(p, p->tracemask);
+	p->trace &= ~TRACESTEP;
 	*(UINT8 *)STOPHOOK = 0;
     }
-    tstate[s] &= ~TRACESTOP;
-    jctl[s] &= ~JOBTRACE;
+    p->trace &= ~TRACESTOP;
     p->mode |= AWAKE;
     p->event = 0;
     run(p);
 
     while ((p->mode & ALIVE) &&
-	   !(tstate[s] & (TRACESTOP | TRACEEXIT)))
+	   !(p->trace & (TRACESTOP | TRACEEXIT)))
 	sleep((INT16)u.p, PRIWAIT);
 
-    if ((tstate[s] & TRACESTEP) && (p->mode & ALIVE)) {
-	setmask(p, tmask[s]);
+    if ((p->trace & TRACESTEP) && (p->mode & ALIVE)) {
+	setmask(p, p->tracemask);
 	*(UINT8 *)STOPHOOK = 0;
-	tstate[s] &= ~TRACESTEP;
+	p->trace &= ~TRACESTEP;
     }
 
-    if (!(p->mode & ALIVE) || (tstate[s] & TRACEEXIT)) {
-	tstate[s] = 0;
-	tracer[s] = 0;
+    if (!(p->mode & ALIVE) || (p->trace & TRACEEXIT)) {
+	p->trace = 0;
+	p->tracer = 0;
 	p->mode &= ~TRACE;
 	u.error = ESRCH;
 	return 0;
@@ -271,16 +265,16 @@ ptrace_run()
 	    u.error = EBUSY;
 	    return 0;
 	}
-	tracer[s] = (u.p - plist) + 1;
-	tstate[s] = 0;
+	p->tracer = (u.p - plist) + 1;
+	p->trace = 0;
 	p->mode |= TRACE;
-	tmask[s] = getmask(p);
+	p->tracemask = getmask(p);
 	if (jctl[s] & JOBSTOP)
-	    tstate[s] |= TRACEJOB;
+	    p->trace |= TRACEJOB;
 	jctl[s] &= ~JOBSTOP;
 	if (!(p->mode & LOCKED)) {
 	    p->mode |= LOCKED;
-	    tstate[s] |= TRACELOCK;
+	    p->trace |= TRACELOCK;
 	}
 	ptrace_stop(p, SIGTRAP);
 	u.hl = 0;
@@ -297,41 +291,39 @@ ptrace_run()
 	}
 	s = p - plist;
 	if (req == PT_STEP) {
-	    if (tstate[s] & TRACESTOP)
+	    if (p->trace & TRACESTOP)
 		run_traced(p, 1);
 	    else
 		u.error = EINVAL;
 	    return 0;
 	}
 	if (req == PT_CONTINUE) {
-	    if (tstate[s] & TRACESTOP)
+	    if (p->trace & TRACESTOP)
 		run_traced(p, 0);
 	    else
 		u.error = EINVAL;
 	    return 0;
 	}
 	if (req == PT_KILL) {
-	    tstate[s] &= ~(TRACESTEP | TRACESTOP);
-	    jctl[s] &= ~JOBTRACE;
-	    p->mode &= ~TRACE;
-	    setmask(p, tmask[s]);
+	    p->trace &= ~(TRACESTEP | TRACESTOP);
+		    p->mode &= ~TRACE;
+	    setmask(p, p->tracemask);
 	    *(UINT8 *)STOPHOOK = 0;
 	    send(p, SIGKILL);
 	    u.hl = 0;
 	    return 0;
 	}
-	tstate[s] &= ~(TRACESTEP | TRACESTOP);
-	jctl[s] &= ~JOBTRACE;
-	setmask(p, tmask[s]);
+	p->trace &= ~(TRACESTEP | TRACESTOP);
+	setmask(p, p->tracemask);
 	*(UINT8 *)STOPHOOK = 0;
-	if (tstate[s] & TRACELOCK) {
+	if (p->trace & TRACELOCK) {
 	    p->mode &= ~LOCKED;
-	    tstate[s] &= ~TRACELOCK;
+	    p->trace &= ~TRACELOCK;
 	}
-	if (tstate[s] & TRACEJOB)
+	if (p->trace & TRACEJOB)
 	    jctl[s] |= JOBSTOP;
-	tstate[s] = 0;
-	tracer[s] = 0;
+	p->trace = 0;
+	p->tracer = 0;
 	p->mode &= ~TRACE;
 	p->mode |= AWAKE;
 	p->event = 0;
@@ -342,7 +334,7 @@ ptrace_run()
     case PT_READ_I:
     case PT_READ_D:
 	p = traced(pid);
-	if (p == 0 || !(tstate[p - plist] & TRACESTOP)) {
+	if (p == 0 || !(p->trace & TRACESTOP)) {
 	    u.error = ESRCH;
 	    return 0;
 	}
@@ -356,7 +348,7 @@ ptrace_run()
     case PT_WRITE_I:
     case PT_WRITE_D:
 	p = traced(pid);
-	if (p == 0 || !(tstate[p - plist] & TRACESTOP)) {
+	if (p == 0 || !(p->trace & TRACESTOP)) {
 	    u.error = ESRCH;
 	    return 0;
 	}
@@ -373,7 +365,7 @@ ptrace_run()
     case PT_READ_U:
     case PT_WRITE_U:
 	p = traced(pid);
-	if (p == 0 || !(tstate[p - plist] & TRACESTOP)) {
+	if (p == 0 || !(p->trace & TRACESTOP)) {
 	    u.error = ESRCH;
 	    return 0;
 	}
@@ -398,7 +390,7 @@ ptrace_run()
 
     case PT_GETREGS:
 	p = traced(pid);
-	if (p == 0 || !(tstate[p - plist] & TRACESTOP)) {
+	if (p == 0 || !(p->trace & TRACESTOP)) {
 	    u.error = ESRCH;
 	    return 0;
 	}
@@ -412,7 +404,7 @@ ptrace_run()
 
     case PT_SETREGS:
 	p = traced(pid);
-	if (p == 0 || !(tstate[p - plist] & TRACESTOP)) {
+	if (p == 0 || !(p->trace & TRACESTOP)) {
 	    u.error = ESRCH;
 	    return 0;
 	}

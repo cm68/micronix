@@ -39,6 +39,7 @@ typedef unsigned int   k32;
 #define K_NPROC 20
 #define K_NINODE 50
 #define K_NMTAB 0x3ea		/* low memory: byte, the guest's NMOUNT (uhdr.s) */
+#define PROCSIZE_ADDR 0x3ec	/* low memory: byte, sizeof(struct proc) */
 #define K_NFILE 60
 #define K_NMIO 4
 #define K_NSIG 16
@@ -67,7 +68,7 @@ struct k_tty {
 } __attribute__((packed));
 
 struct k_proc {
-	char args[8];
+	char args[14];
 	k8 mode, uid;
 	k16 event, status, frmptr, stkptr, parent, tty, swap;
 	k8 nsegs;
@@ -188,16 +189,25 @@ static void
 dump_proc(int addr)
 {
 	struct k_proc p;
-	int i;
+	unsigned char stride;
+	int i, n;
 
+	rdmem(PROCSIZE_ADDR, &stride, 1);
+	if (stride == 0) {
+		printf("\n== process table (_plist @ 0x%04x): no stride ==\n", addr);
+		return;
+	}
 	printf("\n== process table (_plist @ 0x%04x, %d x %d) ==\n",
-	    addr, K_NPROC, (int)sizeof(struct k_proc));
+	    addr, K_NPROC, stride);
 	for (i = 0; i < K_NPROC; i++) {
-		rdmem((paddr)(addr + i * (int)sizeof(struct k_proc)), &p, sizeof p);
+		n = sizeof p;
+		if (n > stride)
+			n = stride;
+		rdmem((paddr)(addr + i * stride), &p, n);
 		if (!(p.mode & 0x01))	/* ALLOC */
 			continue;
 		printf(" %2d @%04x pid=%u %-8.8s mode=%02x(", i,
-		    addr + i * (int)sizeof(struct k_proc), p.pid, p.args, p.mode);
+		    addr + i * stride, p.pid, p.args, p.mode);
 		printbits(p.mode, pmode_bits, 8);
 		printf(") uid=%u pri=%u nice=%u event=%04x tty=%04x parent=%04x\n",
 		    p.uid, p.pri, p.nice, p.event, p.tty, p.parent);

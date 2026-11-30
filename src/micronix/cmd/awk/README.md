@@ -10,10 +10,11 @@ rest of the tree.
 ## What this directory is
 
 A port of 2.11BSD awk (`extra/2.11/pdp11/usr/src/bin/awk`) to micronix.
-Two things ccc cannot do shaped it:
+Two constraints shaped it:
 
-- **Floating point.** ccc has no `float`/`double`, so awk's numeric model
-  (`AWKFLOAT`) is a signed 32-bit `long`.  Ordinary awk arithmetic - field
+- **Floating point.** awk's numeric model (`AWKFLOAT`) is a signed
+  32-bit `long`; the port does not use ccc's limited floating-point
+  support (`<float.h>` and `-lfloat`).  Ordinary awk arithmetic - field
   counts, running totals, string lengths - is exact; only the fractional
   part of a division and the transcendental builtins are gone, and
   `log`/`exp`/`sqrt` collapse to integer approximations.  `intmath.c`

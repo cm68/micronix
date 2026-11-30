@@ -116,7 +116,8 @@ send(p, sig)
      * through - otherwise ^Z would make a process unkillable.
      */
     if (sig == SIGKILL)
-        jctl[p - plist] &= ~(JOBSTOP | JOBTRACE);
+        jctl[p - plist] &= ~JOBSTOP;
+        p->trace &= ~TRACESTOP;
     if (p->pri < SIGPRI && !(p->mode & AWAKE) && sig != SIGTINT)
         run(p);
 }

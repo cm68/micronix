@@ -133,13 +133,31 @@ and its body can use the helpers.
   value, not `1.0`.  An expression such as `static float x = 1.0 +
   2.0;` becomes a helper call, which c0 rejects as non-constant.
 
-### The helper library
+### The helper library and formatted I/O
 
 The helpers are ordinary long functions; the compiler emits calls and
-links nothing itself.  `<float.h>` declares them; the program supplies
-the definitions.  The tree's old `lib/libc/float.s` is not built and
-does not provide this ABI.  `<math.h>` remains a stub and declares no
-floating functions; a program that needs a math library supplies it.
+links nothing itself.  `<float.h>` declares them.  The tree now builds
+`lib/libfloat/libfloat.a` from `lib/libc/float.s` plus the long-ABI
+wrappers, so a program links them by naming the library:
+
+```
+cc -O program.c -lfloat -lc
+```
+
+`-lfloat` comes before the driver's own `libc.a`/`libunix.a` (the
+driver places command-line libraries first), so the float-aware copies
+win.  Without `-lfloat`, libc's stubs are used: `%f`, `%e` and `%g`
+print `?`, and `%f` scanning consumes the digits but stores nothing.
+
+`libfloat.a` also carries copies of `printf`, `fprintf`, `sprintf`,
+`vprintf`, `vfprintf`, `vsprintf`, `scanf`, `fscanf`, `sscanf`,
+`_doprnt` and `_doscan`, together with real `_fnum` and `_atof`.  The
+`v` calls take ccc's varargs pointer, `int *`, rather than a `va_list`.
+`%f`, `%e` and `%g` are formatted with twelve significant decimal
+digits; there is no more precision in a 24-bit mantissa to show.
+
+`<math.h>` remains a stub and declares no floating functions; a
+program that needs a math library supplies it.
 
 ## The limits in detail
 

@@ -4,24 +4,16 @@
  *
  * sys/ptrace_priv.h
  *
- * The side tables stay resident because trap(), fork() and exit() must
- * see them without a module mapped.  The request handlers live in a
- * service module at OVLBASE, placed once at boot like a driver.
+ * The per-process state is in struct proc; what remains here is the
+ * service-module address and the entries the hooks call.  The request
+ * handlers live in a service module at OVLBASE, placed once at boot
+ * like a driver.
  */
 
 #ifndef _PTRACE_PRIV_
 #define _PTRACE_PRIV_
 
 struct proc;
-
-#define TRACESTOP	02
-#define TRACESTEP	04
-#define TRACEEXIT	010
-#define TRACELOCK	020
-#define TRACEJOB	040
-
-extern UINT8 tstate[NPROC];
-extern UINT8 tracer[NPROC];
 
 extern UINT16 ptrace_seg;
 extern INT16 (*ptrace_fn) ();

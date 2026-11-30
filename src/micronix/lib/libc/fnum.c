@@ -1,17 +1,11 @@
 /*
  * _fnum() - the %e %f %g conversion for _doprnt().
  *
- * This is a stub.  There is no floating point: ccc has no float or
- * double type and no float constants, and there is no one Z80 float
- * format worth building in - the machines that shipped with a
- * floating point unit did not agree on one, and neither did the BASIC
- * ROMs.
- *
- * A program that wants these conversions declares its own
- * representation (see math.h), links its own _fnum, and sets FLTSIZE
- * in doprnt.c to the width varargs pushes for it.  Its own object
- * satisfies the reference before the linker reaches this archive
- * member, so nothing here has to be removed for that to work.
+ * This is the fallback.  libfloat.a carries a real _fnum for the
+ * float.s representation and its own _doprnt, and the driver puts a
+ * command-line -lfloat before this archive, so a program that asks for
+ * floating point never reaches this member.  A program that does not
+ * gets a '?' and no float code.
  *
  * The argument arrives by address, since a struct is neither passed
  * by value nor returned.

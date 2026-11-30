@@ -63,7 +63,25 @@ struct proc {
     UINT32 stime;                 /* system time */
     UINT32 cutime;                /* user time of children */
     UINT32 cstime;                /* system time of children */
+
+    /*
+     * Process-tracing state.  TRACE (above) says the process is being
+     * traced; these carry the rest.  They live here rather than in a
+     * side table so there is no second array indexed by process slot.
+     */
+    UINT8 trace;                  /* TRACESTOP, TRACESTEP, ... */
+    UINT8 tracer;                 /* tracer slot + 1, 0 for none */
+    UINT8 tracemask;              /* saved user mask while stepping */
 } plist[];
+
+/*
+ * trace flags
+ */
+#define TRACESTOP	02
+#define TRACESTEP	04
+#define TRACEEXIT	010
+#define TRACELOCK	020
+#define TRACEJOB	040
 
 #define priority(p)	(*(UINT16 *)(&(p)->nice))
 

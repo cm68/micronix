@@ -273,7 +273,7 @@ hostcc: $(ARMX)
 hostrt:
 	@mkdir -p $(HOSTROOT)/ccc/lib $(HOSTROOT)/ccc/include/sys $(HOSTROOT)/ccc/include/cpm
 	cp lib/libc/libc.a lib/libunix/libunix.a lib/libunix/crt0.o \
-	   lib/libccc/libccc.a $(HOSTROOT)/ccc/lib
+	   lib/libccc/libccc.a lib/libfloat/libfloat.a $(HOSTROOT)/ccc/lib
 	#
 	# No micronix headers go here any more, and that is the change.
 	# The compiler resolves <sys/...> out of this directory when a
@@ -322,7 +322,8 @@ sysrt:
 		  $(DESTDIR)$(PREFIX)/ccc/include/sys \
 		  $(DESTDIR)$(PREFIX)/ccc/include/cpm
 	cp lib/libc/libc.a lib/libunix/libunix.a lib/libunix/crt0.o \
-	   lib/libccc/libccc.a $(DESTDIR)$(PREFIX)/ccc/lib
+	   lib/libccc/libccc.a lib/libfloat/libfloat.a \
+	   $(DESTDIR)$(PREFIX)/ccc/lib
 	cp include/*.h $(DESTDIR)$(PREFIX)/ccc/include
 	cp include/sys/*.h $(DESTDIR)$(PREFIX)/ccc/include/sys
 	cp lib/include/*.h $(DESTDIR)$(PREFIX)/ccc/include

@@ -21,9 +21,10 @@
 # of it in the archive.
 #
 # The lists are explicit rather than globbed.  Globbing loses the
-# reasons: the float files cannot be assembled at all (they use deff,
-# which went away because there was never one Z80 float format), and
-# the math sources want a double type the compiler does not have.
+# reasons: the float files that use deff cannot be assembled at all,
+# and the math sources want a double type the compiler does not have.
+# float.s itself is assembled by lib/libfloat, which puts the long-ABI
+# wrappers and the float-aware formatted I/O around it.
 #
 # vim: tabstop=4 shiftwidth=4 noexpandtab:
 #
@@ -63,9 +64,13 @@ NOTBUILT_C = \
 
 # cannot be assembled - deff no longer exists
 NOTBUILT_S = \
-	asfloat.s bios.s doprnt_ws.s fbcd.s finc.s float.s \
+	asfloat.s bios.s doprnt_ws.s fbcd.s finc.s \
 	frelop.s frexp.s frndint.s ftol.s imul816.s ltof.s \
 	srand.s start1.s start2.s
+
+# float.s is not an object here, but libfloat assembles it.  It has to
+# travel with the sources even though this archive does not contain it.
+EXTRA = float.s
 
 # Decided: ccc's longjmp.s owns _setjmp and _longjmp both, and the
 # setjmp.s that also defined them is gone.  It was never built, so

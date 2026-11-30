@@ -90,7 +90,6 @@ extern UINT16 cdevseg[NCDEV];	/* char major -> module segment, 0 = none */
 #define JOBCONT		02	/* schedulable again */
 #define JOBTTYOUT	04	/* terminal input closed: reads see eof */
 #define JOBTTYIN	010	/* terminal input open again */
-#define JOBTRACE	020	/* held by ptrace, not the shell */
 
 extern UINT8 jctl[];
 

@@ -34,10 +34,10 @@ Files are read in order; with no files, the standard input is read.  A
 file name of - means the standard input, and an argument of the form
 var=value is an assignment rather than a file name.
 .sp
-awk is 2.11BSD awk, ported to micronix.  There is no floating point:
-numbers are 32-bit signed integers, so awk's numeric model and the
-transcendental builtins differ from a full awk.  See NUMBERS and
-LIMITATIONS below.
+awk is 2.11BSD awk, ported to micronix.  This awk uses 32-bit signed
+integer arithmetic and does not use the compiler's limited
+floating-point support, so its numeric model and the transcendental
+builtins differ from a full awk.  See NUMBERS and LIMITATIONS below.
 .sp 2
 .in -5
 .bd
@@ -249,11 +249,11 @@ NUMBERS
 .in +5
 .br
 All numbers are 32-bit signed integers, from -2147483648 to
-2147483647.  There is no floating point, and no soft-float library:
-arithmetic is exact, division truncates toward zero, and % is the
-remainder.  A string in a numeric context takes the leading integer of
-what it spells, so "3.14" + 0 is 3 and "-7" is -7; a string with no
-leading digits is zero.
+2147483647.  This awk does not use floating point and links no
+soft-float library: arithmetic is exact, division truncates toward
+zero, and % is the remainder.  A string in a numeric context takes the
+leading integer of what it spells, so "3.14" + 0 is 3 and "-7" is -7;
+a string with no leading digits is zero.
 .sp
 The transcendental builtins collapse to integer approximations: log(x)
 is roughly the natural logarithm (scaled floor(log2 x)), exp(x) is a
@@ -303,7 +303,8 @@ Deviations from a full awk:
 .sp
 .in +10
 .ti -10
-No floating point.  Numbers are integers, as under NUMBERS.
+No floating point in this awk.  Numbers are integers, as under
+NUMBERS; ccc's limited float support is not used.
 
 .ti -10
 A small builtin set.  There are no sub, gsub, match, close or system, no

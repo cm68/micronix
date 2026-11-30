@@ -8,9 +8,13 @@
 # matters no more than it does for any archive, but libunix is the system
 # call layer libc sits on, so it goes first.
 #
+# libfloat follows libc: it assembles libc/float.s and builds its
+# formatted I/O from the libc and libunix sources, so those two are
+# already in place when it runs.
+#
 # vim: tabstop=4 shiftwidth=4 noexpandtab:
 
-DIRS = libunix libc libutil libccc fslib
+DIRS = libunix libc libfloat libutil libccc fslib
 
 RECURSE = @for d in $(DIRS) ; do \
 		( cd $$d && $(MAKE) $@ ) || exit 1 ; \

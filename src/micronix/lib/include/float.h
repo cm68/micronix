@@ -12,7 +12,8 @@
  * conversion supplies it.
  *
  * The helpers are ordinary long functions.  pass0 emits calls to them
- * and never links them; the program's own library provides them.
+ * and never links them; -lfloat supplies these definitions, the
+ * float-aware _fnum/_atof and the formatted I/O built on them.
  */
 #ifndef _FLOAT_H
 #define _FLOAT_H
@@ -32,5 +33,16 @@ int flt(long, long);
 int fle(long, long);
 int fgt(long, long);
 int fge(long, long);
+
+/*
+ * The v-formatted output calls are in libfloat beside the helpers,
+ * because a program that does not link -lfloat has no float-aware
+ * _doprnt to hand them.  The argument list is the pointer ccc's
+ * varargs leaves behind, which is why it is int * and not va_list.
+ * struct _iobuf is the FILE that stdio.h defines.
+ */
+int vprintf(char *, int *);
+int vfprintf(struct _iobuf *, char *, int *);
+int vsprintf(char *, char *, int *);
 
 #endif

@@ -96,6 +96,8 @@ src/hwsim/d1/scsi-0
 src/micronix/lib/libc/*.o
 src/micronix/lib/libc/*.a
 src/micronix/lib/libcpm/*.a
+src/micronix/lib/libfloat/*.o
+src/micronix/lib/libfloat/*.a
 src/micronix/lib/libunix/*.a
 
 src/tools/dumpsec
@@ -363,6 +365,7 @@ src/micronix/cmd/date/date
 src/micronix/cmd/dc/dc
 src/micronix/cmd/dcheck/dcheck
 src/micronix/cmd/dd/dd
+src/micronix/cmd/debug/debug
 src/micronix/cmd/detab/detab
 src/micronix/cmd/df/df
 src/micronix/cmd/diff/diff
@@ -588,6 +591,7 @@ benchmem.tsv
 # Guest test harnesses, built on demand where a run needs them.
 #
 src/micronix/test/seltest/seltest
+src/micronix/test/floattest/floattest
 
 # Local KiCad preference files never belong in the tree.
 *.kicad_prl

@@ -100,6 +100,15 @@ test: filesystem  src/usersim/sim
 	src/usersim/sim
 
 #
+# The float runtime and formatted I/O harness.  It links the tree's
+# own libfloat.a and runs under usersim; the negative half checks that
+# a mixed float and int operand is still rejected.
+#
+.PHONY: floattest
+floattest: toolchain src/usersim/sim
+	$(MAKE) -C src/micronix/test/floattest test
+
+#
 # The native self-compile, timed.  /usr/src inside the simulator's
 # filesystem is rebuilt by the guest's own make and ccc: build and
 # install, clobber, build a second generation, then verify it against

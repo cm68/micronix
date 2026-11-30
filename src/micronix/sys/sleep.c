@@ -170,12 +170,14 @@ sched()
                 (ALIVE | AWAKE | LOADED))
                 continue;
             /*
-             * A stopped job is awake in every other sense - it may be
-             * waiting for a wakeup that has already come - but the
-             * shell has taken it off the cpu, so it is not a candidate
-             * until jobctl() says so.
+             * A stopped job or a traced process held at a stop is awake
+             * in every other sense - it may be waiting for a wakeup that
+             * has already come - but it is not a scheduler candidate
+             * until jobctl() or the tracer releases it.
              */
-            if (jctl[p - plist] & (JOBSTOP | JOBTRACE))
+            if (jctl[p - plist] & JOBSTOP)
+                continue;
+            if (p->trace & TRACESTOP)
                 continue;
             if (next == 0 || priority(p) > priority(next)) {
                 next = p;

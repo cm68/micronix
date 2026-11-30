@@ -154,7 +154,7 @@ procrw(dev, rw)
 	u.count = 0;
 	return;
     }
-    if (!(tstate[h->slot] & TRACESTOP)) {
+    if (!(p->trace & TRACESTOP)) {
 	u.error = ESRCH;
 	u.count = 0;
 	return;

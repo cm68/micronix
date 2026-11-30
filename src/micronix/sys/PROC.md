@@ -66,16 +66,16 @@ Why a handle rather than minor = slot directly:
 
 - `f_dev` must identify the open target, not just the slot.  An fd can
   outlive the process in that slot, or be passed through `fork`/`dup`.
-- A handle can carry the target pid, owner slot, attach state and
-  generation without changing `struct file` or `struct proc`.
+- A handle can carry the target pid, owner slot and attach state
+  without changing `struct file`.
 - Closing is unambiguous: `cclose()` receives the handle and frees it.
-- The handle table is the same pattern already used for `tstate[]`,
-  `tracer[]`, `jctl[]` and the network sockets.
+- The handle table is the same pattern already used for `jctl[]` and the
+  network sockets.
 
 A handle table of 32 entries is used: `NFILE` is 60, so 32 is more than
 a debugger needs, and the table lives in the driver page rather than in
-resident bss.  The trace state itself (`tstate[]`, `tracer[]`, `tmask[]`)
-stays resident beside the existing platform code in `sys/ptrace_core.c`.
+resident bss.  The per-process trace state is in `struct proc`
+(`trace`, `tracer`, `tracemask`); there is no slot-indexed side array.
 
 ## Where the code lives
 
@@ -158,14 +158,10 @@ The distinction matters because a process can be `LOADED` with no
 `SWAPPED` with `mem[].seg == 0`.  Read-only memory access needs
 `LOADED`; attach needs a live task as well.
 
-When a slot is freed, `ptrace_forget()` already runs; it should invalidate
-every handle whose slot matches.  `ptrace_exit()` and
-`ptrace_tracer_exit()` do the same for their cases.  A handle should also
-store the pid it was bound to and check it on every operation, so a slot
-reused after a forgotten handle cannot be read by an old fd.  A
-generation counter is not necessary if handles are invalidated on exit,
-but it is the belt-and-braces answer if PID reuse after 30000 is a
-concern.
+A handle stores the pid and slot it was bound to and checks both on
+every operation, along with `ALIVE`, `LOADED` and `TRACE`, so a slot
+reused after a process exits cannot be read by an old fd.  PID reuse
+after 30000 is covered by the same check.
 
 ## Security
 
@@ -206,9 +202,9 @@ The operation set maps directly:
 | `PT_READ_U`, `PT_WRITE_U` | `PIOCREADU`, `PIOCWRITEU`, or drop if no caller needs them |
 | `PT_TRACE_ME` | the same attach, or a parent-only convenience |
 
-The resident trace state (`tstate[]`, `tracer[]`) remains; a handle
-stores the target slot and owner slot, and the trace functions still key
-on the slot.  `cmd/debug/debug.c` opens one `/dev/proc` handle, attaches,
+The per-process trace state is in `struct proc` (`trace`, `tracer`,
+`tracemask`); a handle stores the target slot and owner slot, and the
+trace functions work from the proc entry itself.  `cmd/debug/debug.c` opens one `/dev/proc` handle, attaches,
 then uses read/write and the `PIOC*` requests.
 
 The old `ptrace()` syscall is gone.  Syscall 26 is `unimp`, `ptrace.s`

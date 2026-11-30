@@ -3,7 +3,9 @@
  *
  * sys/ptrace_core.c
  *
- * The trace side tables and the hooks trap(), fork() and exit() call.
+ * The per-process trace state and the hooks trap(), fork() and exit()
+ * call.  The state is in struct proc; there is no slot-indexed side
+ * array.
  * The request handlers are a service module (sys/ptrace.c, placed from
  * its header like a driver) because the resident image has no room for
  * them; the module is mapped at OVLBASE only for the call, and sleeps
@@ -18,38 +20,28 @@
 #include <errno.h>
 #include "ptrace_priv.h"
 
-extern void sleep(INT16, UINT8);
 extern void wakeup(INT16);
 extern void run(struct proc *);
-extern UINT8 *swin(UINT8);
-extern void srel(void);
 extern UINT8 resched;
-
-UINT8 tstate[NPROC];
-UINT8 tracer[NPROC];
 
 UINT16 ptrace_seg;
 INT16 (*ptrace_fn) ();
 
 /*
- * Stop p and wake its tracer.  A step that was armed is finished here:
- * the child's own mask goes back and the monitor hook drops, so the next
- * run is ordinary.
+ * Stop p and wake its tracer.  The cdev restores the child's mask and
+ * drops the monitor hook when it wakes; this only changes the scheduling
+ * state and records the stop.
  */
 void
 ptrace_stop(p, sig)
     struct proc *p;
     UINT8 sig;
 {
-    int s;
-
-    s = p - plist;
-    tstate[s] |= TRACESTOP;
-    jctl[s] |= JOBTRACE;
+    p->trace |= TRACESTOP;
     p->mode &= ~AWAKE;
     p->event = (UINT16)p;
-    if (tracer[s])
-	wakeup((INT16)&plist[tracer[s] - 1]);
+    if (p->tracer)
+	wakeup((INT16)&plist[p->tracer - 1]);
     resched = 1;
 }
 
@@ -83,13 +75,11 @@ ptrace_fork(p, c)
     struct proc *p;
     struct proc *c;
 {
-    int s;
-
-    s = c - plist;
-    tstate[s] = 0;
-    tracer[s] = 0;
+    c->trace = 0;
+    c->tracer = 0;
+    c->tracemask = 0;
     c->mode &= ~TRACE;
-    if (tstate[p - plist] & TRACELOCK)
+    if (p->trace & TRACELOCK)
 	c->mode &= ~LOCKED;
 }
 
@@ -97,18 +87,14 @@ void
 ptrace_exit(p)
     struct proc *p;
 {
-    int s;
-
-    s = p - plist;
     if (!(p->mode & TRACE))
 	return;
-    tstate[s] |= TRACEEXIT;
-    jctl[s] &= ~JOBTRACE;
-    if (tracer[s])
-	wakeup((INT16)&plist[tracer[s] - 1]);
-    if (tstate[s] & TRACELOCK) {
+    p->trace |= TRACEEXIT;
+    if (p->tracer)
+	wakeup((INT16)&plist[p->tracer - 1]);
+    if (p->trace & TRACELOCK) {
 	p->mode &= ~LOCKED;
-	tstate[s] &= ~TRACELOCK;
+	p->trace &= ~TRACELOCK;
     }
 }
 
