@@ -31,7 +31,7 @@
 #define WIDTH 80
 
 #define	NFILES	1024
-FILE	*pwdf, *dirf;
+FILE	*pwdf;
 char	stdbuf[BUFSIZ];
 
 struct lbuf {
@@ -506,16 +506,17 @@ char *dir;
 	static struct dir dentry;
 	register int j;
 	register struct lbuf *ep;
+	int fd;
 	int maxl = 0;
 
-	if ((dirf = fopen(dir, "r")) == NULL) {
+	if ((fd = open(dir, 0)) < 0) {
 		printf("%s unreadable\n", dir);
 		errors++;
 		return 0;
 	}
 	tblocks = 0;
 	for(;;) {
-		if (fread((char *)&dentry, sizeof(dentry), 1, dirf) != 1)
+		if (read(fd, (char *)&dentry, sizeof(dentry)) != sizeof(dentry))
 			break;
 		if (dentry.ino==0
 		 || aflg==0 && dentry.name[0]=='.' &&  (dentry.name[1]=='\0'
@@ -531,7 +532,7 @@ char *dir;
 		j = strlen(dentry.name);
 		if (j > maxl) maxl = j;
 	}
-	fclose(dirf);
+	close(fd);
 	return maxl;
 }
 
