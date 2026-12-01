@@ -1,4 +1,4 @@
-.he "exec (2)                     3/19/82                exec (2)"
+.he "exec (2)                     12/01/26                exec (2)"
 .fo "                               -#-"
 .in 5
 .rm 65
@@ -107,6 +107,26 @@ block, must fit in the 64K user address space.  The argument block is
 placed at the top and the image below it.  The program must keep a
 "halt" instruction (the system-call trap) at address 8. (This is
 supplied by the system, unless the text offset is <= 8.)
+
+A file whose first two bytes are
+.bd
+#!
+is a script.  The rest of its first line names an interpreter and
+optionally one argument; the interpreter runs with
+.nf
+        interpreter [argument] script args[1] ...
+.fi
+and the arguments the caller passed.  The script argument is the
+pathname given to
+.bd
+exec,
+not the caller's
+.bd
+argv[0].
+.bd
+PATH
+is not searched for the interpreter: the name is used as it stands.
+.sp
 
 C offers two different interfaces to
 .bd
