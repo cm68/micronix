@@ -1,14 +1,16 @@
 /*
  * strace - trace the system calls of a process
  *
- * strace [-f] [-o file] [-v] [-n number] -p pid
- * strace [-f] [-o file] [-v] [-n number] program [args...]
+ * strace [-E] [-f] [-o file] [-v] [-n number] -p pid
+ * strace [-E] [-f] [-o file] [-v] [-n number] program [args...]
  *
  * The kernel does the stopping, not the decoding.  A process attached
  * to /dev/proc stops at the entry of every system call when syscall
  * tracing is on; it stops on the far side of a HALT the tracer wrote as
  * a breakpoint.  With -f the kernel holds a fork child at birth, the
  * child is attached and followed, and every report carries its pid.
+ * -E stops at entry only and writes no return breakpoint, which keeps
+ * the tracee's return path untouched for isolating a tracer fault.
  *
  * Everything the kernel is asked for is a stop and a memory read.  The
  * call number and its arguments are decoded here, because the kernel
@@ -150,6 +152,7 @@ static int db_byte(struct tracee *, unsigned short);
 static int db_word(struct tracee *, unsigned short);
 
 static int follow;		/* -f: children are traced too */
+static int entryonly;		/* -E: stop at entries, no return breakpoint */
 static int verbose;		/* -v: decode structs and vectors */
 static int dumpn;		/* -n: bytes of a buffer to show */
 static FILE *out;		/* -o, or stderr */
@@ -619,7 +622,7 @@ unsigned short ret;
     char halt = (char) 0x76;	/* HALT */
     int save;
 
-    if (ret == 0) {
+    if (ret == 0 || entryonly) {
 	fprintf(out, "%s\n", t->line);
 	return;
     }
@@ -724,7 +727,7 @@ int pid;
     t->buftype = 0;
     t->sttype = 0;
     ioctl(t->fd, PIOCSYSCALL, (char *) &on);
-    if (follow)
+    if (follow && !entryonly)
 	ioctl(t->fd, PIOCFORK, (char *) &on);
     ntr++;
     return t;
@@ -864,8 +867,8 @@ trace()
 static void
 usage()
 {
-    fprintf(stderr, "usage: strace [-f] [-o file] [-v] [-n number] -p pid\n");
-    fprintf(stderr, "       strace [-f] [-o file] [-v] [-n number] program [args...]\n");
+    fprintf(stderr, "usage: strace [-E] [-f] [-o file] [-v] [-n number] -p pid\n");
+    fprintf(stderr, "       strace [-E] [-f] [-o file] [-v] [-n number] program [args...]\n");
     exit(1);
 }
 
@@ -885,6 +888,8 @@ char **argv;
     for (i = 1; i < argc; i++) {
 	if (!strcmp(argv[i], "-f"))
 	    follow = 1;
+	else if (!strcmp(argv[i], "-E"))
+	    entryonly = 1;
 	else if (!strcmp(argv[i], "-v"))
 	    verbose = 1;
 	else if (!strcmp(argv[i], "-o") && i + 1 < argc)
@@ -985,7 +990,7 @@ char **argv;
 	perror("strace: syscall trace");
 	exit(1);
     }
-    if (follow && ioctl(pfd, PIOCFORK, (char *) &on) < 0) {
+    if (follow && !entryonly && ioctl(pfd, PIOCFORK, (char *) &on) < 0) {
 	int e = errno;
 
 	close(pfd);

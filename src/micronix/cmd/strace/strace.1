@@ -16,9 +16,9 @@ SYNTAX
 .in +5
 .br
 .bd
-strace [ -f ] [ -o file ] [ -v ] [ -n number ] -p pid
+strace [ -E ] [ -f ] [ -o file ] [ -v ] [ -n number ] -p pid
 .br
-strace [ -f ] [ -o file ] [ -v ] [ -n number ] program [ args ... ]
+strace [ -E ] [ -f ] [ -o file ] [ -v ] [ -n number ] program [ args ... ]
 .sp 2
 .in -5
 .bd
@@ -79,6 +79,15 @@ OPTION
 .in +5
 .br
 .in +10
+.ti -10
+-E		Stop at system-call entry only.  Do not plant the
+		halt breakpoint at the return address, so no return
+		value is shown.  This leaves the tracee's return path
+		untouched; it is the mode used to tell a fault in the
+		breakpoint machinery from one in the program.  With
+		-f a child is not followed, because the fork return
+		is what names it.
+.sp
 .ti -10
 -f		Follow forks.  A child is stopped at birth, bound to a
 		handle, and traced with the parent; its pid is put in
