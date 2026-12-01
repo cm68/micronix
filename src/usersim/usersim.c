@@ -2018,6 +2018,77 @@ lookup_sym(char *name)
 }
 
 /*
+ * #! execution: read the line, build
+ *	[interp, opt?, script, argv[1..]]
+ * and run the interpreter through do_exec again.  The kernel hands this
+ * to the execscript service module; this is the host model of it.
+ */
+static int exec_depth;
+
+static int
+execscript_user(FILE *file, char *name, char *guest, char **argv,
+    char **envp, int report)
+{
+    char line[128], *p, *q, *interp, *opt;
+    char **av;
+    int i, n, ac, ret;
+
+    fseek(file, 0, SEEK_SET);
+    if (fgets(line, sizeof line, file) == 0) {
+        fclose(file);
+        return ENOEXEC;
+    }
+    fclose(file);
+    for (p = line; *p && *p != '\n' && *p != '\r'; p++)
+        ;
+    *p = 0;
+
+    p = line + 2;
+    while (*p == ' ' || *p == '\t')
+        p++;
+    if (*p == 0)
+        return ENOEXEC;
+    interp = p;
+    while (*p && *p != ' ' && *p != '\t')
+        p++;
+    if (*p)
+        *p++ = 0;
+    while (*p == ' ' || *p == '\t')
+        p++;
+    opt = *p ? p : 0;
+    if (opt) {
+        q = opt + strlen(opt);
+        while (q > opt && (q[-1] == ' ' || q[-1] == '\t'))
+            q--;
+        *q = 0;
+        if (*opt == 0)
+            opt = 0;
+    }
+
+    if (exec_depth >= 4)
+        return ENOEXEC;
+    for (ac = 0; argv[ac]; ac++)
+        ;
+    av = malloc((ac + 3 + (opt != 0)) * sizeof(char *));
+    if (av == 0)
+        return ENOMEM;
+    n = 0;
+    av[n++] = interp;
+    if (opt)
+        av[n++] = opt;
+    av[n++] = guest;
+    for (i = 1; i < ac; i++)
+        av[n++] = argv[i];
+    av[n] = 0;
+
+    exec_depth++;
+    ret = do_exec(fname(interp), interp, av, envp, report);
+    exec_depth--;
+    free(av);
+    return ret;
+}
+
+/*
  * this is the exec function - slightly different from the standard unix
  */
 static int
@@ -2027,6 +2098,7 @@ do_exec(char *name, char *guest, char **argv, char **envp, int report)
     struct obj header;
     int i;
     int isobj;
+    int nread;
     int ai;
     unsigned short *ao;
     int argc;
@@ -2086,12 +2158,12 @@ do_exec(char *name, char *guest, char **argv, char **envp, int report)
         }
     }
     fseek(file, 0, SEEK_SET);
-    if (fread(&header, 1, sizeof(header), file) != sizeof(header)) {
-        memset(&header, 0, sizeof(header));     /* too short to be an object */
-        isobj = 0;
-    } else {
-        isobj = header.ident == OBJECT;
-    }
+    nread = fread(&header, 1, sizeof(header), file);
+    if (nread < sizeof(header))
+        memset((char *) &header + nread, 0, sizeof(header) - nread);
+    isobj = nread == sizeof(header) && header.ident == OBJECT;
+    if (nread >= 2 && header.ident == '#' && header.conf == '!')
+        return execscript_user(file, name, guest, argv, envp, report);
     if (!isobj) {
         fseek(file, 0, SEEK_END);
         header.text = ftell(file);

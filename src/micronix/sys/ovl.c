@@ -31,6 +31,14 @@ extern UINT16 bmajor(UINT16);
 extern INT16 cmajor();
 extern void nodev(void), noioctl();
 
+/*
+ * The execscript service page: the resident exec path attaches it at
+ * boot and calls it only when a file starts with #!.  A second service
+ * page, with its own namespace bytes (0xff/0xfe).
+ */
+UINT16 exec_seg;
+INT16 (*exec_fn) ();
+
 #define	OVLMAJ	16			/* majors we keep a place for */
 
 /*
@@ -505,6 +513,15 @@ ovlplace(hdr, seg)
         return (0);
     }
 #endif
+    /*
+     * The execscript page uses the other service encoding: 0xff block,
+     * 0xfe character.
+     */
+    if ((bmaj == 0xff) && (cmaj == 0xfe)) {
+        exec_seg = seg;
+        exec_fn = init;
+        return (0);
+    }
     if ((bmaj == 0) && (cmaj == 0))
         return (-1);
     if (bmaj >= NBDEV || cmaj >= NCDEV)

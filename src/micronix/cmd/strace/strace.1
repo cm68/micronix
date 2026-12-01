@@ -30,6 +30,16 @@ strace
 attaches to a process and prints every system call it makes, with
 the arguments and the returned value.  It can attach to a process
 named by pid, or start a program itself and attach to the child.
+A program name with no slash is looked for in
+.bd
+PATH,
+and the child is given
+.bd
+strace's
+own environment rather than the empty one
+.bd
+exec
+(2) would hand it.
 It reaches the target through
 .bd
 /dev/proc,

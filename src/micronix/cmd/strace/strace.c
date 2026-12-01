@@ -925,7 +925,12 @@ char **argv;
 	    if (read(pp[0], &c, 1) != 1)
 		exit(1);
 	    close(pp[0]);
-	    exec(prog, &argv[pi]);
+	    /*
+	     * The p in execvpe: a bare name is looked up in PATH, as the
+	     * shell would have done, and the e passes the environment on
+	     * instead of the empty one exec(2) gives.
+	     */
+	    execvpe(prog, &argv[pi], environ);
 	    perror("strace: exec");
 	    exit(1);
 	}

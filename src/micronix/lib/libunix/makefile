@@ -60,7 +60,7 @@ AOBJS2	= sysopen.o pause.o perror.o pipe.o read.o reboot.o seekraw.o select.o \
 
 AOBJS	= $(AOBJS1) $(AOBJS2)
 
-COBJS	= signal.o lseek.o seek.o rename.o \
+COBJS	= signal.o lseek.o seek.o rename.o execvpe.o \
 	buf.o cleanup.o fclose.o fflush.o filbuf.o flsbuf.o \
 	fopen.o fread.o freopen.o fwrite.o fseek.o ftell.o \
 	rewind.o setbuf.o ungetc.o gets.o puts.o putchar.o \

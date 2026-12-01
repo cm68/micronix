@@ -43,6 +43,7 @@ extern int dup2(int fd, int fd2);
 extern int exec(char *path, char *argv[]);
 extern int execve(char *path, char *argv[], char *envp[]);
 extern int execv(char *path, char *argv[]);
+extern int execvpe(char *file, char *argv[], char *envp[]);
 extern int execl(char *path, ...);
 extern char **	environ;
 extern void exit(int status);

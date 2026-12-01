@@ -90,6 +90,15 @@ main(c, v)
 	/* default ifs */
 	dfault(&ifsnod, sptbnl);
 
+	/*
+	 * PATH starts at the shell's default and is exported, so a
+	 * program the shell runs sees the same search path it does.
+	 * Without this the shell used defpath internally but handed its
+	 * children no PATH at all.
+	 */
+	dfault(&pathnod, defpath);
+	pathnod.namflg |= N_EXPORT;
+
 	IF (beenhere++)==FALSE
 	THEN	/*
 		 * A login shell reads the system's .login, which is where

@@ -57,10 +57,9 @@ extern UINT8 *swin(UINT8);
 extern void srel(void);
 
 /*
- * This driver's initialization is not in this object: it is init-only
- * code folded into the reclaimed region beside cus() (sys/djinit.c).  The
- * driver's header (sys/djhdr.c) is what names it, so this file does not
- * have to.
+ * This driver's initialization is not in this object: it is in the
+ * driver's own page (sys/djinit.c).  The driver's header (sys/djhdr.c)
+ * is what names it, so this file does not have to.
  */
 
 static UINT8 *haltstat = 0, djtimer = 0;

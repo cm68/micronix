@@ -104,6 +104,25 @@ environment.  The older
 exec
 call is that case: it passes no environment at all.
 .sp
+A file whose first two bytes are
+.bd
+#!
+is a script.  The rest of its first line names an interpreter and
+optionally one argument; the interpreter runs with
+.nf
+        interpreter [argument] script args[1] ...
+.fi
+and the caller's environment.  The script argument is the pathname
+given to
+.bd
+execve,
+not the caller's
+.bd
+argv[0].
+.bd
+PATH
+is not searched for the interpreter: the name is used as it stands.
+.sp
 The argument and environment strings are built directly into the new
 image's initial stack, in segments of its own, while the old image is
 still mapped.  The block is placed at the top of user memory, strings

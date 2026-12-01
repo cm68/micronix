@@ -3,25 +3,20 @@
  *
  * sys/djinit.c
  *
- * This is the driver's initialization split away from the driver itself
- * (sys/dj.c).  It runs once, from cus() (sys/cus.c) inside the di()/ei()
- * window the board's bring-up holds, and never again - so it is folded
- * into highmem.o, the init-only region the linker parks after bss and
- * expand_bufs() reclaims as buffer headers once init has returned.  It
- * costs the running kernel nothing, which is what keeps dj's own object
- * inside one 4K page: djinit was 407 bytes of the 4154 that did not fit.
+ * This is the driver's initialization, and it rides in the driver's own
+ * module page now (dj.mod) rather than in highmem.o.  It runs once, from
+ * ovlplace with the page already mapped, and never again.  The page had
+ * room for it: 287 bytes of the 686 that were free before this moved.
  *
  * The driver's code and data stay together in the module: one page,
- * linked at OVLBASE and mapped at OVLSEG.  What this file may not do is
- * name any of that data.  Resident code cannot name a module symbol -
- * neither a function nor a data object - and knowing the segment a
- * module was placed in gives it a page, not an offset into one.  So the
- * driver's data is asked for rather than named, through the hook the
- * header's data field feeds (sys/ovl.c); what comes back is the offset
- * into the page that the driver's own link chose, in whatever segment
- * the caller placed the page.  While the driver is still linked into the
- * kernel there is no segment and the address is the kernel's own - the
- * same code, two placements.
+ * linked at OVLBASE and mapped at OVLSEG.  This file could name that
+ * data directly now that it is in the same page, but it still asks for
+ * the command block through the header's data hook (sys/ovl.c), the way
+ * it did when it was resident.  What comes back is the offset into the
+ * page that the driver's own link chose, in whatever segment the caller
+ * placed the page.  While the driver is still linked into the kernel
+ * there is no segment and the address is the kernel's own - the same
+ * code, two placements.
  *
  * Everything else the setup below reaches - the controller's ports, the
  * map registers - is in the kernel, and stays reachable after this

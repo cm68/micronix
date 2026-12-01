@@ -195,6 +195,13 @@ struct user {
         UINT16 inum;
         UINT8 name[14];
     }   dir;                    /* for directory searches */
+    /*
+     * The #! line, read by exec into the u page rather than the
+     * resident kernel: the page has the room and the line is per-exec.
+     * The loader's stack may run over it at boot; task0_body zeroes u
+     * before anything uses it.
+     */
+    UINT8 shebang[64];
 };
 
 /*

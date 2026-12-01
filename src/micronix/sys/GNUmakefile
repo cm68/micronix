@@ -56,10 +56,11 @@ EXTRA	= BUILDING ARCHITECTURE.md FEATURES-2.md TODO
 # and linked again as a module - so its objects, .mod and .page are not
 # in OBJS; they ride GENERATED for the same reason.  unix itself is
 # $(TARGET), which clobber removes.
-MODS	= dj mw ide ncr hdca nd net disk1 disk2 disk3 pty tty mem io
+MODS	= dj mw ide ncr hdca nd net disk1 disk2 disk3 pty tty mem io execscript
 
 # Nothing is staged: every driver in the tree is linked into a module and
-# placed at boot.  A driver costs no address space when it is not placed -
+# placed at boot, and the execscript service page rides with them.  A
+# driver costs no address space when it is not placed -
 # the page at OVLBASE is mapped only for the module that is running - so
 # the only price of carrying one is its 4K in the image, and a card that
 # is not in the machine spends nothing.
@@ -169,9 +170,13 @@ KERNEL_C      = mount.o balloc.o bus.o cio.o create.o exec.o fio.o fork.o \
 	trap.o ttyres.o uio.o ss1_uart.o dlabel.o ovl.o main.o upd1990.o ss1_clock.o \
 	picdata.o netint.o select.o acct.o
 WIN_C         = open.o sys2.o rdwri.o link.o access.o
-HIGHMEM_C_OBJ = main_init.o cus.o djinit.o ncrinit.o
+HIGHMEM_C_OBJ = main_init.o cus.o
 HIGHMEM_AS_OBJ = inits.o unbcd.o
 HIGHMEM       = $(HIGHMEM_C_OBJ) $(HIGHMEM_AS_OBJ)
+
+# Driver init that now lives in the driver's own module page: djinit and
+# ncrinit are named by their module headers, and their pages have room.
+MODINIT_C_OBJ = djinit.o ncrinit.o
 
 # Objects folded into another one before the link - pic.o into upage.o,
 # probe.o into low.o, the four boot-only inits into highmem.o - and so
@@ -186,7 +191,7 @@ FOLDED_C_OBJ = pic.o probe.o pic_init.o probe_init.o \
 # .s sitting beside a .c (ccc -s leaves one for reading) cannot shadow the
 # .c the way a wildcard "%.o : %.s" would.  These two rules are the whole
 # of it; every other object has a rule of its own below.
-$(KERNEL_C) $(WIN_C) $(HIGHMEM_C_OBJ) user.o \
+$(KERNEL_C) $(WIN_C) $(HIGHMEM_C_OBJ) $(MODINIT_C_OBJ) user.o \
 	$(filter-out mem.o io.o,$(MODS:%=%.o)) $(MODS:%=%hdr.o) \
 	ttysys.o multio.o ss1_uartleaf.o: %.o: %.c
 	$(CCC) $(CCFLAGS) $(INC) -c $<
@@ -199,15 +204,15 @@ $(KERNEL_AS_OBJ) $(LEAF_AS) $(HIGHMEM_AS_OBJ): %.o: %.s
 # OVLBASE and stamped into the slot (the module rules below).  Their
 # header objects are named on the module links and no longer in the
 # kernel either - a module's header is the module's own first bytes.
-# What IS here from a module is its init (djinit, ncrinit): it runs once,
-# from the kernel's side of the seam, and folding it into highmem.o is
-# what keeps it out of the driver's one 4K page.
-OBJS     = $(KERNEL_AS) $(LEAF_AS) $(LEAF_C) user.o upage.o $(KERNEL_C) $(WIN_C) $(HIGHMEM) $(FOLDED_C_OBJ) low.o win.o $(OVLSLOT)
+# dj and ncr keep their own init in their module page; their pages have
+# room for it, and moving it out of highmem is what leaves the resident
+# headroom for the shebang code.
+OBJS     = $(KERNEL_AS) $(LEAF_AS) $(LEAF_C) user.o upage.o $(KERNEL_C) $(WIN_C) $(HIGHMEM) $(MODINIT_C_OBJ) $(FOLDED_C_OBJ) low.o win.o $(OVLSLOT)
 TREELIBS =
 
 CSRCS	= access.c acct.c balloc.c bus.c cio.c consts.c create.c cus.c \
 	 disk1.c disk1hdr.c disk2.c disk2hdr.c disk3.c disk3hdr.c \
-	 dj.c djhdr.c djinit.c dlabel.c exec.c \
+	 dj.c djhdr.c djinit.c dlabel.c exec.c execscript.c execscripthdr.c \
 	 fio.c fork.c hdca.c hdcahdr.c ialloc.c ide.c idehdr.c iget.c imap.c \
 	 job.c link.c main.c main_init.c makedate.c malloc.c memdev.c mount.c \
 	 multio.c mw.c mwhdr.c name.c ncr.c ncrhdr.c ncrinit.c nd.c ndhdr.c \
@@ -379,9 +384,8 @@ upage.o: $(LEAF_AS) $(LEAF_C) pic.o user.o
 	$(MXLD) -r -Tdata=0xf000 -o upage.o $(LEAF_AS) $(LEAF_C) pic.o user.o
 
 # highmem.o is the init-only code - main_init, cus, the MIO/console init
-# in inits.s, bcd2unix (unbcd.s), and the disk drivers' own bring-up
-# (djinit.c and its siblings as they are split out) - folded into one
-# data-only object with -Sdata.  The fold leaves the object with no text and no
+# in inits.s, bcd2unix (unbcd.s), and the PIC/probe/clock bring-up -
+# folded into one data-only object with -Sdata.  The fold leaves the object with no text and no
 # bss, and no address of its own - and -Shigh on the main link parks an
 # unplaced object of exactly that shape after bss, so it sits at _ebss
 # and binit()'s expand_bufs() mints buffer headers over it once init has
@@ -399,9 +403,9 @@ upage.o: $(LEAF_AS) $(LEAF_C) pic.o user.o
 # boot.  Split out, the init is reclaimed instead, and the page holds
 # only what running the driver needs.
 # highmem.o holds the init-only code, folded into the one image.
-highmem.o: main_init.o cus.o inits.o unbcd.o djinit.o ncrinit.o \
+highmem.o: main_init.o cus.o inits.o unbcd.o \
 		pic_init.o probe_init.o upd1990_init.o ss1clk_init.o
-	$(MXLD) -r -Sdata -o highmem.o main_init.o cus.o inits.o unbcd.o djinit.o ncrinit.o \
+	$(MXLD) -r -Sdata -o highmem.o main_init.o cus.o inits.o unbcd.o \
 		pic_init.o probe_init.o upd1990_init.o ss1clk_init.o
 
 # probe.c and probe_init.c carry ovlint[MAXNOVLINE] and walk the boot-found
@@ -524,7 +528,15 @@ unix.link: $(OBJS)
 # warning is the measure of what is left to do: it goes away when the
 # driver leaves the kernel.
 #
-$(filter-out nd.mod mem.mod io.mod pty.mod tty.mod,$(MODS:%=%.mod)): %.mod: %hdr.o %.o unix.link
+# dj and ncr carry their init in the page: the init is named by the
+# header and runs with the page mapped, and both pages have room for it.
+dj.mod: djhdr.o dj.o djinit.o unix.link
+	$(MXLD) -s -Sdata -Tdata=$(OVLBASE) -Aunix.link -o $@ djhdr.o dj.o djinit.o
+
+ncr.mod: ncrhdr.o ncr.o ncrinit.o unix.link
+	$(MXLD) -s -Sdata -Tdata=$(OVLBASE) -Aunix.link -o $@ ncrhdr.o ncr.o ncrinit.o
+
+$(filter-out dj.mod ncr.mod nd.mod mem.mod io.mod pty.mod tty.mod,$(MODS:%=%.mod)): %.mod: %hdr.o %.o unix.link
 	$(MXLD) -s -Sdata -Tdata=$(OVLBASE) -Aunix.link -o $@ $*hdr.o $*.o
 
 # The memory and ports cdevs are the same driver (sys/memdev.c).  Each

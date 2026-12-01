@@ -6,11 +6,9 @@
  *
  * This is the driver's init() (sys/ovl.h), the one entry a module hands
  * the kernel in its header.  It runs once, from ovlplace with the module's
- * page already mapped (ovlattach, sys/ovl.c), and it is folded into
- * highmem.o - the init-only region the linker parks after bss and
- * expand_bufs() reclaims as buffer headers once init has returned - so it
- * costs the running kernel nothing and, more to the point, takes nothing
- * out of the driver's one 4K page.
+ * page already mapped (ovlattach, sys/ovl.c), and it now lives in that
+ * same page (ncr.mod): 35 bytes of the 385 that were free, so it no
+ * longer costs highmem anything.
  *
  * What it does is answer whether the card is in the machine, because a
  * non-zero return is what ovlplace takes as exactly that: the driver is
@@ -27,12 +25,11 @@
  * by ARMMASTER in inits.s; and the driver reaches its card through I/O
  * ports alone, so no map register and no DMA channel has to be set up.
  *
- * A resident init cannot name anything in the module - not a function and
- * not a data object (sys/ovl.h) - and this one does not need to.  djinit
- * has to hand its board the address of a command stream out of the
- * driver's own segment and reaches it through ovldata(); this card is
- * driven by register writes, and the one address it needs (its own, in
- * boards[]) is the driver's business.  So nothing here goes near
+ * This init does not need to name anything in the driver: djinit has to
+ * hand its board the address of a command stream out of the driver's own
+ * segment and reaches it through ovldata(); this card is driven by
+ * register writes, and the one address it needs (its own, in boards[])
+ * is the driver's business.  So nothing here goes near
  * ovldata(), and seg - the page the module was placed in - goes unused.
  * The parameter is the interface's, not this file's.
  */

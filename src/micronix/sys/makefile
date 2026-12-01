@@ -138,13 +138,17 @@ WIN_C_OBJ = open.o sys2.o rdwri.o memdev.o link.o access.o
 #
 # Init-only code, folded into data-only highmem.o by the rule below and
 # reclaimed as buffer headers by expand_bufs() once init has returned.
-# The disk drivers' own bring-up (djinit, ncrinit) lives here, out of
-# their one-page modules, and so does the whole PIC/probe bring-up.
+# The whole PIC/probe/clock bring-up lives here; djinit and ncrinit now
+# ride in their own module pages.
 #
-HIGHMEM_C_SRC  = main_init.c cus.c djinit.c ncrinit.c pic_init.c \
+HIGHMEM_C_SRC  = main_init.c cus.c pic_init.c \
 	probe_init.c upd1990_init.c ss1clk_init.c
-HIGHMEM_C_OBJ  = main_init.o cus.o djinit.o ncrinit.o pic_init.o \
+HIGHMEM_C_OBJ  = main_init.o cus.o pic_init.o \
 	probe_init.o upd1990_init.o ss1clk_init.o
+
+# Driver init that now lives in the driver's own module page.
+MODINIT_C_SRC  = djinit.c ncrinit.c
+MODINIT_C_OBJ  = djinit.o ncrinit.o
 
 HIGHMEM_AS_SRC = inits.s unbcd.s
 HIGHMEM_AS_OBJ = inits.o unbcd.o
@@ -163,10 +167,11 @@ PIC_C_OBJ = pic.o
 # .c, linked together into a page at OVLBASE and stamped into the bootable
 # image (see the module rules at the end).
 #
-MODS    = dj mw ide ncr hdca nd net disk1 disk2 disk3
-MOD_OBJ = dj.o mw.o ide.o ncr.o hdca.o nd.o net.o disk1.o disk2.o disk3.o
+MODS    = dj mw ide ncr hdca nd net disk1 disk2 disk3 execscript
+MOD_OBJ = dj.o mw.o ide.o ncr.o hdca.o nd.o net.o disk1.o disk2.o disk3.o \
+	execscript.o
 MOD_HDR = djhdr.o mwhdr.o idehdr.o ncrhdr.o hdcahdr.o ndhdr.o nethdr.o \
-	disk1hdr.o disk2hdr.o disk3hdr.o
+	disk1hdr.o disk2hdr.o disk3hdr.o execscripthdr.o
 
 #
 # upd1990.c is ordinary resident C: its only callers are mount() and sys2.c,
@@ -190,17 +195,17 @@ WIN_C     = $(WIN_C_OBJ)
 # The fold's order is the cross build's, object for object: inits and
 # unbcd land between cus and the driver inits, and the PIC bring-up after
 # them.  The source lists above are only what has to be compiled.
-HIGHMEM   = main_init.o cus.o inits.o unbcd.o djinit.o ncrinit.o \
+HIGHMEM   = main_init.o cus.o inits.o unbcd.o \
 	pic_init.o probe_init.o upd1990_init.o ss1clk_init.o
 
 OBJS      = $(KERNEL_AS) $(LEAF_AS) $(LEAF_C) user.o upage.o $(KERNEL_C) \
-	$(WIN_C) low.o win.o ovlslot.o
+	$(WIN_C) $(MODINIT_C_OBJ) low.o win.o ovlslot.o
 
 MODULES = $(MOD_OBJ) $(MOD_HDR) \
 	dj.mod mw.mod ide.mod ncr.mod hdca.mod \
-	nd.mod net.mod disk1.mod disk2.mod disk3.mod \
+	nd.mod net.mod disk1.mod disk2.mod disk3.mod execscript.mod \
 	dj.page mw.page ide.page ncr.page hdca.page \
-	nd.page net.page disk1.page disk2.page disk3.page
+	nd.page net.page disk1.page disk2.page disk3.page execscript.page
 
 all: unix
 
@@ -216,8 +221,8 @@ all: unix
 $(UPAGE_AS_OBJ) $(UPAGE_LIBC_OBJ) $(KERNEL_AS_OBJ) $(HIGHMEM_AS_OBJ): $*.s
 	$(CC) -m micronix -c $*.s
 
-$(KERNEL_C_OBJ) probe.o $(WIN_C_OBJ) $(HIGHMEM_C_OBJ) $(USER_C_OBJ) \
-	$(MOD_OBJ) $(MOD_HDR): $*.c
+$(KERNEL_C_OBJ) probe.o $(WIN_C_OBJ) $(HIGHMEM_C_OBJ) $(MODINIT_C_OBJ) \
+	$(USER_C_OBJ) $(MOD_OBJ) $(MOD_HDR): $*.c
 	$(CC) $(CFLAGS) -c $*.c
 
 # The u page: the leaf code first at the base of segment USERSEG, then
@@ -355,9 +360,16 @@ unix.link: $(OBJS)
 # so its data lands at the front of the page.  -A resolves the module
 # against unix.link, and -s drops the symbol table the page would carry.
 #
-dj.mod mw.mod ide.mod ncr.mod hdca.mod nd.mod net.mod disk1.mod disk2.mod \
-	disk3.mod: $*hdr.o $*.o unix.link
+mw.mod ide.mod hdca.mod nd.mod net.mod disk1.mod disk2.mod \
+	disk3.mod execscript.mod: $*hdr.o $*.o unix.link
 	$(LD) -s -Sdata -Tdata=$(OVLBASE) -Aunix.link -o $@ $*hdr.o $*.o
+
+# dj and ncr carry their init in the page.
+dj.mod: djhdr.o dj.o djinit.o unix.link
+	$(LD) -s -Sdata -Tdata=$(OVLBASE) -Aunix.link -o $@ djhdr.o dj.o djinit.o
+
+ncr.mod: ncrhdr.o ncr.o ncrinit.o unix.link
+	$(LD) -s -Sdata -Tdata=$(OVLBASE) -Aunix.link -o $@ ncrhdr.o ncr.o ncrinit.o
 
 # The ND module is the network disk alone; the socket face that shares
 # its major number in the character namespace is net.mod.
@@ -371,7 +383,7 @@ nd.mod: ndhdr.o nd.o unix.link
 # temp file pads a short module up to the 4K the kernel will read, which
 # is the ordinary case.
 dj.page mw.page ide.page ncr.page hdca.page nd.page net.page disk1.page \
-	disk2.page disk3.page: $*.mod
+	disk2.page disk3.page execscript.page: $*.mod
 	dd if=$*.mod of=$@ bs=1 skip=16
 	dd if=$@ of=$@.p bs=4096 count=1 conv=sync
 	mv $@.p $@
@@ -389,10 +401,10 @@ dj.page mw.page ide.page ncr.page hdca.page nd.page net.page disk1.page \
 # zeros to the block size, which is the same thing the host build's
 # truncate does.
 unix: unix.link dj.page mw.page ide.page ncr.page hdca.page nd.page net.page \
-	disk1.page disk2.page disk3.page
+	disk1.page disk2.page disk3.page execscript.page
 	dd if=unix.link of=unix bs=4096 conv=sync
 	cat dj.page mw.page ide.page ncr.page hdca.page nd.page net.page \
-		disk1.page disk2.page disk3.page >> unix
+		disk1.page disk2.page disk3.page execscript.page >> unix
 	setdev -i unix
 
 # makedate is a micronix program like everything else here, and it
@@ -446,9 +458,9 @@ clean:
 	rm -f access.o $(HIGHMEM)
 	rm -f $(MOD_OBJ) $(MOD_HDR)
 	rm -f dj.mod mw.mod ide.mod ncr.mod hdca.mod
-	rm -f nd.mod net.mod disk1.mod disk2.mod disk3.mod
+	rm -f nd.mod net.mod disk1.mod disk2.mod disk3.mod execscript.mod
 	rm -f dj.page mw.page ide.page ncr.page hdca.page
-	rm -f nd.page net.page disk1.page disk2.page disk3.page
+	rm -f nd.page net.page disk1.page disk2.page disk3.page execscript.page
 	rm -f consts.rel bus.rel pic.rel net.rel ovlslot.rel
 	rm -f *.nam *.tok *.x
 

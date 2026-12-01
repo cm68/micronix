@@ -190,11 +190,10 @@ static INT8 scsiselect(struct scsiif *, UINT8);
 
 /*
  * The card's ports and the command register the presence probe reads are
- * in include/sys/ncr.h, because the resident half of this driver needs
- * them and resident code cannot name anything in a module: sys/ncrinit.c
- * is the probe, and neither is linked into the page below.  They are
- * numbers, so they travel; the driver's own tables do not, and the probe
- * is written to need none of them.
+ * in include/sys/ncr.h, because both the driver and its init use them;
+ * sys/ncrinit.c is the probe and now rides in the driver's page.  They
+ * are numbers, so they travel; the driver's own tables do not, and the
+ * probe is written to need none of them.
  */
 
 /*

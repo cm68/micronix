@@ -67,7 +67,7 @@ MANSRCS	= Intro.2 access.2 break.2 chdir.2 chmod.2 chown.2 close.2 \
 CRT0	= crt0.o
 SRCS	= $(CSRCS) $(HSRCS) $(ASSRCS) $(MANSRCS) crt0.s
 
-CSRCS	= signal.c lseek.c seek.c rename.c buf.c cleanup.c fclose.c \
+CSRCS	= signal.c lseek.c seek.c rename.c execvpe.c buf.c cleanup.c fclose.c \
 	 fflush.c filbuf.c flsbuf.c fopen.c fread.c freopen.c fwrite.c fseek.c \
 	 ftell.c rewind.c setbuf.c ungetc.c gets.c puts.c putchar.c printf.c \
 	 fprintf.c scanf.c fscanf.c isatty.c open.c

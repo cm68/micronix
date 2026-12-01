@@ -21,12 +21,14 @@
  * driver symbol and this names no kernel one; that seam is the whole
  * reason a kernel can be built with no disk drivers in it.
  *
- * data is the command block rather than something djinit() computes,
- * because djinit is resident kernel code and can name nothing inside a
- * module - not a function, and a data object no more than a function.
- * The block is in the driver's own segment, so its address is a link
- * time constant here and only here.  The kernel never looks inside it;
- * all it does with the address is hand it back to the driver.
+ * data is the command block rather than something djinit() computes.
+ * djinit now rides in the driver's page too, so it could name the block
+ * directly, but the header still carries the address and djinit still
+ * asks for it through ovldata(): one shape whether the init is in the
+ * module or in the kernel.  The block is in the driver's own segment,
+ * so its address is a link time constant here and only here.  The
+ * kernel never looks inside it; all it does with the address is hand it
+ * back to the driver.
  *
  * name is a character list rather than the string it reads as; sys/ovl.h
  * says why, and it is the same reason this file is one struct.
