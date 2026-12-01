@@ -339,18 +339,17 @@ ptrace_run()
 	    u.error = EBUSY;
 	    return 0;
 	}
-	if (p->task == 0 || !(p->mode & LOADED)) {
-	    /*
-	     * A fork child held for a tracing parent has no hardware
-	     * task yet - it has never been scheduled - but its image and
-	     * u page are complete, which is all the tracer needs to read
-	     * it.  Let that one through; the first PIOCRUN gives it a
-	     * task.
-	     */
-	    if (!(p->trace & TRACESTOP) || !(p->mode & LOADED)) {
-		u.error = EBUSY;
-		return 0;
-	    }
+	/*
+	 * A process with no hardware task yet has never been scheduled.
+	 * If its image is in core, its u page and memory are complete,
+	 * which is all the tracer needs; the first PIOCRUN gives it a
+	 * task.  That covers both a fork child held for a tracing parent
+	 * and a fresh child the tracer attaches to before its first run.
+	 * A process that is not in core has nothing to read yet.
+	 */
+	if (!(p->mode & LOADED)) {
+	    u.error = EBUSY;
+	    return 0;
 	}
 	p->tracer = (u.p - plist) + 1;
 	p->trace = 0;

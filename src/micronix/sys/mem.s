@@ -425,6 +425,7 @@ _copyin:
 9:	ld	a,12
 	ld	(MAP0+24),a	; restore the remap page
 	call	_ei
+	ld	hl,0		; 0: every byte was copied
 	pop	iy
 	pop	bc
 	pop	ix
@@ -596,6 +597,7 @@ _copyout:
 9:	ld	a,12
 	ld	(MAP0+24),a	; restore the remap page
 	call	_ei
+	ld	hl,0		; 0: every byte was copied
 	pop	iy
 	pop	bc
 	pop	ix
