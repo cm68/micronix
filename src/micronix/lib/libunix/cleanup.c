@@ -6,7 +6,7 @@
 
 _cleanup()
 {
-	static volatile uchar	i;
+	uchar	i;
 	register struct _iobuf *	ip;
 
 	i = _NFILE;
