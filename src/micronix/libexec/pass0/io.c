@@ -776,8 +776,7 @@ void
 outbufWrite(void *data, int len)
 {
     extern char lexFd;
-    if (write(lexFd, data, len) != len)
-        outfailed();
+    write(lexFd, data, len);
 }
 
 /* vim: set tabstop=4 shiftwidth=4 noexpandtab: */

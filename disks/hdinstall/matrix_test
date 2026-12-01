@@ -516,9 +516,18 @@ run_controller() {
 	3)	say "$name: install FAILED (timeout)"; return 1 ;;
 	4)	say "$name: install FAILED (no orderly shutdown)"; return 1 ;;
 	esac
+	#
+	# Bad inumber and I/O error are the source diskette's directory
+	# blocks coming back as file data - the copy is then short and
+	# the build finds no makefile.  The shell has no &&, so cptree
+	# goes on to the end and still prints PASS-DONE; these are the
+	# lines that say the install did not really work.
+	#
 	if ! stage_errors install "not a file system" \
 		"No more space" "No such device" "out of memory" \
-		"cannot execute" "cannot open" "no label"; then
+		"cannot execute" "cannot open" "no label" \
+		"Bad inumber" "I/O error" "Write error" "bfree:" \
+		"umount: File or device busy"; then
 		say "$name: install FAILED (console errors)"
 		return 1
 	fi
@@ -563,7 +572,9 @@ run_controller() {
 	done
 	if ! stage_errors build "Build unsuccessful" \
 		"*** Error code" "Don't know how to make" " differ:" "panic:" \
-		"out of memory" "swap error" "process table full"; then
+		"out of memory" "swap error" "process table full" \
+		"no rule could build code" "cannot write output file" \
+		"no space left on device" "Bad inumber" "I/O error"; then
 		say "$name: build FAILED (build errors)"
 		return 1
 	fi
