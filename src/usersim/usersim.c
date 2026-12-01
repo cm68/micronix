@@ -4572,13 +4572,18 @@ SystemCall()
             syscallstop(PSYS_NONE);
             /*
              * Leave the halt state the way the unhalt hook does, but
-             * land on the pc the tracer set, not one past it: the
-             * hook clears the HALT pin on the next tick and bumps pc,
-             * so pre-decrement it here.  The tracer has put the
-             * original instruction back and pointed pc at it.
+             * leave pc exactly where it is: the tracer has put the
+             * original instruction back and pointed pc at it, so that
+             * is the instruction to run.  Do not pre-decrement for
+             * the hook's pc bump.  The bump runs inside the next
+             * opcode fetch, after that fetch has already taken its
+             * address, so it does not move the fetch; decrementing
+             * here would run the byte before the breakpoint instead of
+             * the restored instruction.  While the tracer is stopped,
+             * the HALT sits at pc (the z80 core subtracts one for it),
+             * and the tracer's PIOCSETREGS uses the same address.
              */
             unhalt = 1;
-            z80_set_reg16(pc_reg, z80_get_reg16(pc_reg) - 1);
             return;
         }
     } else if (syscalltrace())
@@ -4669,6 +4674,16 @@ SystemCall()
         arg4 = get_word(sc + 8);
     if (sp->flag & SF_FD)
         fd = z80_get_reg16(hl_reg);
+    /*
+     * r_system() only touches the carry on the way out: on success it
+     * leaves u.hl as the worker found it, and on failure it copies
+     * u.error there.  Start from the caller's hl so the calls whose
+     * worker returns nothing - close, unlink, chmod, chown, sync and
+     * the rest - report that value instead of the previous call's
+     * result.  A case with a real result overwrites it, and every
+     * error path below sets it to the error number.
+     */
+    ret = z80_get_reg16(hl_reg);
 
     /*
      * Step the return address over the inline descriptor.  It has to
@@ -5359,8 +5374,18 @@ SystemCall()
             files[fd].noseek = 0;
             dropfd(fd);
             unmapfd(gfd);
+            /*
+             * The kernel's r_close() calls close(u.hl) and never
+             * assigns u.hl, so a successful close leaves the file
+             * descriptor in hl.  Only the carry says it worked; the
+             * library stub ignores the value.  Returning the previous
+             * call's ret here made a tracer report a close result that
+             * no program ever sees.
+             */
+            ret = gfd;
             carry_clear();
         } else {
+            ret = EBADF;
             carry_set();
         }
         break;
@@ -5807,14 +5832,16 @@ SystemCall()
         if (chmod(filename, arg2 & 07777) != 0) {
             ret = errno;
             carry_set();
-        }
-        carry_clear();
+        } else
+            carry_clear();
         break;
 
     case 16:                   /* chown <name> <mode> */
-        carry_set();
         if (am_root) {
             carry_clear();
+        } else {
+            ret = EPERM;
+            carry_set();
         }
         break;
 
@@ -6223,6 +6250,7 @@ SystemCall()
         break;
 
     case 23:                   /* setuid */
+        ret = EPERM;
         carry_set();
         break;
 
@@ -6234,6 +6262,7 @@ SystemCall()
         break;
 
     case 25:                   /* stime */
+        ret = EPERM;
         carry_set();
         break;
 
@@ -6366,6 +6395,7 @@ SystemCall()
             i |= X_OK;
         ret = access(fname(fn), i);
         if (ret == 0xffff) {
+            ret = errno;
             carry_set();
         } else {
             carry_clear();
@@ -6457,7 +6487,7 @@ SystemCall()
     case 41:
         ret = dup(fd);
         if (ret == 0xffff) {
-            ret = 0;
+            ret = errno;
             carry_set();
         } else {
             /*
@@ -7027,6 +7057,7 @@ SystemCall()
     default:
         pid();
         message("unrecognized syscall %d %x\n", code, code);
+        ret = EINVAL;
         carry_set();
         break;
     }
