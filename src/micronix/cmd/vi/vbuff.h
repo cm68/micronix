@@ -29,6 +29,8 @@
 
 /*	Here comes the types
  */
+extern void (*BUndoNote)(int kind, long pos, char *data, int len);
+
 TYPEDEF struct page_desc
 	{
 	struct page_desc *nextp, *prevp;		/* list of pages in buffer */

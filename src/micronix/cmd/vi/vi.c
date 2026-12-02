@@ -13,7 +13,7 @@
  */
 #include "vi.h"
 
-BUFF *filebuf, *yankbuf, *undobuf;
+BUFF *filebuf, *yankbuf;
 extern BUFF *cur_buff;
 extern PAGE_DESC *cur_page;
 extern int flag8;
@@ -73,9 +73,11 @@ static int vi_match(char *);
 static void vi_display(void);
 static int vi_render(int *, int *);
 static void vi_status(void);
-static void vi_saveundo(void);
+static void vi_jbegin(void);
+static void vi_jend(void);
+static void vi_jclear(void);
+static void vi_jnote(int, long, char *, int);
 static void vi_undo(void);
-static void vi_copy_whole(BUFF *, BUFF *);
 static void vi_clear(BUFF *);
 static void vi_delete(MRK *, MRK *);
 static void vi_yank(MRK *, MRK *);
@@ -232,9 +234,9 @@ static void
 vi_seek(long p)
 {
 	BToStart();
-	while (p > 32767) {
-		BMove(32767);
-		p -= 32767;
+	while (p > 8192) {
+		BMove(8192);
+		p -= 8192;
 	}
 	if (p > 0)
 		BMove((int)p);
@@ -445,51 +447,181 @@ vi_clear(BUFF *b)
 	vi_unkill(e);
 }
 
-static void
-vi_copy_whole(BUFF *src, BUFF *dst)
-{
-	MRK *e, *save;
+/*
+ * Undo is a journal of the logical changes: inserted and deleted
+ * bytes at absolute positions.  It is replayed in reverse through
+ * the buffer's own insert and delete routines, so page splits and
+ * merges are undone by the code that made them.  The journal lives
+ * in memory and is bounded; a change too large for it leaves the
+ * text correct and simply has no undo.
+ */
+#define VI_JINS		1
+#define VI_JDEL		2
+#define VI_JBUDGET	4096
 
-	vi_clear(dst);
-	BSwitchTo(src);
-	save = vi_mark();	/* the point must survive the copy */
-	BToEnd();
-	e = vi_mark();
-	BToStart();
-	BCopyRgn((void *)e, (void *)dst);
-	vi_unkill(e);
-	BPntToMrk(save);
-	vi_unkill(save);
+TYPEDEF struct vi_jent {
+	int type;
+	long pos;
+	int len;
+	char *data;
+} JENT;
+
+static JENT *vi_jents;
+static int vi_jcount, vi_jcap, vi_jused;
+static int vi_jactive, vi_jpending, vi_jfail, vi_jredo;
+static long vi_jstart;
+
+static void
+vi_jclear(void)
+{
+	int i;
+
+	for (i = 0; i < vi_jcount; i++)
+		if (vi_jents[i].data)
+			free((void *) vi_jents[i].data);
+	vi_jcount = 0;
+	vi_jused = 0;
+	vi_jactive = 0;
+	vi_jpending = 0;
+	vi_jfail = 0;
+	vi_jredo = 0;
+	vi_undovalid = 0;
 }
 
 static void
-vi_saveundo(void)
+vi_jbegin(void)
 {
-	if (!undobuf)
+	vi_jpending = 1;
+	vi_jactive = 1;
+	vi_jstart = BLocation();
+}
+
+static void
+vi_jend(void)
+{
+	vi_jactive = 0;
+	if (vi_jpending) {
+		vi_jpending = 0;
 		return;
-	vi_copy_whole(filebuf, undobuf);
-	vi_undovalid = 1;
+	}
+	if (vi_jfail) {
+		vi_undovalid = 0;
+		vi_message("Undo buffer full");
+	} else
+		vi_undovalid = vi_jcount > 0;
+}
+
+static void
+vi_jnote(int kind, long pos, char *data, int len)
+{
+	JENT *e, *ne;
+	char *d;
+	int i, nc;
+
+	if (!vi_jactive || vi_jfail || len <= 0 || cur_buff != filebuf)
+		return;
+	if (vi_jpending) {
+		vi_jclear();
+		vi_jactive = 1;
+		vi_jpending = 0;
+	}
+	if (vi_jcount > 0) {
+		e = &vi_jents[vi_jcount - 1];
+		if (e->type == kind &&
+		    ((kind == VI_JINS && e->pos + e->len == pos) ||
+		     (kind == VI_JDEL && e->pos == pos))) {
+			if (vi_jused + len > VI_JBUDGET) {
+				vi_jfail = 1;
+				return;
+			}
+			d = (char *) __malloc((unsigned) (e->len + len));
+			if (!d) {
+				vi_jfail = 1;
+				return;
+			}
+			for (i = 0; i < e->len; i++)
+				d[i] = e->data[i];
+			for (i = 0; i < len; i++)
+				d[e->len + i] = data[i];
+			free((void *) e->data);
+			e->data = d;
+			e->len += len;
+			vi_jused += len;
+			return;
+		}
+	}
+	if (vi_jused + (int) sizeof(JENT) + len > VI_JBUDGET) {
+		vi_jfail = 1;
+		return;
+	}
+	if (vi_jcount == vi_jcap) {
+		nc = vi_jcap ? vi_jcap * 2 : 16;
+		ne = (JENT *) __malloc((unsigned) (nc * sizeof(JENT)));
+		if (!ne) {
+			vi_jfail = 1;
+			return;
+		}
+		for (i = 0; i < vi_jcount; i++) {
+			ne[i].type = vi_jents[i].type;
+			ne[i].pos = vi_jents[i].pos;
+			ne[i].len = vi_jents[i].len;
+			ne[i].data = vi_jents[i].data;
+		}
+		if (vi_jents)
+			free((void *) vi_jents);
+		vi_jents = ne;
+		vi_jcap = nc;
+	}
+	d = (char *) __malloc((unsigned) len);
+	if (!d) {
+		vi_jfail = 1;
+		return;
+	}
+	for (i = 0; i < len; i++)
+		d[i] = data[i];
+	e = &vi_jents[vi_jcount++];
+	e->type = kind;
+	e->pos = pos;
+	e->len = len;
+	e->data = d;
+	vi_jused += (int) sizeof(JENT) + len;
 }
 
 static void
 vi_undo(void)
 {
-	BUFF *t;
-	long pos;
+	int i, j;
+	long pos = vi_jstart;
 
-	if (!vi_undovalid) {
+	if (!vi_undovalid || vi_jfail || vi_jcount == 0) {
 		Error("Already at oldest change");
 		return;
 	}
-	pos = BLocation();
-	t = filebuf;
-	filebuf = undobuf;
-	undobuf = t;
-	BSwitchTo(filebuf);
+	vi_jactive = 0;
+	if (!vi_jredo) {
+		for (i = vi_jcount - 1; i >= 0; i--) {
+			vi_seek(vi_jents[i].pos);
+			if (vi_jents[i].type == VI_JINS)
+				BDelete(vi_jents[i].len);
+			else
+				for (j = 0; j < vi_jents[i].len; j++)
+					BInsert(vi_jents[i].data[j]);
+		}
+		vi_jredo = 1;
+	} else {
+		for (i = 0; i < vi_jcount; i++) {
+			vi_seek(vi_jents[i].pos);
+			if (vi_jents[i].type == VI_JINS)
+				for (j = 0; j < vi_jents[i].len; j++)
+					BInsert(vi_jents[i].data[j]);
+			else
+				BDelete(vi_jents[i].len);
+		}
+		vi_jredo = 0;
+	}
+	vi_modified = 1;
 	vi_resetmarks();
 	vi_seek(pos);
-	vi_modified = 1;
-	vi_undovalid = 1;
 	vi_recenter = 1;
 }
 
@@ -522,10 +654,11 @@ vi_put(int after)
 
 	if (yankbuf == 0)
 		return;
-	vi_saveundo();
+	vi_jbegin();
 	BSwitchTo(yankbuf);
 	if (BIsStart() && BIsEnd()) {
 		BSwitchTo(filebuf);
+		vi_jend();
 		return;
 	}
 	BToStart();
@@ -551,6 +684,7 @@ vi_put(int after)
 	vi_unkill(e);
 	vi_modified = 1;
 	vi_recenter = 1;
+	vi_jend();
 }
 
 static void
@@ -599,7 +733,7 @@ vi_load(char *name)
 	if (name && *name)
 		vi_str(vi_file, name);
 	vi_modified = 0;
-	vi_undovalid = 0;
+	vi_jclear();
 	vi_resetmarks();
 	vi_recenter = 1;
 	if (!new)
@@ -622,6 +756,7 @@ vi_insert_key(int c)
 	if (c == ESCAPE) {
 		vi_state = VI_NORMAL;
 		vi_message("");
+		vi_jend();
 		return;
 	}
 	if (c == '\r' || c == '\n') {
@@ -721,10 +856,12 @@ vi_operator(int op)
 	}
 	vi_yank(a, b);
 	if (op != 'y') {
-		vi_saveundo();
+		vi_jbegin();
 		vi_delete(a, b);
 		if (op == 'c')
 			vi_startinsert('i');
+		else
+			vi_jend();
 	}
 	vi_unkill(a);
 	vi_unkill(b);
@@ -799,29 +936,31 @@ vi_normal_key(int c)
 			vi_recenter = 1;
 		}
 		break;
-	case 'i': vi_saveundo(); vi_startinsert('i'); break;
-	case 'a': vi_saveundo(); vi_startinsert('a'); break;
-	case 'I': vi_saveundo(); vi_startinsert('I'); break;
-	case 'A': vi_saveundo(); vi_startinsert('A'); break;
-	case 'o': vi_saveundo(); vi_startinsert('o'); break;
-	case 'O': vi_saveundo(); vi_startinsert('O'); break;
+	case 'i': vi_jbegin(); vi_startinsert('i'); break;
+	case 'a': vi_jbegin(); vi_startinsert('a'); break;
+	case 'I': vi_jbegin(); vi_startinsert('I'); break;
+	case 'A': vi_jbegin(); vi_startinsert('A'); break;
+	case 'o': vi_jbegin(); vi_startinsert('o'); break;
+	case 'O': vi_jbegin(); vi_startinsert('O'); break;
 	case 'x':
 		if (!BIsEnd()) {
-			vi_saveundo();
+			vi_jbegin();
 			while (n-- > 0 && !BIsEnd())
 				BDelete(1);
 			vi_modified = 1;
 			vi_recenter = 1;
+			vi_jend();
 		}
 		break;
 	case 'X':
 		if (!BIsStart()) {
-			vi_saveundo();
+			vi_jbegin();
 			while (n-- > 0 && !BIsStart()) {
 				BMove(-1);
 				BDelete(1);
 			}
 			vi_modified = 1;
+			vi_jend();
 		}
 		break;
 	case 'd': case 'c': case 'y':
@@ -833,32 +972,35 @@ vi_normal_key(int c)
 	case 'P': vi_put(0); break;
 	case 'u': vi_undo(); break;
 	case 'J':
-		vi_saveundo();
+		vi_jbegin();
 		vi_line_end();
 		if (!BIsEnd()) {
 			BDelete(1);
 			BInsert(' ');
 		}
 		vi_modified = 1;
+		vi_jend();
 		break;
 	case 'r':
 		c = TGetKb();
 		if (!BIsEnd()) {
-			vi_saveundo();
+			vi_jbegin();
 			BDelete(1);
 			BInsert(c);
 			vi_modified = 1;
+			vi_jend();
 		}
 		break;
 	case '~':
 		if (!BIsEnd()) {
 			c = Buff();
-			vi_saveundo();
+			vi_jbegin();
 			BDelete(1);
 			if (c >= 'a' && c <= 'z') c -= 32;
 			else if (c >= 'A' && c <= 'Z') c += 32;
 			BInsert(c);
 			vi_modified = 1;
+			vi_jend();
 		}
 		break;
 	case 'f': case 'F': case 't': case 'T':
@@ -1389,15 +1531,18 @@ vi_del_range(long a1, long a2)
 static void
 vi_ex_d(long a1, long a2, int isearch)
 {
-	long l, last;
+	long l, last, startpos;
 	int saved = 0;
 	MRK *orig;
 
 	if (BLength((void *)filebuf) == 0)
 		return;
+	startpos = BLocation();
 	if (!isearch) {
-		vi_saveundo();
+		vi_jbegin();
+		vi_jstart = startpos;
 		vi_del_range(a1, a2);
+		vi_jend();
 		return;
 	}
 	orig = vi_mark();
@@ -1406,7 +1551,8 @@ vi_ex_d(long a1, long a2, int isearch)
 	while (l <= last) {
 		if (vi_line_has(l)) {
 			if (!saved) {
-				vi_saveundo();
+				vi_jbegin();
+				vi_jstart = startpos;
 				saved = 1;
 			}
 			vi_del_range(l, l);
@@ -1414,6 +1560,8 @@ vi_ex_d(long a1, long a2, int isearch)
 		} else
 			l++;
 	}
+	if (saved)
+		vi_jend();
 	if (!saved)
 		BPntToMrk((void *)orig);
 	vi_unkill(orig);
@@ -1509,7 +1657,7 @@ vi_srep(char **out, int *cap, int *n, char *rep)
 }
 
 static char *
-vi_sub_line(char *line, char *rep, int global, int *didmatch, int *lenp)
+vi_sub_line(char *line, char *rep, int global, int *didmatch, long *lenp)
 {
 	char *out, *pos;
 	int cap, n;
@@ -1562,7 +1710,7 @@ vi_ex_s(char *p, long a1, long a2)
 {
 	char delim, pat[80], rep[80];
 	int pi, ri, global, print, i;
-	long l, changed = 0;
+	long l, changed = 0, startpos;
 	int saved = 0, matched = 0, printed = 0, count = 0;
 	MRK *orig;
 
@@ -1628,35 +1776,45 @@ vi_ex_s(char *p, long a1, long a2)
 		Error("Bad pattern");
 		return;
 	}
+	startpos = BLocation();
 	orig = vi_mark();
 	for (l = a1; l <= a2; l++) {
 		char *line, *new;
-		long len;
+		long len, oldlen, pfx, sfx;
 		int didmatch;
-		MRK *sm, *em;
 
 		line = vi_getline(l, &len);
 		if (!line)
 			continue;
+		oldlen = len;
 		new = vi_sub_line(line, rep, global, &didmatch, &len);
 		if (didmatch)
 			matched = 1;
 		if (didmatch && new && !cmpstr(line, new)) {
 			if (!saved) {
-				vi_saveundo();
+				vi_jbegin();
+				vi_jstart = startpos;
 				saved = 1;
 			}
+			/*
+			 * Replace only the differing middle of the line.
+			 * Removing a carriage return is then a one-byte
+			 * delete, not a delete and insert of the whole line.
+			 */
+			pfx = 0;
+			while (pfx < oldlen && pfx < len && line[pfx] == new[pfx])
+				pfx++;
+			sfx = 0;
+			while (sfx < oldlen - pfx && sfx < len - pfx &&
+			       line[oldlen - 1 - sfx] == new[len - 1 - sfx])
+				sfx++;
 			vi_goto_line(l);
-			sm = vi_mark();
-			vi_line_end();
-			em = vi_mark();
-			BPntToMrk((void *)sm);
-			if (!BIsAtMrk((void *)em))
-				BDelToMrk((void *)em);
-			for (i = 0; new[i]; i++)
+			for (i = 0; i < pfx; i++)
+				BMove(1);
+			if (oldlen - pfx - sfx > 0)
+				BDelete((unsigned) (oldlen - pfx - sfx));
+			for (i = pfx; i < len - sfx; i++)
 				BInsert(new[i]);
-			vi_unkill(sm);
-			vi_unkill(em);
 			vi_modified = 1;
 			changed = l;
 			if (print) {
@@ -1677,6 +1835,8 @@ vi_ex_s(char *p, long a1, long a2)
 			free((void *) new);
 		free((void *) line);
 	}
+	if (saved)
+		vi_jend();
 	if (!matched) {
 		BPntToMrk((void *)orig);
 		vi_unkill(orig);
@@ -1850,7 +2010,7 @@ vi_exec(char *s)
 		BToEnd();
 		e = vi_mark();
 		BToStart();
-		vi_saveundo();
+		vi_jbegin();
 		BSwitchTo(filebuf);
 		save = vi_mark();
 		BSwitchTo(tb);
@@ -1861,6 +2021,7 @@ vi_exec(char *s)
 		vi_unkill(e);
 		BDelBuff((void *)tb);
 		vi_modified = 1;
+		vi_jend();
 		return;
 	}
 	if (cmpstr(arg, "f")) {
@@ -2065,7 +2226,7 @@ vi_status(void)
  * an internal block).
  */
 #define VI_STACK	2048
-#define VI_DYNAMIC	9000
+#define VI_DYNAMIC	6000
 #define VI_FRAME	1032
 
 extern char *sbrk(int);
@@ -2116,11 +2277,11 @@ main(argc, argv)
 	BInit(swp);
 	filebuf = (BUFF *)BCreate();
 	yankbuf = (BUFF *)BCreate();
-	undobuf = (BUFF *)BCreate();
-	if (!filebuf || !yankbuf || !undobuf) {
+	if (!filebuf || !yankbuf) {
 		Error("No buffer free");
 		exit(1);
 	}
+	BUndoNote = vi_jnote;
 	if (argc > 1)
 		vi_str(vi_file, argv[1]);
 	else

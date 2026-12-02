@@ -16,3 +16,4 @@ GLOBAL COUNT		cur_char = 0, cur_plen = 0;
  *		POSITION DEPENDENCY......................
  */
 GLOBAL MRK			scrnmarks[ROWMAX-1], marks[MAXMARK];
+GLOBAL void (*BUndoNote)(int kind, long pos, char *data, int len);

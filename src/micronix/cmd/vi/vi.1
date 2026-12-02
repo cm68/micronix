@@ -73,7 +73,7 @@ d c y	Delete, change, yank with a motion or a doubled letter.
 p P	Put the yank buffer after, before the cursor.
 
 .ti -10
-u	Undo the last change.
+u	Undo the last change; a second u redoes it.
 
 .ti -10
 J r ~	Join lines, replace one character, toggle case.
@@ -144,3 +144,10 @@ This is the vi command set, not a complete vi.  It pages through the
 MINCE buffer and supports the common normal, insert and colon
 commands.  A terminal that closes reads as end of file and the
 editor exits cleanly.
+.sp
+u replays a journal of the bytes the last change inserted and
+deleted, backwards; a second u runs it forwards again.  The journal
+is kept in memory and is bounded, so a change too large for it
+leaves the text correct but cannot be undone.  The journal is not
+written to disk: a crash loses the undo, not the text.  Only a file
+write that stops halfway is a recovery problem.

@@ -50,6 +50,7 @@ int VSetMod(int flag);
 int GetGap(void);
 void mince_movmem(void *src, void *dst, int len);
 int into_mem(PAGE_DESC *tpage);
+long BLocation(void);
 
 
 BInit(swpfd)			/* set up the universe */
@@ -213,6 +214,8 @@ BDelete(quantity)		/* Delete quantity characters */
 	quan=quantity;
 	if (cur_char+quantity>cur_plen) quan=cur_plen-cur_char;
 	if (quan<0) quan=0;
+	if (BUndoNote && quan > 0)
+		BUndoNote(2, BLocation(), cur_cptr, quan);
 	cgend += quan;
 	cur_plen -= quan;
 	if (cur_page==cur_buff->lastp) quantity=quan;
@@ -265,6 +268,11 @@ BInsert(new)			/* Insert new in the buffer */
 	FAST MRK *btmark, *enmark;
 
 	if (cgstart==cgend && !page_split(PSIZE/2)) return;
+	if (BUndoNote) {
+		TEXT ch = new;
+
+		BUndoNote(1, BLocation(), &ch, 1);
+	}
 	if (cur_cptr != cgend)
 		GetGap();
 	*cgstart++ = new;
@@ -318,6 +326,8 @@ int BCopyRgn(void *vtmark, void *vtbuff)	/* copy from point to tmark to tbuff */
 				}
 		GetGap();
 		if (src<dst) dst=src;
+		if (BUndoNote && dst > 0)
+			BUndoNote(1, BLocation(), spnt, dst);
 		mince_movmem(spnt,cgstart,dst);
 		cur_plen+=dst;
 		cgstart+=dst;
