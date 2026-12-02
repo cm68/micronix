@@ -58,6 +58,7 @@ UINT8 map0[];
 
 UINT8 lowbss[];                  /* the freed low memory, 0x260 (uhdr.s) */
 extern UINT8 nbufs;             /* uhdr.s's _nbufs: the published count */
+extern UINT16 nsegs;            /* malloc.c: free 4K segments */
 
 extern UINT8 segalloc(void);    /* malloc.c: a segment is a byte */
 extern void nodev(void);             /* con.c */
@@ -81,6 +82,17 @@ extern void nodev(void);             /* con.c */
 #else
 #define MAXBUFS  256
 #endif
+
+/*
+ * Keep enough 4K segments free for user processes.  The cache is sized
+ * once, at boot, after the driver modules and the first process have
+ * taken their segments, and it cannot be given back later: a machine
+ * with little memory must not spend the rest on blocks it is not using.
+ * Thirty-two segments is 128K, or about eight processes with four pages
+ * apiece.  At 384K that still leaves a useful pool; at 512K the header
+ * area, not this reserve, is what limits the pool.
+ */
+#define MINUSERSEGS 32
 
 /*
  * The signon report: the machine summary, printed once the buffer cache
@@ -137,19 +149,33 @@ expand_bufs()
     struct buf *b;
     UINT8 seg;
     UINT8 j;
+    UINT16 maxbuf, cap;
+
+    /*
+     * Each group of eight blocks takes one segment.  Start with the
+     * eight boot blocks, then spend what remains above the user-page
+     * reserve.  The ceiling is MAXBUFS either way.
+     */
+    maxbuf = MAXBUFS;
+    if (nsegs > MINUSERSEGS) {
+        cap = 8 + (nsegs - MINUSERSEGS) * 8;
+        if (cap < maxbuf)
+            maxbuf = cap;
+    } else
+        maxbuf = 8;
 
     b = blist + 8;
-    while ((INT16)b + sizeof(*b) <= (INT16)SCRWIN && nbuf < MAXBUFS) {
+    while ((INT16)b + sizeof(*b) <= (INT16)SCRWIN && nbuf < maxbuf) {
         seg = segalloc();
         /*
-         * The inner loop carries the MAXBUFS test too.  The group is
+         * The inner loop carries the maxbuf test too.  The group is
          * eight headers, so stopping only at the top of the while would
          * overshoot the ceiling by up to seven - and one past it is a
          * counter that has wrapped.  The segment is already in hand at
          * that point, so the last group may leave some of its eight
          * blocks unused; the pool does not have to be a whole segment.
          */
-        for (j = 0; j < 8 && nbuf < MAXBUFS &&
+        for (j = 0; j < 8 && nbuf < maxbuf &&
                      (INT16)b + sizeof(*b) <= (INT16)SCRWIN; j++, b++) {
             zero(b, sizeof(*b));
             b->data = (UINT8 *)BUFWIN + j * 512;
