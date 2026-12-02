@@ -29,7 +29,10 @@ one-kilobyte pages; the pages that are not in memory are held in
 so a file larger than memory can be edited.
 .sp
 The named file is read into the first buffer; a file that does not
-exist is a new file.  The terminal is an 80 by 24 ANSI/VT100 screen.
+exist is a new file.  The terminal is ANSI/VT100, and its size is
+asked with a cursor-position report; a terminal that does not answer
+is taken to be 80 by 24.  The screen is capped at 32 rows by 132
+columns, the size of the editor's screen arrays.
 .sp 2
 .in -5
 .bd

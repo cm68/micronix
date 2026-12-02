@@ -6,8 +6,9 @@
 
 	This is the terminal support package.  It deals with where the
 	cursor is and how to get it somewhere new, and with clearing.
-	The Micronix console is ANSI/VT100 at 80 by 24; there is no
-	termcap lookup and no terminal database. */
+	The Micronix console is ANSI/VT100; the size is asked with an
+	ANSI cursor-position report and falls back to 80 by 24.  There
+	is no termcap lookup and no terminal database. */
 
 #include "std.h"
 #include "flags.h"
@@ -42,6 +43,10 @@ TPutNum(int n)
 	 * digits.  Print them in the order they are read, not reversed
 	 * through a buffer.
 	 */
+	if (n >= 100) {
+		TPutChar('0' + n / 100);
+		n %= 100;
+	}
 	if (n >= 10) {
 		TPutChar('0' + n / 10);
 		n %= 10;
@@ -49,12 +54,32 @@ TPutNum(int n)
 	TPutChar('0' + n);
 }
 
+/*
+ * The size the terminal reports, clamped to the screen arrays.  A
+ * terminal that cannot be asked, or answers with nonsense, keeps the
+ * 24 by 80 default.
+ */
+int
+TSizeSet(int rows, int cols)
+{
+	if (rows < 3 || cols < 16) {
+		rows = 24;
+		cols = 80;
+	}
+	if (rows > ROWMAX)
+		rows = ROWMAX;
+	if (cols > COLMAX)
+		cols = COLMAX;
+	nrows = rows;
+	ncols = cols;
+	return 0;
+}
+
 int
 TInit(char *term)
 {
 	TKbInit();
-	nrows = 24;
-	ncols = 80;
+	TSize();			/* ask the terminal, else 24 by 80 */
 	srow = scol = 255;		/* impossible, so the first T_Force moves */
 	TClrWind();
 	return 0;

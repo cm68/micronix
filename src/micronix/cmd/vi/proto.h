@@ -128,6 +128,8 @@ int TClrLine(void);
 int TCLEOW(void);
 int TBell(void);
 int TInit(char *term);
+int TSize(void);
+int TSizeSet(int rows, int cols);
 int TFini(void);
 int TForce(void);
 int TDisStr(int row, int col, char *string);

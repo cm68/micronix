@@ -14,7 +14,10 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/sgtty.h>
+#include <sys/signal.h>
 extern void exit(int);
+short signal(int, short);
+extern int TSizeSet(int rows, int cols);
 
 int mhz = 3;
 int delaycnt = 300;
@@ -109,9 +112,69 @@ TKbFinit()
 }
 
 /*
+ * Ask the terminal how big it is, the way stevie's windinit does.
+ * Reset origin mode and the scrolling region, park the cursor at an
+ * absurd corner (the terminal clamps it to the real bottom right),
+ * then ask where it landed.  The answer is ESC [ rows ; cols R.  A
+ * terminal that does not answer keeps the 24 by 80 default: SIGALRM
+ * one second out interrupts the read, and the handler has nothing to
+ * do but let read return.  A pipe has no cursor to ask.
+ */
+static int sizealarmset;
+static int
+sizealarm()
+{
+    return 0;
+}
+
+int
+TSize()
+{
+    char buf[30];
+    char *p;
+    int i, rows, cols;
+
+    rows = 24;
+    cols = 80;
+    if (!havetty)
+        return TSizeSet(rows, cols);
+    if (!sizealarmset) {
+        signal(SIGALRM, (void (*)(int))sizealarm);
+        sizealarmset = 1;
+    }
+    write(1, "\033[?6l", 5);             /* absolute addressing */
+    write(1, "\033[r", 3);                /* scrolling region = screen */
+    write(1, "\033[999;999H", 10);        /* send to extreme corner */
+    write(1, "\033[6n", 4);               /* ask where it landed */
+    alarm(1);
+    for (i = 0; i < (int) sizeof(buf) - 1; i++) {
+        if (read(0, &buf[i], 1) != 1)
+            break;
+        if (buf[i] == 'R')
+            break;
+    }
+    alarm(0);
+    buf[i] = '\0';
+    if (i > 3 && buf[0] == '\033' && buf[1] == '[') {
+        p = &buf[2];
+        rows = 0;
+        while (*p >= '0' && *p <= '9')
+            rows = rows * 10 + *p++ - '0';
+        cols = 0;
+        if (*p == ';') {
+            p++;
+            while (*p >= '0' && *p <= '9')
+                cols = cols * 10 + *p++ - '0';
+        }
+    }
+    return TSizeSet(rows, cols);
+}
+
+/*
  * select(2) is the poll.  The main loop draws before it waits, so a
  * blocking select is all this editor needs: when a key arrives select
- * returns and the loop reads it.  No alarm and no SIGALRM.
+ * returns and the loop reads it.  The alarm(2) in TSize is only the
+ * one-shot deadline for the size probe at startup.
  */
 int
 TKbPoll()
