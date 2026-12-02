@@ -16,6 +16,7 @@
 BUFF *filebuf, *yankbuf, *undobuf;
 extern BUFF *cur_buff;
 extern PAGE_DESC *cur_page;
+extern int flag8;
 extern int free_page(BUFF *tbuff, PAGE_DESC *tpage);
 
 char vi_file[64];
@@ -1117,28 +1118,65 @@ vi_exec(char *s)
 	Error("Not a vi command");
 }
 
+/*
+ * The screen image is kept row by row.  A row is rewritten only when
+ * its rendered text differs from what is already on the terminal, so
+ * a cursor move writes nothing but the status line, and an edit
+ * rewrites only the rows it touched.
+ */
+static char vi_oldrow[ROWMAX][COLMAX];
+static int vi_oldlen[ROWMAX];
+
+static int
+vi_cell(char *row, int len, int c)
+{
+	int i, w;
+
+	if (c == '\t') {
+		w = 8 - (len % 8);
+		for (i = 0; i < w; i++)
+			if (len < vi_cols - 1)
+				row[len++] = ' ';
+		return len;
+	}
+	if ((c > ' ' && c <= '~') ||
+	    (flag8 && !(c == 0 || (c >= 7 && c <= 13) ||
+			(c >= 27 && c <= 31)))) {
+		if (len < vi_cols - 1)
+			row[len++] = c;
+		return len;
+	}
+	if (c & ~127) {
+		if (len < vi_cols - 1)
+			row[len++] = '~';
+		c &= 127;
+	}
+	if (c < ' ' || c == 127) {
+		if (len < vi_cols - 1)
+			row[len++] = '^';
+		if (len < vi_cols - 1)
+			row[len++] = c ^ '@';
+	} else if (len < vi_cols - 1)
+		row[len++] = c;
+	return len;
+}
+
 static int
 vi_render(int *crow, int *ccol)
 {
 	MRK *cur = vi_mark();
-	int r, found = 0, c;
+	char row[COLMAX];
+	int r, i, len, found = 0, c;
 
-	/*
-	 * Do not clear the whole window here: that homes the cursor and
-	 * makes every move flash back to 0,0.  Each row is cleared to the
-	 * end as it is drawn, and the rows below the text are cleared
-	 * after it.
-	 */
 	BPntToMrk((void *)vi_topmark);
 	for (r = 0; r < vi_rows; r++) {
-		TSetPoint(r, 0);
-		TCLEOL();
+		len = 0;
 		if (BIsEnd())
 			break;
 		for (;;) {
 			if (BIsAtMrk((void *)cur)) {
 				*crow = r;
-				*ccol = TGetCol();
+				*ccol = len;
 				found = 1;
 			}
 			if (BIsEnd())
@@ -1148,8 +1186,8 @@ vi_render(int *crow, int *ccol)
 				BMove(1);
 				break;
 			}
-			TPrntChar(c);
-			if (TGetCol() >= vi_cols - 1) {
+			len = vi_cell(row, len, c);
+			if (len >= vi_cols - 1) {
 				while (!BIsEnd() && Buff() != '\n')
 					BMove(1);
 				if (!BIsEnd())
@@ -1158,14 +1196,32 @@ vi_render(int *crow, int *ccol)
 			}
 			BMove(1);
 		}
+		if (BIsAtMrk((void *)cur)) {
+			*crow = r;
+			*ccol = len;
+			found = 1;
+		}
+		if (len != vi_oldlen[r] ||
+		    (len && !cmpbuf(row, vi_oldrow[r], len))) {
+			TSetPoint(r, 0);
+			TCLEOL();
+			for (i = 0; i < len; i++)
+				TPrntChar(row[i]);
+			for (i = 0; i < len; i++)
+				vi_oldrow[r][i] = row[i];
+			vi_oldlen[r] = len;
+		}
 	}
 	for (; r < vi_rows; r++) {
-		TSetPoint(r, 0);
-		TCLEOL();
+		if (vi_oldlen[r]) {
+			TSetPoint(r, 0);
+			TCLEOL();
+			vi_oldlen[r] = 0;
+		}
 	}
 	if (!found && BIsAtMrk((void *)cur)) {
 		*crow = r < vi_rows ? r : vi_rows - 1;
-		*ccol = TGetCol();
+		*ccol = 0;
 		found = 1;
 	}
 	BPntToMrk((void *)cur);

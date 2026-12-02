@@ -210,23 +210,44 @@ TGetKb()
 {
     char c;
 
-    while (read(0, &c, 1) != 1)
+    while (read(0, &c, 1) != 1) {
+        K_Flush();
         exit(0);        /* no console left to read: leave cleanly */
+    }
     return c;
+}
+
+/*
+ * Console output is gathered here and written in one call.  The
+ * terminal code asks for a flush at the end of each display, so a
+ * screen update is a handful of writes instead of one per character.
+ */
+static char obuf[256];
+static int obuflen;
+
+int
+K_Flush()
+{
+    char *p = obuf;
+    int n = obuflen;
+
+    obuflen = 0;
+    while (n > 0) {
+        int w = write(1, p, n);
+        if (w <= 0)
+            return -1;
+        p += w;
+        n -= w;
+    }
+    return 0;
 }
 
 int
 TPutChar(int ochar)
 {
-    char c = ochar;
-
-    write(1, &c, 1);
-    return 0;
-}
-
-int
-K_Flush()
-{
+    if (obuflen >= (int) sizeof(obuf))
+        K_Flush();
+    obuf[obuflen++] = ochar;
     return 0;
 }
 

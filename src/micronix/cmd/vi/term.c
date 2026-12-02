@@ -90,6 +90,7 @@ TFini()					/* set terminal back to defaults */
 	TSetPoint(nrows-1, 0);
 	T_Force();
 	TCLEOL();
+	K_Flush();
 	TKbFinit();
 }
 
