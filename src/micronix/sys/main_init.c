@@ -83,6 +83,7 @@ extern UINT16 kino;               /* uhdr.s's _kino: the inode we booted from */
 
 /* prototypes for functions defined below */
 INT16 nread(struct inode *, UINT8 *, UINT16);
+INT8 memprobe(void);
 INT16 tmount(INT16, struct inode *, UINT8, UINT8 *);
 UINT16 imap(struct inode *, UINT16, UINT16 *, UINT8);
 struct buf * bread(UINT16, UINT16);
@@ -465,6 +466,21 @@ pcon()
 #define ADDR	(*(INT8*)0x1000)
 
 /*
+ * Read the probe byte through a function of its own.  The compiler
+ * folds a load straight after a store to the same address, using the
+ * value it just stored; that is exactly what must not happen here,
+ * because the point of the read is to see whether the page held the
+ * store at all.  Open bus reads 0xff, which looks like the -1 the
+ * decrement would have written, so a folded first read lets the probe
+ * run to MAXSEG and every machine report a full megabyte.
+ */
+INT8
+memprobe()
+{
+    return ADDR;
+}
+
+/*
  * Find out how much memory is present.
  *
  * Memory runs up from segment 16 with no gap in it, so the first page
@@ -491,7 +507,7 @@ meminit()
     for (n = 16; n < MAXSEG; n++) {
         map0[2] = n;
         ADDR = 0;
-        if (ADDR != 0 || --ADDR != -1)
+        if (memprobe() != 0 || --ADDR != -1)
             break;
     }
     for (; n < MAXSEG; n++) {
