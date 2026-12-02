@@ -1123,7 +1123,12 @@ vi_render(int *crow, int *ccol)
 	MRK *cur = vi_mark();
 	int r, found = 0, c;
 
-	TClrWind();
+	/*
+	 * Do not clear the whole window here: that homes the cursor and
+	 * makes every move flash back to 0,0.  Each row is cleared to the
+	 * end as it is drawn, and the rows below the text are cleared
+	 * after it.
+	 */
 	BPntToMrk((void *)vi_topmark);
 	for (r = 0; r < vi_rows; r++) {
 		TSetPoint(r, 0);
@@ -1153,6 +1158,10 @@ vi_render(int *crow, int *ccol)
 			}
 			BMove(1);
 		}
+	}
+	for (; r < vi_rows; r++) {
+		TSetPoint(r, 0);
+		TCLEOL();
 	}
 	if (!found && BIsAtMrk((void *)cur)) {
 		*crow = r < vi_rows ? r : vi_rows - 1;
