@@ -15,9 +15,8 @@
  * it be linked at all.  As resident kernel text its 3241 bytes did not
  * fit: the link failed with "objects out of address order (data)" 155
  * bytes short of the frame, and the buffer pool was the tighter of the
- * two budgets.  sys/TODO works both out and names the three ways it
- * could have been made to fit; docs/overlay.md is the one written for
- * this, and it is the one that was taken.  The build names it in MODS
+ * two budgets.  docs/overlay.md is the one written for this, and it is
+ * the one that was taken.  The build names it in MODS
  * (GNUmakefile) and appends its page to the kernel file, the loader
  * places it at boot (ovlplaceall, sys/main_init.c), and major 5
  * (sys/consts.c) reaches it through the same ovlopen/ovlclose/ovlstrat

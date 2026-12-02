@@ -418,7 +418,7 @@ seekto(d, track)
  * Which means a drive with more than eight heads cannot be told to change
  * its write current - that line is a head line now - and the drives large
  * enough to want the extra heads are the ones that stopped needing to be
- * told (sys/TODO has the cable).  The write current is otherwise chosen
+ * told.  The write current is otherwise chosen
  * here rather than by the drive: high until the cylinder where the drive
  * wants the low setting, and precompensation from the cylinder where it
  * wants that.  Both come from the geometry being laid down and both are the

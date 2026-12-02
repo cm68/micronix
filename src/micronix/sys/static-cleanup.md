@@ -9,9 +9,8 @@ declarations from the kernel. Scope is `sys/` only.
    every process. Used as per-call scratch it is fine only while the function
    *and everything it calls* never sleeps; the moment a disk i/o sleeps, a
    second process enters, steps on the cell, and corrupts the first. This is
-   already flagged at the top of `sys/TODO` ("declaring scalar types static
-   when the compiler runs out of registers ... very very broken code ... if
-   the function ... could sleep"). Converting scratch statics to locals gives
+   the first open item in `sys/TODO` ("Audit function-local static state").
+   Converting scratch statics to locals gives
    every process its own stack copy and removes the hazard. This is the real
    reason to do the work; the size is a bonus.
 

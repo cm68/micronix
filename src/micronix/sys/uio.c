@@ -722,7 +722,7 @@ bdrain()
  * below is what a buffer access uses: the same write, but the segment
  * that was mapped goes on a stack and comes back at brel().  Held that
  * way the window's page is the kernel's own memory whenever no hold is
- * up, which is what lets the page carry code - see TODO.
+ * up, which is what lets the page carry code.
  *
  * The pool still stops at the scratch window (SCRWIN, see expand_bufs):
  * a header in this page would be read back as buffer data for as long
