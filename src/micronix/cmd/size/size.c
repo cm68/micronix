@@ -144,6 +144,7 @@ char **argv;
     int ret = 0, hdrPrinted = 0;
     unsigned char *buf;
     long size;
+    unsigned nread;
     unsigned short magic;
 
     progname = *argv++;
@@ -179,23 +180,37 @@ char **argv;
         fseek(fp, 0L, SEEK_SET);
 
         /*
-         * size is a long, ftell's return; malloc and fread each take a
-         * 16-bit unsigned, and neither is prototyped in this build's
-         * stdio.h.  Undeclared, a long pushes four bytes where the body
-         * reads two, so fread's stream argument came out of the long's
-         * second word and fread answered 0 - the "Unknown error" size
-         * printed for every file.  Cast to the width the body reads.
+         * fread takes and returns 16-bit counts.  A file of 39957
+         * bytes returns a count that is negative as an int, so comparing
+         * it with the long size looked like a failed read - with errno
+         * still zero, hence "Unknown error".  Compare in the width
+         * fread actually returns, and refuse a file that cannot fit in
+         * one 16-bit read at all.
          */
+        if (size < 0) {
+            fprintf(stderr, "%s: %s: cannot determine size\n", progname, name);
+            fclose(fp);
+            ret = 1;
+            continue;
+        }
+        if (size > 65535L) {
+            fprintf(stderr, "%s: %s: file too large\n", progname, name);
+            fclose(fp);
+            ret = 1;
+            continue;
+        }
+
         buf = (unsigned char *)malloc((unsigned)size);
-        if (!buf) {
+        if (!buf && size != 0) {
             fprintf(stderr, "%s: out of memory\n", progname);
             fclose(fp);
             ret = 1;
             continue;
         }
 
-        if (fread(buf, 1, (unsigned)size, fp) != size) {
-            perror(name);
+        nread = (unsigned)fread(buf, 1, (unsigned)size, fp);
+        if (nread != (unsigned)size) {
+            fprintf(stderr, "%s: %s: read failed\n", progname, name);
             free(buf);
             fclose(fp);
             ret = 1;
