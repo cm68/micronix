@@ -47,6 +47,28 @@ extern UINT8 segmap[];
 extern UINT16 lastseg;            /* uhdr.s's _lastseg: the allocator hint */
 
 /*
+ * Freed u pages.  They stay marked allocated and are kept out of the
+ * general segment pool: the leaf code and read-only tables at the base
+ * of the page are identical in every process, so a page that has held
+ * a u page is worth more as a primed u page than as an uninitialized
+ * 4K.  uput() records one; uget() takes one before falling back to
+ * segalloc().  The list is bounded by NPROC because no more than that
+ * many u pages can be live at once.
+ *
+ * uprimed says whether the last uget() came from the list.  bankcopy
+ * uses it to copy only ustack and struct user, instead of segcopy-ing
+ * the whole page over the primed code.
+ */
+#define NUFREE  NPROC
+static UINT8 ufree[NUFREE];
+static UINT8 nufree;
+static UINT8 uprimed;
+
+extern UINT8 ustack[];            /* user.c, immediately below u */
+extern UINT8 *swin(UINT8);
+extern void srel(void);
+
+/*
  * Task map.  Bit n is set while task n is assigned to a process.
  *
  * The hardware has sixteen tasks and gives each of 1..15 a 32-byte map
@@ -101,6 +123,28 @@ segalloc()
         }
     }
 
+    /*
+     * No ordinary segment left.  A primed u page is still memory: take
+     * one rather than fail, even though that spends the code copy it
+     * was holding for a later u page.  Never take the current process's
+     * own u page - it is still mapped and still being executed on the
+     * way out of exit().
+     */
+    if (nufree) {
+        UINT8 i, seg;
+
+        for (i = 0; i < nufree; i++) {
+            seg = ufree[i];
+            if (u.p && seg == u.p->mem[16].seg)
+                continue;
+            ufree[i] = ufree[--nufree];     /* remove from the list */
+            nsegs--;                        /* it was counted as free */
+            lastseg = seg + 1;
+            ei();
+            return seg;
+        }
+    }
+
     ei();
 
     /*
@@ -128,6 +172,53 @@ segfree(n)
         lastseg = n;            /* advice */
     }
     ei();
+}
+
+/*
+ * Return a u page to the primed list.  segmap stays set, so general
+ * segment allocation cannot take it; if the list is full, give the
+ * page back to the ordinary pool instead.
+ */
+static void
+uput(seg)
+    UINT8 seg;
+{
+    if (seg == 0 || seg == USERSEG || !segmap[seg])
+        return;
+
+    di();
+    if (nufree < NUFREE) {
+        ufree[nufree++] = seg;
+        nsegs++;                /* available, but only segalloc's fallback */
+        ei();
+        return;
+    }
+    ei();
+    segfree(seg);
+}
+
+/*
+ * Allocate a u page, preferring a primed one.  uget() is the only
+ * caller that knows it wants a u page; general segalloc() does not
+ * take from this list, so a page on it cannot be handed out and
+ * overwritten while it is in use.
+ */
+static UINT8
+uget()
+{
+    UINT8 seg;
+
+    di();
+    if (nufree) {
+        seg = ufree[--nufree];
+        nsegs--;
+        ei();
+        uprimed = 1;
+        return seg;
+    }
+    ei();
+    uprimed = 0;
+    return segalloc();
 }
 
 /*
@@ -231,7 +322,10 @@ mfree(p)
     taskfree(p);                /* the pages are going, so is the table */
     m = p->mem;
     for (i = 16; i >= 0; i--) {
-        segfree(m[i].seg);
+        if (i == 16)
+            uput(m[i].seg);
+        else
+            segfree(m[i].seg);
         m[i].seg = 0;
     }
     mwake();
@@ -292,7 +386,9 @@ mget(p)
     grow = 0;
     for (i = 0; i < 17; i++) {
         m = &p->mem[i];
-        if (m->per == GROW) {
+        if (i == 16) {
+            m->seg = uget();
+        } else if (m->per == GROW) {
             if (grow == 0)
                 grow = segalloc();
             m->seg = grow;
@@ -443,6 +539,8 @@ bankcopy(p)
 {
     UINT8 i;
     UINT8 gseg, cseg;
+    UINT8 *uwin;
+    UINT16 uoff, ulen;
 
     /*
      * The GROW pages all share one segment: mget() hands every one of
@@ -457,7 +555,18 @@ bankcopy(p)
     gseg = 0;
     cseg = 0;
     for (i = 0; i < 17; i++)
-        if (u.p->mem[i].per == FULL)
+        if (i == 16 && uprimed) {
+            /*
+             * The page already carries the leaf code and tables.
+             * Copy only the per-process part: ustack, then u, which
+             * starts immediately after it in the page.
+             */
+            uoff = (UINT16) ustack - USERSEG * 0x1000;
+            ulen = (UINT16) &u - (UINT16) ustack + sizeof(struct user);
+            uwin = swin(p->mem[16].seg);
+            copy((char *) ustack, (char *) uwin + uoff, ulen);
+            srel();
+        } else if (u.p->mem[i].per == FULL)
             segcopy(u.p->mem[i].seg, p->mem[i].seg);    /* mem.s */
         else if (gseg == 0) {
             gseg = u.p->mem[i].seg;
