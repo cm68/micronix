@@ -23,12 +23,6 @@ CSRCS	= cmdline.c edit.c linefunc.c main.c misccmds.c normal.c window.c
 
 HSRCS	= stevie.h
 
-#
-# vi is the same program under the name the system used before the
-# rename.  A copy, one of the names the framework's ALIAS handles.
-#
-ALIAS	= vi
-
-MANSRCS	= stevie.1 vi.1
+MANSRCS	= stevie.1
 
 include $(DEPTH)/GNUmakefile.inc

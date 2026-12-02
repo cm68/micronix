@@ -21,8 +21,7 @@ CC	= ccc
 #
 CFLAGS	= -O
 BIN	= /bin
-MAN1	= stevie.1
-MAN2	= vi.1
+MAN	= stevie.1
 MANDIR	= /usr/man/man1
 PROG	= stevie
 HDRS	= stevie.h
@@ -40,11 +39,8 @@ $(OBJS): $(HDRS)
 install: $(PROG)
 	mkdir -p $(BIN)
 	cp $(PROG) $(BIN)/stevie
-	rm -f $(BIN)/vi
-	ln $(BIN)/stevie $(BIN)/vi
 	mkdir -p $(MANDIR)
-	cp $(MAN1) $(MANDIR)/$(MAN1)
-	cp $(MAN2) $(MANDIR)/$(MAN2)
+	cp $(MAN) $(MANDIR)/$(MAN)
 
 clean:
 	rm -f $(OBJS) *.nam *.tok *.x
@@ -60,6 +56,4 @@ clobber: clean
 #
 verify: $(PROG)
 	cmp $(PROG) $(BIN)/stevie
-	cmp $(PROG) $(BIN)/vi
-	cmp $(MAN1) $(MANDIR)/$(MAN1)
-	cmp $(MAN2) $(MANDIR)/$(MAN2)
+	cmp $(MAN) $(MANDIR)/$(MAN)

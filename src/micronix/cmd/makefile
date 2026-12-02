@@ -185,6 +185,7 @@ all:
 	cd uudecode ; make all
 	cd uuencode ; make all
 	cd stevie ; make all
+	cd vi ; make all
 	cd wall ; make all
 	cd wc ; make all
 	cd which ; make all
@@ -334,6 +335,7 @@ install:
 	cd uudecode ; make install
 	cd uuencode ; make install
 	cd stevie ; make install
+	cd vi ; make install
 	cd wall ; make install
 	cd wc ; make install
 	cd which ; make install
@@ -484,6 +486,7 @@ clean:
 	cd uudecode ; make clean
 	cd uuencode ; make clean
 	cd stevie ; make clean
+	cd vi ; make clean
 	cd wall ; make clean
 	cd wc ; make clean
 	cd which ; make clean
@@ -632,6 +635,7 @@ clobber:
 	cd update ; make clobber
 	cd upm ; make clobber
 	cd stevie ; make clobber
+	cd vi ; make clobber
 	cd wall ; make clobber
 	cd wc ; make clobber
 	cd which ; make clobber
@@ -786,6 +790,7 @@ verify:
 	cd uudecode ; make verify
 	cd uuencode ; make verify
 	cd stevie ; make verify
+	cd vi ; make verify
 	cd wall ; make verify
 	cd wc ; make verify
 	cd which ; make verify

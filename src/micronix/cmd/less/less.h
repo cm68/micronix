@@ -34,7 +34,7 @@
 #define	RECOMP		0
 #define	SHELL_ESCAPE	1
 #define	EDITOR		1
-#define	EDIT_PGM	"stevie"
+#define	EDIT_PGM	"vi"
 #define	GLOB		0
 #define	LOGFILE		0
 #define	ONLY_RETURN	0

@@ -1,0 +1,1271 @@
+/*
+ * vi.c - a vi command layer over MINCE's virtual buffer.
+ *
+ * STevie's command set, MINCE's paging.  The buffer, terminal and
+ * system files beside this one are MINCE's: text lives in 1K pages,
+ * a page that is not in memory is in /tmp/vi.<pid>.swp, and marks
+ * move with the text.  The commands here are vi's.
+ *
+ * The editor keeps the cursor as the buffer point and a mark at the
+ * top line.  A motion moves the point; a yank copies the range to a
+ * second buffer; a change copies the whole file to a third buffer
+ * first, so u can put it back.
+ */
+#include "vi.h"
+
+BUFF *filebuf, *yankbuf, *undobuf;
+extern BUFF *cur_buff;
+extern PAGE_DESC *cur_page;
+extern int free_page(BUFF *tbuff, PAGE_DESC *tpage);
+
+char vi_file[64];
+char vi_msg[80];
+char vi_lastpat[80];
+char vi_cmd[80];
+
+int vi_modified;
+int vi_state;
+int vi_rows, vi_cols;
+int vi_prenum;
+int vi_yankline;
+int vi_undovalid;
+int vi_recenter;
+
+/*
+ * The buffer and terminal code came from MINCE and names these.
+ * MINCE's own command layer defines them; this one has to.
+ */
+COUNT savecol;
+COUNT divide;
+COUNT tabincr = 8;
+
+int
+ClrEcho()
+{
+	vi_msg[0] = '\0';
+	return 0;
+}
+
+MRK *vi_topmark;
+long vi_insstart;
+
+static MRK *vi_mark(void);
+static void vi_unkill(MRK *m);
+static void vi_line_start(void);
+static void vi_line_end(void);
+static int vi_next_line(void);
+static int vi_prev_line(void);
+static int vi_col(void);
+static void vi_set_col(int col);
+static int vi_word(int, int);
+static int vi_word_end(int);
+static int vi_word_back(int);
+static int vi_find(int, int, int);
+static int vi_search(int, char *);
+static int vi_match(char *);
+static void vi_display(void);
+static int vi_render(int *, int *);
+static void vi_status(void);
+static void vi_saveundo(void);
+static void vi_undo(void);
+static void vi_copy_whole(BUFF *, BUFF *);
+static void vi_clear(BUFF *);
+static void vi_delete(MRK *, MRK *);
+static void vi_yank(MRK *, MRK *);
+static void vi_put(int);
+static void vi_insert_key(int);
+static void vi_normal_key(int);
+static void vi_operator(int);
+static void vi_cmdline(int);
+static void vi_exec(char *);
+static void vi_prompt(char *, char *, int);
+static void vi_message(char *);
+static void vi_resetmarks(void);
+static void vi_load(char *);
+static void vi_quit(void);
+static int vi_digit(int);
+static void vi_str(char *, char *);
+static void vi_num(char *, long);
+
+int
+Error(char *msg)
+{
+	vi_message(msg);
+	TBell();
+	return 0;
+}
+
+int
+Echo(char *msg)
+{
+	vi_message(msg);
+	return 0;
+}
+
+static void
+vi_message(char *s)
+{
+	char *d = vi_msg;
+	int n = sizeof(vi_msg) - 1;
+
+	while (*s && n-- > 0)
+		*d++ = *s++;
+	*d = '\0';
+}
+
+static void
+vi_str(char *d, char *s)
+{
+	while (*s)
+		*d++ = *s++;
+	*d = '\0';
+}
+
+static void
+vi_num(char *d, long n)
+{
+	char b[12];
+	char *p = b + sizeof(b) - 1;
+	int neg = n < 0;
+
+	*p = '\0';
+	if (neg)
+		n = -n;
+	do {
+		*--p = '0' + n % 10;
+		n /= 10;
+	} while (n);
+	if (neg)
+		*--p = '-';
+	while (*p)
+		*d++ = *p++;
+	*d = '\0';
+}
+
+static MRK *
+vi_mark(void)
+{
+	return (MRK *)BCreMrk();
+}
+
+static void
+vi_unkill(MRK *m)
+{
+	if (m)
+		BKillMrk((void *)m);
+}
+
+static void
+vi_line_start(void)
+{
+	if (BIsStart())
+		return;
+	BMove(-1);
+	if (Buff() == '\n') {
+		BMove(1);
+		return;
+	}
+	if (!BCRSearch('\n'))
+		BToStart();
+	else
+		BMove(1);
+}
+
+static void
+vi_line_end(void)
+{
+	if (BIsEnd())
+		return;
+	if (Buff() == '\n')
+		return;
+	if (BCSearch('\n'))
+		BMove(-1);
+	else
+		BToEnd();
+}
+
+static int
+vi_next_line(void)
+{
+	vi_line_end();
+	if (!BIsEnd()) {
+		BMove(1);
+		return 1;
+	}
+	return 0;
+}
+
+static int
+vi_prev_line(void)
+{
+	int moved = 0;
+
+	vi_line_start();
+	if (!BIsStart()) {
+		BMove(-1);
+		vi_line_start();
+		moved = 1;
+	}
+	return moved;
+}
+
+static int
+vi_col(void)
+{
+	return BGetCol();
+}
+
+static void
+vi_set_col(int col)
+{
+	BMakeCol(col);
+}
+
+static void
+vi_seek(long p)
+{
+	BToStart();
+	while (p > 32767) {
+		BMove(32767);
+		p -= 32767;
+	}
+	if (p > 0)
+		BMove((int)p);
+}
+
+static int
+vi_digit(int c)
+{
+	return c >= '0' && c <= '9';
+}
+
+static int
+vi_issep(int c)
+{
+	if (c == ' ' || c == '\t' || c == '\n')
+		return 1;
+	if (c == '(' || c == ')' || c == '[' || c == ']' ||
+	    c == '{' || c == '}' || c == ',' || c == ';' ||
+	    c == ':' || c == '\'' || c == '"' || c == '-')
+		return 1;
+	return 0;
+}
+
+static int
+vi_word(int dir, int big)
+{
+	int c;
+
+	if (dir > 0) {
+		if (BIsEnd())
+			return 0;
+		BMove(1);
+		while (!BIsEnd()) {
+			c = Buff();
+			if (!(big ? (c == ' ' || c == '\t' || c == '\n')
+				  : vi_issep(c)))
+				break;
+			BMove(1);
+		}
+		return 1;
+	}
+	if (BIsStart())
+		return 0;
+	BMove(-1);
+	while (!BIsStart()) {
+		c = Buff();
+		if (!(big ? (c == ' ' || c == '\t' || c == '\n')
+			  : vi_issep(c)))
+			break;
+		BMove(-1);
+	}
+	while (!BIsStart()) {
+		BMove(-1);
+		c = Buff();
+		if (big ? (c == ' ' || c == '\t' || c == '\n')
+			: vi_issep(c)) {
+			BMove(1);
+			break;
+		}
+	}
+	return 1;
+}
+
+static int
+vi_word_end(int big)
+{
+	int c;
+
+	if (BIsEnd())
+		return 0;
+	BMove(1);
+	while (!BIsEnd()) {
+		c = Buff();
+		if (!(big ? (c == ' ' || c == '\t' || c == '\n')
+			  : vi_issep(c)))
+			break;
+		BMove(1);
+	}
+	while (!BIsEnd()) {
+		c = Buff();
+		if (big ? (c == ' ' || c == '\t' || c == '\n')
+			: vi_issep(c))
+			break;
+		BMove(1);
+	}
+	if (!BIsEnd())
+		BMove(-1);
+	return 1;
+}
+
+static int
+vi_word_back(int big)
+{
+	return vi_word(0, big);
+}
+
+static int
+vi_find(int dir, int c, int until)
+{
+	if (dir > 0) {
+		BMove(1);
+		while (!BIsEnd()) {
+			if (Buff() == c) {
+				if (until)
+					BMove(-1);
+				return 1;
+			}
+			BMove(1);
+		}
+	} else {
+		BMove(-1);
+		while (!BIsStart()) {
+			if (Buff() == c) {
+				if (until)
+					BMove(1);
+				return 1;
+			}
+			BMove(-1);
+		}
+	}
+	return 0;
+}
+
+static int
+vi_match(char *pat)
+{
+	char *p = pat;
+
+	while (*p) {
+		if (BIsEnd() || Buff() != *p)
+			return 0;
+		BMove(1);
+		p++;
+	}
+	return 1;
+}
+
+static int
+vi_search(int dir, char *pat)
+{
+	MRK *start = vi_mark();
+	int found = 0;
+
+	if (!*pat)
+		return 0;
+	if (dir > 0) {
+		if (!BIsEnd())
+			BMove(1);
+		for (;;) {
+			MRK *cand = vi_mark();
+			if (vi_match(pat)) {
+				BPntToMrk(cand);
+				vi_unkill(cand);
+				found = 1;
+				break;
+			}
+			BPntToMrk(cand);
+			vi_unkill(cand);
+			if (BIsEnd()) {
+				BToStart();
+				if (BIsAtMrk(start))
+					break;
+			} else
+				BMove(1);
+			if (BIsAtMrk(start))
+				break;
+		}
+	} else {
+		if (BIsStart())
+			BToEnd();
+		else
+			BMove(-1);
+		for (;;) {
+			MRK *cand = vi_mark();
+			if (vi_match(pat)) {
+				BPntToMrk(cand);
+				vi_unkill(cand);
+				found = 1;
+				break;
+			}
+			BPntToMrk(cand);
+			vi_unkill(cand);
+			if (BIsStart()) {
+				BToEnd();
+				if (BIsAtMrk(start))
+					break;
+			} else
+				BMove(-1);
+			if (BIsAtMrk(start))
+				break;
+		}
+	}
+	BPntToMrk(start);
+	vi_unkill(start);
+	return found;
+}
+
+static void
+vi_clear(BUFF *b)
+{
+	MRK *e;
+
+	BSwitchTo(b);
+	BToEnd();
+	e = vi_mark();
+	BToStart();
+	BDelToMrk((void *)e);
+	vi_unkill(e);
+}
+
+static void
+vi_copy_whole(BUFF *src, BUFF *dst)
+{
+	MRK *e, *save;
+
+	vi_clear(dst);
+	BSwitchTo(src);
+	save = vi_mark();	/* the point must survive the copy */
+	BToEnd();
+	e = vi_mark();
+	BToStart();
+	BCopyRgn((void *)e, (void *)dst);
+	vi_unkill(e);
+	BPntToMrk(save);
+	vi_unkill(save);
+}
+
+static void
+vi_saveundo(void)
+{
+	if (!undobuf)
+		return;
+	vi_copy_whole(filebuf, undobuf);
+	vi_undovalid = 1;
+}
+
+static void
+vi_undo(void)
+{
+	BUFF *t;
+	long pos;
+
+	if (!vi_undovalid) {
+		Error("Already at oldest change");
+		return;
+	}
+	pos = BLocation();
+	t = filebuf;
+	filebuf = undobuf;
+	undobuf = t;
+	BSwitchTo(filebuf);
+	vi_resetmarks();
+	vi_seek(pos);
+	vi_modified = 1;
+	vi_undovalid = 1;
+	vi_recenter = 1;
+}
+
+static void
+vi_delete(MRK *a, MRK *b)
+{
+	BPntToMrk(a);
+	BDelToMrk((void *)b);
+	vi_modified = 1;
+	vi_recenter = 1;
+}
+
+static void
+vi_yank(MRK *a, MRK *b)
+{
+	vi_clear(yankbuf);
+	BPntToMrk(a);
+	BSwitchTo(yankbuf);
+	BToEnd();
+	BSwitchTo(filebuf);
+	BPntToMrk(a);
+	BCopyRgn((void *)b, (void *)yankbuf);
+	vi_msg[0] = '\0';
+}
+
+static void
+vi_put(int after)
+{
+	MRK *e, *save;
+
+	if (yankbuf == 0)
+		return;
+	vi_saveundo();
+	BSwitchTo(yankbuf);
+	if (BIsStart() && BIsEnd()) {
+		BSwitchTo(filebuf);
+		return;
+	}
+	BToStart();
+	BToEnd();
+	e = vi_mark();
+	BToStart();
+	BSwitchTo(filebuf);
+	if (vi_yankline) {
+		if (after) {
+			vi_line_end();
+			if (!BIsEnd())
+				BMove(1);
+		} else
+			vi_line_start();
+	} else if (after)
+		BMove(1);
+	save = vi_mark();
+	BSwitchTo(yankbuf);
+	BCopyRgn((void *)e, (void *)filebuf);
+	BSwitchTo(filebuf);
+	BPntToMrk(save);
+	vi_unkill(save);
+	vi_unkill(e);
+	vi_modified = 1;
+	vi_recenter = 1;
+}
+
+static void
+vi_resetmarks(void)
+{
+	if (vi_topmark)
+		BKillMrk((void *)vi_topmark);
+	vi_topmark = 0;
+	BSwitchTo(filebuf);
+	BToStart();
+	vi_topmark = vi_mark();
+	vi_recenter = 0;
+}
+
+/*
+ * BReadFile always appends one empty page after the text.  While that
+ * page is there the point can sit at the end of the page before it and
+ * still not be BIsEnd(), and make_offset walks one byte past the page.
+ * Trim the empty page so the last text page is the last page.
+ */
+static void
+vi_trim(void)
+{
+	PAGE_DESC *p;
+
+	if (!cur_buff)
+		return;
+	p = cur_buff->lastp;
+	if (!p || p == cur_buff->firstp || p->plen != 0)
+		return;
+	if (p == cur_page)
+		BToStart();
+	if (cur_buff->pnt_page == p)
+		cur_buff->pnt_page = cur_buff->firstp;
+	free_page(cur_buff, p);
+}
+
+static void
+vi_load(char *name)
+{
+	int new;
+
+	BSwitchTo(filebuf);
+	new = BReadFile(name);
+	vi_trim();
+	if (name && *name)
+		vi_str(vi_file, name);
+	vi_modified = 0;
+	vi_undovalid = 0;
+	vi_resetmarks();
+	vi_recenter = 1;
+	if (!new)
+		vi_message("[New File]");
+	else
+		vi_message("");
+}
+
+static void
+vi_quit(void)
+{
+	TFini();
+	BFini();
+	exit(0);
+}
+
+static void
+vi_insert_key(int c)
+{
+	if (c == ESCAPE) {
+		vi_state = VI_NORMAL;
+		vi_message("");
+		return;
+	}
+	if (c == '\r' || c == '\n') {
+		BInsert('\n');
+		vi_modified = 1;
+		return;
+	}
+	if (c == 0177 || c == '\b') {
+		if (BLocation() > vi_insstart) {
+			BMove(-1);
+			BDelete(1);
+			vi_modified = 1;
+		}
+		return;
+	}
+	if (c == '\t') {
+		BInsert('\t');
+		vi_modified = 1;
+		return;
+	}
+	BInsert(c);
+	vi_modified = 1;
+}
+
+static void
+vi_startinsert(int where)
+{
+	vi_state = VI_INSERT;
+	switch (where) {
+	case 'a':
+		if (!BIsEnd())
+			BMove(1);
+		break;
+	case 'A':
+		vi_line_end();
+		break;
+	case 'I':
+		vi_line_start();
+		break;
+	case 'o':
+		vi_line_end();
+		BInsert('\n');
+		vi_modified = 1;
+		break;
+	case 'O':
+		vi_line_start();
+		BInsert('\n');
+		BMove(-1);
+		vi_modified = 1;
+		break;
+	}
+	vi_insstart = BLocation();
+}
+
+static void
+vi_operator(int op)
+{
+	int c, n, linewise = 0, big = 0;
+	MRK *a, *b;
+
+	c = TGetKb();
+	n = vi_prenum ? vi_prenum : 1;
+	if (c == op) {
+		linewise = 1;
+		c = 'j';
+	}
+	if (c == 'W' || c == 'B' || c == 'E')
+		big = 1;
+	if (linewise) {
+		int i;
+
+		vi_line_start();
+		a = vi_mark();
+		for (i = 0; i < n; i++)
+			if (!vi_next_line() && i + 1 < n)
+				break;
+		b = vi_mark();
+		vi_yankline = YANK_LINE;
+	} else {
+		a = vi_mark();
+		for (n = vi_prenum ? vi_prenum : 1; n > 0; n--) {
+			switch (c) {
+			case 'h': if (!BIsStart()) BMove(-1); break;
+			case 'l': if (!BIsEnd()) BMove(1); break;
+			case 'j': vi_next_line(); break;
+			case 'k': vi_prev_line(); break;
+			case 'w': vi_word(1, big); break;
+			case 'b': vi_word(0, big); break;
+			case 'e': vi_word_end(big); break;
+			case '0': vi_line_start(); break;
+			case '$': vi_line_end(); break;
+			case 'G': BToEnd(); vi_recenter = 1; break;
+			}
+		}
+		b = vi_mark();
+		vi_yankline = YANK_CHAR;
+	}
+	vi_yank(a, b);
+	if (op != 'y') {
+		vi_saveundo();
+		vi_delete(a, b);
+		if (op == 'c')
+			vi_startinsert('i');
+	}
+	vi_unkill(a);
+	vi_unkill(b);
+}
+
+static void
+vi_normal_key(int c)
+{
+	int n, col, hadcount;
+
+	if (vi_digit(c) && (vi_prenum > 0 || c != '0')) {
+		vi_prenum = vi_prenum * 10 + c - '0';
+		return;
+	}
+	hadcount = vi_prenum != 0;
+	n = vi_prenum ? vi_prenum : 1;
+	vi_prenum = 0;
+	vi_msg[0] = '\0';
+
+	switch (c) {
+	case 'h': case 'l': case 'j': case 'k':
+		col = vi_col();
+		while (n-- > 0) {
+			if (c == 'h' && !BIsStart()) BMove(-1);
+			else if (c == 'l' && !BIsEnd()) BMove(1);
+			else if (c == 'j') { vi_next_line(); vi_set_col(col); }
+			else if (c == 'k') { vi_prev_line(); vi_set_col(col); }
+		}
+		break;
+	case '0': vi_line_start(); break;
+	case '^':
+		vi_line_start();
+		while (!BIsEnd() && (Buff() == ' ' || Buff() == '\t'))
+			BMove(1);
+		break;
+	case '$': vi_line_end(); break;
+	case ' ': if (!BIsEnd()) BMove(1); break;
+	case '\b': if (!BIsStart()) BMove(-1); break;
+	case '+': vi_next_line(); break;
+	case '-': vi_prev_line(); break;
+	case 'w': case 'W':
+		while (n-- > 0) vi_word(1, c == 'W');
+		break;
+	case 'b': case 'B':
+		while (n-- > 0) vi_word(0, c == 'B');
+		break;
+	case 'e': case 'E':
+		while (n-- > 0) vi_word_end(c == 'E');
+		break;
+	case 'G':
+		if (hadcount) {
+			BToStart();
+			while (--n > 0 && vi_next_line())
+				;
+		} else {
+			BToEnd();
+			if (!BIsStart())
+				BMove(-1);
+		}
+		vi_line_start();
+		vi_recenter = 1;
+		break;
+	case 'g':
+		c = TGetKb();
+		if (c == 'g') {
+			if (hadcount) {
+				BToStart();
+				while (--n > 0 && vi_next_line())
+					;
+			} else
+				BToStart();
+			vi_recenter = 1;
+		}
+		break;
+	case 'i': vi_saveundo(); vi_startinsert('i'); break;
+	case 'a': vi_saveundo(); vi_startinsert('a'); break;
+	case 'I': vi_saveundo(); vi_startinsert('I'); break;
+	case 'A': vi_saveundo(); vi_startinsert('A'); break;
+	case 'o': vi_saveundo(); vi_startinsert('o'); break;
+	case 'O': vi_saveundo(); vi_startinsert('O'); break;
+	case 'x':
+		if (!BIsEnd()) {
+			vi_saveundo();
+			while (n-- > 0 && !BIsEnd())
+				BDelete(1);
+			vi_modified = 1;
+			vi_recenter = 1;
+		}
+		break;
+	case 'X':
+		if (!BIsStart()) {
+			vi_saveundo();
+			while (n-- > 0 && !BIsStart()) {
+				BMove(-1);
+				BDelete(1);
+			}
+			vi_modified = 1;
+		}
+		break;
+	case 'd': case 'c': case 'y':
+		vi_prenum = n;
+		vi_operator(c);
+		vi_prenum = 0;
+		break;
+	case 'p': vi_put(1); break;
+	case 'P': vi_put(0); break;
+	case 'u': vi_undo(); break;
+	case 'J':
+		vi_saveundo();
+		vi_line_end();
+		if (!BIsEnd()) {
+			BDelete(1);
+			BInsert(' ');
+		}
+		vi_modified = 1;
+		break;
+	case 'r':
+		c = TGetKb();
+		if (!BIsEnd()) {
+			vi_saveundo();
+			BDelete(1);
+			BInsert(c);
+			vi_modified = 1;
+		}
+		break;
+	case '~':
+		if (!BIsEnd()) {
+			c = Buff();
+			vi_saveundo();
+			BDelete(1);
+			if (c >= 'a' && c <= 'z') c -= 32;
+			else if (c >= 'A' && c <= 'Z') c += 32;
+			BInsert(c);
+			vi_modified = 1;
+		}
+		break;
+	case 'f': case 'F': case 't': case 'T':
+		n = c;
+		c = TGetKb();
+		vi_find(n == 'f' || n == 't', c, n == 't' || n == 'T');
+		break;
+	case '/': case '?':
+		vi_cmdline(c);
+		break;
+	case 'n':
+		if (vi_lastpat[0])
+			vi_search(1, vi_lastpat);
+		break;
+	case 'N':
+		if (vi_lastpat[0])
+			vi_search(0, vi_lastpat);
+		break;
+	case ':':
+		vi_cmdline(':');
+		break;
+	case CTRL('F'):
+		while (n-- > 0) {
+			int i;
+			for (i = 0; i < vi_rows - 2; i++)
+				vi_next_line();
+			vi_recenter = 1;
+		}
+		break;
+	case CTRL('B'):
+		while (n-- > 0) {
+			int i;
+			for (i = 0; i < vi_rows - 2; i++)
+				vi_prev_line();
+			vi_recenter = 1;
+		}
+		break;
+	case CTRL('D'):
+		while (n-- > 0) {
+			int i;
+			for (i = 0; i < vi_rows / 2; i++)
+				vi_next_line();
+			vi_recenter = 1;
+		}
+		break;
+	case CTRL('U'):
+		while (n-- > 0) {
+			int i;
+			for (i = 0; i < vi_rows / 2; i++)
+				vi_prev_line();
+			vi_recenter = 1;
+		}
+		break;
+	default:
+		break;
+	}
+}
+
+static void
+vi_prompt(char *label, char *buf, int size)
+{
+	int i = 0, c;
+
+	vi_str(buf, "");
+	for (;;) {
+		TSetPoint(vi_rows, 0);
+		TCLEOL();
+		TPrntStr(label);
+		TPrntStr(buf);
+		TForce();
+		c = TGetKb();
+		if (c == ESCAPE) {
+			buf[0] = '\0';
+			return;
+		}
+		if (c == '\r' || c == '\n') {
+			buf[i] = '\0';
+			return;
+		}
+		if (c == 0177 || c == '\b') {
+			if (i > 0)
+				buf[--i] = '\0';
+			continue;
+		}
+		if (i < size - 1) {
+			buf[i++] = c;
+			buf[i] = '\0';
+		}
+	}
+}
+
+static void
+vi_cmdline(int first)
+{
+	if (first == ':' || first == '/' || first == '?') {
+		vi_prompt(first == ':' ? ":" : (first == '/' ? "/" : "?"),
+		    vi_cmd, sizeof(vi_cmd));
+		if (first == ':') {
+			if (vi_cmd[0])
+				vi_exec(vi_cmd);
+		} else {
+			if (vi_cmd[0])
+				vi_str(vi_lastpat, vi_cmd);
+			if (vi_lastpat[0]) {
+				vi_search(first == '/', vi_lastpat);
+				vi_recenter = 1;
+			}
+		}
+	}
+}
+
+static void
+vi_exec(char *s)
+{
+	char *p = s, *arg;
+	char *d;
+	int force = 0;
+
+	while (*p == ' ')
+		p++;
+	if (!*p)
+		return;
+	arg = p;
+	while (*p && *p != ' ')
+		p++;
+	if (*p) {
+		*p++ = '\0';
+		while (*p == ' ')
+			p++;
+	}
+	if (p[-1] == '!') {
+		p[-1] = '\0';
+		force = 1;
+	}
+	if (cmpstr(arg, "q")) {
+		if (vi_modified && !force) {
+			Error("No write since last change");
+			return;
+		}
+		vi_quit();
+	}
+	if (cmpstr(arg, "q!")) {
+		vi_quit();
+	}
+	if (cmpstr(arg, "w") || cmpstr(arg, "wq") || cmpstr(arg, "x")) {
+		d = *p ? p : vi_file;
+		if (!*d) {
+			Error("No file name");
+			return;
+		}
+		if (!BWriteFile(d))
+			Error("Write error");
+		else {
+			vi_modified = 0;
+			vi_message("written");
+		}
+		if (cmpstr(arg, "w"))
+			return;
+		vi_quit();
+	}
+	if (cmpstr(arg, "e")) {
+		if (vi_modified && !force) {
+			Error("No write since last change");
+			return;
+		}
+		vi_load(*p ? p : vi_file);
+		return;
+	}
+	if (cmpstr(arg, "r")) {
+		BUFF *tb;
+		MRK *e, *save;
+
+		if (!*p) {
+			Error("No file name");
+			return;
+		}
+		tb = (BUFF *)BCreate();
+		if (!tb) {
+			Error("No buffer free");
+			return;
+		}
+		BSwitchTo(tb);
+		if (!BReadFile(p)) {
+			BDelBuff((void *)tb);
+			BSwitchTo(filebuf);
+			Error("Cannot read file");
+			return;
+		}
+		BToStart();
+		BToEnd();
+		e = vi_mark();
+		BToStart();
+		vi_saveundo();
+		BSwitchTo(filebuf);
+		save = vi_mark();
+		BSwitchTo(tb);
+		BCopyRgn((void *)e, (void *)filebuf);
+		BSwitchTo(filebuf);
+		BPntToMrk(save);
+		vi_unkill(save);
+		vi_unkill(e);
+		BDelBuff((void *)tb);
+		vi_modified = 1;
+		return;
+	}
+	if (cmpstr(arg, "f")) {
+		vi_message(vi_file);
+		return;
+	}
+	if (cmpstr(arg, "=")) {
+		char b[40];
+		long n = 1;
+		MRK *m = vi_mark();
+
+		BToStart();
+		while (BIsBeforeMrk((void *)m)) {
+			if (Buff() == '\n')
+				n++;
+			BMove(1);
+		}
+		BPntToMrk((void *)m);
+		vi_unkill(m);
+		vi_num(b, n);
+		vi_message(b);
+		return;
+	}
+	if (cmpstr(arg, "$=")) {
+		char b[40];
+		long n = 1;
+		MRK *m = vi_mark();
+		int lastnl = 0;
+
+		BToStart();
+		while (!BIsEnd()) {
+			lastnl = Buff() == '\n';
+			if (lastnl)
+				n++;
+			BMove(1);
+		}
+		if (lastnl)
+			n--;
+		BPntToMrk((void *)m);
+		vi_unkill(m);
+		vi_num(b, n);
+		vi_message(b);
+		return;
+	}
+	if (cmpstr(arg, "set")) {
+		vi_message("options are fixed");
+		return;
+	}
+	if (vi_digit(arg[0])) {
+		long line = 0;
+		char *q = arg;
+		while (vi_digit(*q))
+			line = line * 10 + *q++ - '0';
+		BToStart();
+		while (--line > 0 && vi_next_line())
+			;
+		vi_recenter = 1;
+		return;
+	}
+	Error("Not a vi command");
+}
+
+static int
+vi_render(int *crow, int *ccol)
+{
+	MRK *cur = vi_mark();
+	int r, found = 0, c;
+
+	TClrWind();
+	BPntToMrk((void *)vi_topmark);
+	for (r = 0; r < vi_rows; r++) {
+		TSetPoint(r, 0);
+		TCLEOL();
+		if (BIsEnd())
+			break;
+		for (;;) {
+			if (BIsAtMrk((void *)cur)) {
+				*crow = r;
+				*ccol = TGetCol();
+				found = 1;
+			}
+			if (BIsEnd())
+				break;
+			c = Buff();
+			if (c == '\n') {
+				BMove(1);
+				break;
+			}
+			TPrntChar(c);
+			if (TGetCol() >= vi_cols - 1) {
+				while (!BIsEnd() && Buff() != '\n')
+					BMove(1);
+				if (!BIsEnd())
+					BMove(1);
+				break;
+			}
+			BMove(1);
+		}
+	}
+	if (!found && BIsAtMrk((void *)cur)) {
+		*crow = r < vi_rows ? r : vi_rows - 1;
+		*ccol = TGetCol();
+		found = 1;
+	}
+	BPntToMrk((void *)cur);
+	vi_unkill(cur);
+	return found;
+}
+
+static void
+vi_display(void)
+{
+	int crow = 0, ccol = 0, found, i;
+	MRK *cur;
+
+	if (!vi_topmark) {
+		BToStart();
+		vi_topmark = vi_mark();
+	}
+	cur = vi_mark();
+	if (vi_recenter) {
+		BPntToMrk((void *)cur);
+		vi_line_start();
+		for (i = 0; i < vi_rows / 2; i++)
+			vi_prev_line();
+		vi_unkill(vi_topmark);
+		vi_topmark = vi_mark();
+		vi_recenter = 0;
+	}
+	for (;;) {
+		BPntToMrk((void *)vi_topmark);
+		if (BIsAfterMrk((void *)cur)) {
+			vi_prev_line();
+			vi_unkill(vi_topmark);
+			vi_topmark = vi_mark();
+			continue;
+		}
+		BPntToMrk((void *)cur);
+		found = vi_render(&crow, &ccol);
+		if (found)
+			break;
+		BPntToMrk((void *)vi_topmark);
+		vi_next_line();
+		vi_unkill(vi_topmark);
+		vi_topmark = vi_mark();
+	}
+	vi_unkill(cur);
+	vi_status();
+	TSetPoint(crow, ccol);
+	TForce();
+}
+
+static void
+vi_status(void)
+{
+	char b[80];
+
+	TSetPoint(vi_rows, 0);
+	TCLEOL();
+	TPrntStr(vi_file);
+	if (vi_modified)
+		TPrntStr(" [Modified]");
+	TPrntStr("  ");
+	if (vi_msg[0])
+		TPrntStr(vi_msg);
+	else {
+		vi_num(b, BLocation());
+		TPrntStr(b);
+		TPrntStr(" bytes");
+	}
+	TForce();
+}
+
+int
+main(argc, argv)
+	int argc;
+	char *argv[];
+{
+	int swp;
+
+	TInit(0);
+	vi_rows = TMaxRow() - 1;
+	vi_cols = TMaxCol();
+	swp = create(uname(), UPDATE, 1);
+	if (swp < 0) {
+		Error("Cannot open swap file");
+		exit(1);
+	}
+	BInit(swp);
+	filebuf = (BUFF *)BCreate();
+	yankbuf = (BUFF *)BCreate();
+	undobuf = (BUFF *)BCreate();
+	if (!filebuf || !yankbuf || !undobuf) {
+		Error("No buffer free");
+		exit(1);
+	}
+	if (argc > 1)
+		vi_str(vi_file, argv[1]);
+	else
+		vi_str(vi_file, "main");
+	vi_load(vi_file);
+	BSwitchTo(filebuf);
+	vi_state = VI_NORMAL;
+	vi_prenum = 0;
+	for (;;) {
+		vi_display();
+		if (!TKbPoll())
+			continue;
+		if (vi_state == VI_INSERT)
+			vi_insert_key(TGetKb());
+		else
+			vi_normal_key(TGetKb());
+	}
+}

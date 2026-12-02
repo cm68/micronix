@@ -494,6 +494,7 @@ src/micronix/cmd/upm/*.rel
 src/micronix/cmd/uudecode/uudecode
 src/micronix/cmd/uuencode/uuencode
 src/micronix/cmd/stevie/vi
+src/micronix/cmd/vi/vi
 src/micronix/cmd/stevie/stevie
 src/micronix/cmd/wall/wall
 src/micronix/cmd/stevie/svi
