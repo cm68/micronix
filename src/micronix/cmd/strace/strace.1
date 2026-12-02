@@ -66,6 +66,25 @@ af.
 The byte is put back and the process is pointed at it again, so the
 instruction the breakpoint displaced runs normally.
 .sp
+If the program is the only argument and does not name a program but
+reads as a shell command line (it contains a blank or a shell
+metacharacter),
+.bd
+strace
+runs it through
+.bd
+/bin/sh -c
+instead, so a quoted pipeline is traced as one command:
+.sp
+.in +5
+.nf
+     strace 'man ls | less'
+.fi
+.in -5
+.sp
+The name is tried first, so a file whose name really does contain a
+blank still runs as named.
+.sp
 With
 .bd
 -f

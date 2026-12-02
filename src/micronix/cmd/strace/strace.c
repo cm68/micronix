@@ -4,6 +4,11 @@
  * strace [-E] [-f] [-o file] [-v] [-n number] -p pid
  * strace [-E] [-f] [-o file] [-v] [-n number] program [args...]
  *
+ * A lone program argument that does not name a program but reads as a
+ * shell command line is run through /bin/sh -c, so a quoted pipeline
+ * can be traced as one command.  The name is tried first, so a file
+ * whose name really does contain a blank still runs as named.
+ *
  * The kernel does the stopping, not the decoding.  A process attached
  * to /dev/proc stops at the entry of every system call when syscall
  * tracing is on; it stops on the far side of a HALT the tracer wrote as
@@ -872,6 +877,23 @@ usage()
     exit(1);
 }
 
+/*
+ * Does this read as a shell command line?  A blank or a shell
+ * metacharacter says yes.  The caller asks only after the name itself
+ * failed to exec, so a file whose name contains a blank still wins.
+ */
+static int
+shellcommand(line)
+char *line;
+{
+    char *p;
+
+    for (p = line; *p; p++)
+	if (strchr(" \t\n|&;<>()$`\\\"'*?[]{}~#!", *p))
+	    return 1;
+    return 0;
+}
+
 main(argc, argv)
 int argc;
 char **argv;
@@ -930,7 +952,16 @@ char **argv;
 	     * shell would have done, and the e passes the environment on
 	     * instead of the empty one exec(2) gives.
 	     */
-	    execvpe(prog, &argv[pi], environ);
+	    if (execvpe(prog, &argv[pi], environ) < 0 &&
+		errno == ENOENT && pi == argc - 1 && shellcommand(prog)) {
+		char *shargv[4];
+
+		shargv[0] = "sh";
+		shargv[1] = "-c";
+		shargv[2] = prog;
+		shargv[3] = 0;
+		execvpe("/bin/sh", shargv, environ);
+	    }
 	    perror("strace: exec");
 	    exit(1);
 	}
