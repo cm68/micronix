@@ -1,0 +1,48 @@
+.he "clear (1)                   12/02/26                    clear (1)"
+.fo "                               -#-"
+.in 5
+.rm 65
+.bd
+NAME
+.in +5
+.br
+.bd
+clear
+- clear the terminal screen
+.sp 2
+.in -5
+.bd
+SYNTAX
+.in +5
+.br
+.bd
+clear
+.sp 2
+.in -5
+.bd
+DESCRIPTION
+.in +5
+.br
+Clear writes the ANSI erase-display and cursor-home sequences to the
+standard output.  The whole display is erased and the cursor is left
+at the home position.
+.sp
+Clear does not change the scrolling region or origin mode.  A program
+that leaves either set can confine the cursor even after the display
+is erased; reset (1) restores the full-screen region and the normal
+modes.
+.sp 2
+.in -5
+.bd
+NOTES
+.in +5
+.br
+The terminal is assumed to understand ANSI escape sequences.  Clear
+writes nothing else, and does not consult a terminal database.
+.sp 2
+.in -5
+.bd
+SEE ALSO
+.in +5
+.br
+reset (1), vi (1)

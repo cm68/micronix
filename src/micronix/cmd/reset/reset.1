@@ -1,0 +1,50 @@
+.he "reset (1)                   12/02/26                    reset (1)"
+.fo "                               -#-"
+.in 5
+.rm 65
+.bd
+NAME
+.in +5
+.br
+.bd
+reset
+- reset the terminal's scrolling region and modes
+.sp 2
+.in -5
+.bd
+SYNTAX
+.in +5
+.br
+.bd
+reset
+.sp 2
+.in -5
+.bd
+DESCRIPTION
+.in +5
+.br
+Reset writes the ANSI sequences that restore a full-screen scrolling
+region and a known terminal state.  It resets the scrolling region,
+turns origin mode off, turns autowrap on, makes the cursor visible,
+resets character attributes, and homes the cursor.
+.sp
+Reset does not erase the display.  Use clear (1) to erase it.
+.sp 2
+.in -5
+.bd
+NOTES
+.in +5
+.br
+A full-screen program can leave a scrolling region set when it exits.
+vi (1) does; the shell that follows is then confined to that region
+until something resets it.  Reset is that something.
+.sp
+The terminal is assumed to understand ANSI escape sequences.  Reset
+writes nothing else, and does not consult a terminal database.
+.sp 2
+.in -5
+.bd
+SEE ALSO
+.in +5
+.br
+clear (1), vi (1)

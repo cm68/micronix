@@ -60,6 +60,7 @@ all:
 	cd chmod ; make all
 	cd chown ; make all
 	cd clean ; make all
+	cd clear ; make all
 	cd cmp ; make all
 	cd comm ; make all
 	cd common ; make all
@@ -145,6 +146,7 @@ all:
 	cd ratfor ; make all
 	cd rcp ; make all
 	cd rshd ; make all
+	cd reset ; make all
 	cd rm ; make all
 	cd rmdir ; make all
 	cd s ; make all
@@ -205,6 +207,7 @@ install:
 	cd chmod ; make install
 	cd chown ; make install
 	cd clean ; make install
+	cd clear ; make install
 	cd cmp ; make install
 	cd comm ; make install
 	cd common ; make install
@@ -290,6 +293,7 @@ install:
 	cd ratfor ; make install
 	cd rcp ; make install
 	cd rshd ; make install
+	cd reset ; make install
 	cd rm ; make install
 	cd rmdir ; make install
 	cd s ; make install
@@ -351,6 +355,7 @@ clean:
 	cd chmod ; make clean
 	cd chown ; make clean
 	cd clean ; make clean
+	cd clear ; make clean
 	cd cmp ; make clean
 	cd comm ; make clean
 	cd common ; make clean
@@ -436,6 +441,7 @@ clean:
 	cd ratfor ; make clean
 	cd rcp ; make clean
 	cd rshd ; make clean
+	cd reset ; make clean
 	cd rm ; make clean
 	cd rmdir ; make clean
 	cd s ; make clean
@@ -497,6 +503,7 @@ clobber:
 	cd chmod ; make clobber
 	cd chown ; make clobber
 	cd clean ; make clobber
+	cd clear ; make clobber
 	cd cmp ; make clobber
 	cd comm ; make clobber
 	cd common ; make clobber
@@ -582,6 +589,7 @@ clobber:
 	cd ratfor ; make clobber
 	cd rcp ; make clobber
 	cd rshd ; make clobber
+	cd reset ; make clobber
 	cd rm ; make clobber
 	cd rmdir ; make clobber
 	cd s ; make clobber
@@ -645,6 +653,7 @@ verify:
 	cd chmod ; make verify
 	cd chown ; make verify
 	cd clean ; make verify
+	cd clear ; make verify
 	cd cmp ; make verify
 	cd comm ; make verify
 	cd common ; make verify
@@ -730,6 +739,7 @@ verify:
 	cd ratfor ; make verify
 	cd rcp ; make verify
 	cd rshd ; make verify
+	cd reset ; make verify
 	cd rm ; make verify
 	cd rmdir ; make verify
 	cd s ; make verify

@@ -200,7 +200,8 @@ MANINSTDIR = $(ROOT)$(MANDIR)
 # nothing of a kind omits that variable.
 #
 EXTRA	?=
-SRCS	?= $(CSRCS) $(HSRCS) $(ASSRCS) $(MANSRCS) $(EXTRA)
+SCRIPTS	?=
+SRCS	?= $(CSRCS) $(HSRCS) $(ASSRCS) $(SCRIPTS) $(MANSRCS) $(EXTRA)
 
 MKFILE	 = $(wildcard ?akefile)
 DOCFILES = $(DOCSRCS:.mp=.0) $(DOCSRCS:.ic=.3)
@@ -239,6 +240,21 @@ RECURSE = @for d in $(DIRS) ; do \
 INSTALLMAN = @if [ -n "$(strip $(MANSRCS))" ] ; then \
 		mkdir -p $(MANINSTDIR) ; \
 		cp $(MANSRCS) $(MANINSTDIR) ; \
+	fi
+
+#
+# A command can be a shell script instead of a compiled program.  The
+# source keeps its .sh suffix, so clobber cannot mistake it for the
+# installed command; the suffix comes off when it is installed.
+#
+INSTALLSCRIPTS = @if [ -n "$(strip $(SCRIPTS))" ] ; then \
+		mkdir -p $(INSTDIR) ; \
+		for s in $(SCRIPTS) ; do \
+			n=`basename $$s .sh` ; \
+			rm -f $(INSTDIR)/$$n ; \
+			cp $$s $(INSTDIR)/$$n ; \
+			chmod 755 $(INSTDIR)/$$n ; \
+		done ; \
 	fi
 
 #
@@ -434,6 +450,7 @@ $(OBJS): $(HSRCS) $(SYSHDRS)
 ifeq ($(strip $(TARGET)),)
 install:
 	$(RECURSE)
+	$(INSTALLSCRIPTS)
 	$(INSTALLMAN)
 else
 ifeq ($(suffix $(TARGET)),.a)
