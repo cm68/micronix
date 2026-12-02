@@ -1,4 +1,4 @@
-.he "size (1)                     8/16/26                     size (1)"
+.he "size (1)                     12/02/26                    size (1)"
 .fo "                               -#-"
 .in 5
 .rm 65
@@ -26,6 +26,8 @@ DESCRIPTION
 Size prints, for each Whitesmiths object file, the number of bytes in
 its text, data and bss segments, and their total in decimal and hex.
 An archive is walked and each member reported as name(member).
+Both the Whitesmiths archive magic and the V7 magic written by ar(1)
+are recognised; the archive's symbol index is skipped.
 .sp 2
 .in -5
 .bd

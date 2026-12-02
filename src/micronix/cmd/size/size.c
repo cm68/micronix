@@ -1,19 +1,23 @@
 /*
  * size - display Whitesmith's object file sizes
  *
- * Output format matches linux 'size' command
+ * Output format matches linux 'size' command.
+ *
+ * An object is a 16-byte header followed by its segments.  An archive
+ * is a sequence of member headers followed by member data: 16-byte
+ * headers with a 2-byte length in the Whitesmiths form, 26-byte
+ * headers with a 4-byte length in the V7 form.  Only the headers are
+ * read; the bodies are skipped with fseek.  Reading the whole file
+ * merely to look at its first sixteen bytes is what put a 40K object
+ * through a 16-bit buffer.
  */
-#ifdef linux
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#else
-#include <stdio.h>
-#endif
-
 #include <obj.h>
 
-#include <stdlib.h>
+#define WSHDRSIZ	16		/* whitesmiths archive header */
+
 char *progname;
 int verbose;
 
@@ -32,6 +36,19 @@ read16(buf)
 unsigned char *buf;
 {
     return buf[0] | (buf[1] << 8);
+}
+
+/*
+ * read 32-bit little-endian value
+ */
+unsigned long
+read32(buf)
+unsigned char *buf;
+{
+    return (unsigned long)buf[0] |
+           ((unsigned long)buf[1] << 8) |
+           ((unsigned long)buf[2] << 16) |
+           ((unsigned long)buf[3] << 24);
 }
 
 /*
@@ -55,21 +72,15 @@ char *name;
 }
 
 /*
- * process a single object file
+ * process a single object header
  */
 int
-processObj(buf, size, name)
+processObj(buf, name)
 unsigned char *buf;
-long size;
 char *name;
 {
     unsigned short text_size, data_size, bss_size;
     unsigned long total;
-
-    if (size < 16) {
-        fprintf(stderr, "%s: %s: file too small\n", progname, name);
-        return 1;
-    }
 
     if (buf[0] != MAGIC) {
         fprintf(stderr, "%s: %s: not an object file\n", progname, name);
@@ -79,7 +90,7 @@ char *name;
     text_size = read16(buf + 4);
     data_size = read16(buf + 6);
     bss_size = read16(buf + 8);
-    total = text_size + data_size + bss_size;
+    total = (unsigned long) text_size + data_size + bss_size;
 
     printf("%7u\t%7u\t%7u\t%7lu\t%7lx\t%s\n",
            text_size, data_size, bss_size, total, total, name);
@@ -91,48 +102,80 @@ char *name;
 }
 
 /*
- * process an archive file
+ * process an archive.  The two-byte magic has already been read.
  */
 int
-processAr(buf, size, name)
-unsigned char *buf;
-long size;
+processAr(fp, magic, name)
+FILE *fp;
+unsigned short magic;
 char *name;
 {
-    long pos = 2;  /* skip magic */
+    unsigned char hdr[V7_HDRSIZ];
+    unsigned char objhdr[16];
     char membername[15];
-    unsigned short memberlen;
-    int i, ret = 0;
     char fullname[256];
+    unsigned long memberlen, pad;
+    int hsz, i, n, ret = 0;
 
-    while (pos < size) {
-        /* read 14-byte name */
-        if (pos + 16 > size)
-            break;
+    hsz = (magic == V7_MAGIC) ? V7_HDRSIZ : WSHDRSIZ;
 
-        for (i = 0; i < 14 && buf[pos + i]; i++)
-            membername[i] = buf[pos + i];
-        membername[i] = '\0';
-
-        /* end marker is null name */
-        if (membername[0] == '\0')
-            break;
-
-        memberlen = read16(buf + pos + 14);
-        pos += 16;
-
-        if (pos + memberlen > size) {
+    for (;;) {
+        n = fread(hdr, 1, hsz, fp);
+        if (n == 0)
+            break;              /* clean end at a member boundary */
+        if (n != hsz) {
             fprintf(stderr, "%s: %s: truncated archive\n", progname, name);
             return 1;
         }
 
-        sprintf(fullname, "%s(%s)", name, membername);
-        ret |= processObj(buf + pos, memberlen, fullname);
+        for (i = 0; i < 14 && hdr[i]; i++)
+            membername[i] = hdr[i];
+        membername[i] = '\0';
 
-        pos += memberlen;
+        /* a null name ends the archive */
+        if (membername[0] == '\0')
+            break;
+
+        if (hsz == V7_HDRSIZ) {
+            memberlen = read32(hdr + 14 + V7_SIZEOFF);
+            pad = memberlen & 1;        /* v7 pads members to even */
+        } else {
+            memberlen = read16(hdr + 14);
+            pad = 0;
+        }
+
+        /* the symbol index is not an object */
+        if (strncmp(membername, "__.SYMDEF", 9) == 0) {
+            if (fseek(fp, (long) (memberlen + pad), SEEK_CUR) != 0)
+                goto seekerr;
+            continue;
+        }
+
+        if (memberlen < 16) {
+            if (fseek(fp, (long) (memberlen + pad), SEEK_CUR) != 0)
+                goto seekerr;
+            continue;
+        }
+
+        if (fread(objhdr, 1, 16, fp) != 16) {
+            fprintf(stderr, "%s: %s: truncated archive\n", progname, name);
+            return 1;
+        }
+
+        if (objhdr[0] == MAGIC) {
+            sprintf(fullname, "%s(%s)", name, membername);
+            ret |= processObj(objhdr, fullname);
+        }
+
+        if (fseek(fp, (long) (memberlen - 16 + pad), SEEK_CUR) != 0)
+            goto seekerr;
     }
 
     return ret;
+
+seekerr:
+    fprintf(stderr, "%s: %s: seek failed\n", progname, name);
+    return 1;
 }
 
 int
@@ -142,10 +185,9 @@ char **argv;
 {
     FILE *fp;
     int ret = 0, hdrPrinted = 0;
-    unsigned char *buf;
-    long size;
-    unsigned nread;
+    unsigned char hdr[16];
     unsigned short magic;
+    int n;
 
     progname = *argv++;
     argc--;
@@ -175,65 +217,40 @@ char **argv;
             continue;
         }
 
-        fseek(fp, 0L, SEEK_END);
-        size = ftell(fp);
-        fseek(fp, 0L, SEEK_SET);
-
-        /*
-         * fread takes and returns 16-bit counts.  A file of 39957
-         * bytes returns a count that is negative as an int, so comparing
-         * it with the long size looked like a failed read - with errno
-         * still zero, hence "Unknown error".  Compare in the width
-         * fread actually returns, and refuse a file that cannot fit in
-         * one 16-bit read at all.
-         */
-        if (size < 0) {
-            fprintf(stderr, "%s: %s: cannot determine size\n", progname, name);
+        n = fread(hdr, 1, 2, fp);
+        if (n != 2) {
+            fprintf(stderr, "%s: %s: file too small\n", progname, name);
             fclose(fp);
             ret = 1;
             continue;
         }
-        if (size > 65535L) {
-            fprintf(stderr, "%s: %s: file too large\n", progname, name);
-            fclose(fp);
-            ret = 1;
-            continue;
-        }
+        magic = read16(hdr);
 
-        buf = (unsigned char *)malloc((unsigned)size);
-        if (!buf && size != 0) {
-            fprintf(stderr, "%s: out of memory\n", progname);
-            fclose(fp);
-            ret = 1;
-            continue;
-        }
-
-        nread = (unsigned)fread(buf, 1, (unsigned)size, fp);
-        if (nread != (unsigned)size) {
-            fprintf(stderr, "%s: %s: read failed\n", progname, name);
-            free(buf);
-            fclose(fp);
-            ret = 1;
-            continue;
-        }
-        fclose(fp);
-
-        if (!hdrPrinted) {
-            printf("   text\t   data\t    bss\t    dec\t    hex\tfilename\n");
-            hdrPrinted = 1;
-        }
-
-        if (size >= 2) {
-            magic = read16(buf);
-            if (magic == AR_MAGIC) {
-                ret |= processAr(buf, size, name);
-                free(buf);
+        if (hdr[0] == MAGIC) {
+            if (fread(hdr + 2, 1, 14, fp) != 14) {
+                fprintf(stderr, "%s: %s: truncated object\n",
+                        progname, name);
+                fclose(fp);
+                ret = 1;
                 continue;
             }
+            if (!hdrPrinted) {
+                printf("   text\t   data\t    bss\t    dec\t    hex\tfilename\n");
+                hdrPrinted = 1;
+            }
+            ret |= processObj(hdr, name);
+        } else if (magic == AR_MAGIC || magic == V7_MAGIC) {
+            if (!hdrPrinted) {
+                printf("   text\t   data\t    bss\t    dec\t    hex\tfilename\n");
+                hdrPrinted = 1;
+            }
+            ret |= processAr(fp, magic, name);
+        } else {
+            fprintf(stderr, "%s: %s: not an object or archive\n",
+                    progname, name);
+            ret = 1;
         }
-
-        ret |= processObj(buf, size, name);
-        free(buf);
+        fclose(fp);
     }
 
     return ret;
