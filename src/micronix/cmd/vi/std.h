@@ -95,9 +95,10 @@ extern char *uname(void);
 extern char **getflags(int argc, char **argv, int *bflag, int *newargc);
 extern char *ExeCute(char *cmd, char *tmpfile);
 
-#define nalloc(size, unused)	malloc(size)
+#define nalloc(size, unused)	__malloc(size)
 
 /* libc members this program uses. */
+extern void *__malloc(unsigned int size);
 extern void *malloc(unsigned int size);
 extern void free(void *p);
 extern void exit(int status);

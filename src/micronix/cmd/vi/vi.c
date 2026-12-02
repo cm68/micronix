@@ -1054,7 +1054,7 @@ vi_getline(long n, long *lenp)
 		vi_unkill(m);
 		return 0;
 	}
-	buf = (char *)malloc((unsigned) len + 1);
+	buf = (char *)__malloc((unsigned) len + 1);
 	if (!buf) {
 		vi_unkill(m);
 		return 0;
@@ -1448,7 +1448,7 @@ vi_sapp(char **buf, int *cap, int *n, char *s, int len)
 		}
 		if (*n + len + 1 > nc)
 			return -1;
-		nb = (char *)malloc((unsigned) nc);
+		nb = (char *)__malloc((unsigned) nc);
 		if (!nb)
 			return -1;
 		for (i = 0; i < *n; i++)
@@ -1519,7 +1519,7 @@ vi_sub_line(char *line, char *rep, int global, int *didmatch, int *lenp)
 	cap = (int) len + 64;
 	if (cap > 20001)
 		cap = 20001;
-	out = (char *)malloc((unsigned) cap);
+	out = (char *)__malloc((unsigned) cap);
 	if (!out)
 		return 0;
 	n = 0;
@@ -2056,6 +2056,47 @@ vi_status(void)
 	TForce();
 }
 
+/*
+ * Size the page pool from the memory that is actually there.  The
+ * image is loaded at the bottom of the 64K space and the stack starts
+ * at the top; leave room for the stack and for the page descriptors
+ * and substitution buffers that are allocated while editing.  Each
+ * 1K frame costs 1032 bytes in this malloc (it rounds the request to
+ * an internal block).
+ */
+#define VI_STACK	2048
+#define VI_DYNAMIC	9000
+#define VI_FRAME	1032
+
+extern char *sbrk(int);
+extern unsigned getsp(void);
+extern int pagemax;
+
+static void
+vi_setpages(void)
+{
+	unsigned base, sp, avail;
+	int n;
+
+	base = (unsigned) sbrk(0);
+	sp = getsp();
+	if (sp <= base) {
+		pagemax = PAGEMIN;
+		return;
+	}
+	avail = sp - base;
+	if (avail <= VI_STACK + VI_DYNAMIC) {
+		pagemax = PAGEMIN;
+		return;
+	}
+	n = (avail - VI_STACK - VI_DYNAMIC) / VI_FRAME;
+	if (n < PAGEMIN)
+		n = PAGEMIN;
+	if (n > PAGEMAX)
+		n = PAGEMAX;
+	pagemax = n;
+}
+
 int
 main(argc, argv)
 	int argc;
@@ -2071,6 +2112,7 @@ main(argc, argv)
 		Error("Cannot open swap file");
 		exit(1);
 	}
+	vi_setpages();
 	BInit(swp);
 	filebuf = (BUFF *)BCreate();
 	yankbuf = (BUFF *)BCreate();

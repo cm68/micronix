@@ -26,7 +26,10 @@ DESCRIPTION
 Vi is the vi command set over MINCE's virtual buffer.  Text lives in
 one-kilobyte pages; the pages that are not in memory are held in
 /tmp/vi.<pid>.swp.  The file is not limited to the 64K address space,
-so a file larger than memory can be edited.
+so a file larger than memory can be edited.  At startup the editor
+gives as much of the free address space as it can to the in-memory
+page pool, keeping room for the page table, the command buffers and
+the stack; in the current image that is twelve pages.
 .sp
 The named file is read into the first buffer; a file that does not
 exist is a new file.  The terminal is ANSI/VT100, and its size is
