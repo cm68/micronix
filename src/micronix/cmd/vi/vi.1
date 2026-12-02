@@ -84,7 +84,7 @@ J r ~	Join lines, replace one character, toggle case.
 .in -10
 .sp
 The colon commands are :w, :w file, :q, :q!, :wq, :x, :e file,
-:r file, :f, :=, :$=, :set, :p and :d.
+:r file, :f, :=, :$=, :set, :p, :d and :s.
 .sp
 A colon command may carry an ex address or a range of addresses: a
 line number, . for the current line, $ for the last line, % for the
@@ -95,12 +95,19 @@ the pattern is a basic regular expression, so ^, $, ., *, a bracket
 class, \e(...\e) groups and \e1 back references work; a backslash
 quotes the delimiter.
 .sp
-For now p and d are the commands that take an address.  p prints the
-lines, and a range that does not fit pages with "-- More --".  d
-deletes the addressed lines; with no address it deletes the current
-line.  A lone /re/ or ?re? address with p prints, or with d deletes,
-every line in the file that matches, in file order.  An address
-alone moves to that line; the other colon commands take no address.
+For now p, d and s take an address.  p prints the lines, and a range
+that does not fit pages with "-- More --".  d deletes the addressed
+lines; with no address it deletes the current line.  A lone /re/ or
+?re? address with p prints, or with d deletes, every line in the
+file that matches, in file order.  An address alone moves to that
+line; the other colon commands take no address.
+.sp
+The substitute command is :[range]s/pattern/replacement/[gp].  It
+works on the addressed lines, or the current line, and the pattern
+is a basic regular expression.  The replacement may use & for the
+whole match and \e1 .. \e9 for groups, with \e& and \e\e for
+literals.  g replaces every occurrence on a line, and p prints each
+changed line.  The delimiter may be any character, not only /.
 .sp 2
 .in -5
 .bd

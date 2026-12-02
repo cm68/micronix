@@ -26,6 +26,7 @@ static char expbuf[ESIZE];
 static unsigned char circf;
 static char *braslist[NBRA];
 static char *braelist[NBRA];
+char *re_start, *re_end;
 static char bittab[] = {
 	1, 2, 4, 8, 16, 32, 64, 128
 };
@@ -168,17 +169,46 @@ re_match(char *line)
 	char *p = line;
 	int i;
 
-	for (i = 0; i < NBRA; i++) {
-		braslist[i] = 0;
-		braelist[i] = 0;
-	}
-	if (circf)
+	if (circf) {
+		for (i = 0; i < NBRA; i++) {
+			braslist[i] = 0;
+			braelist[i] = 0;
+		}
+		re_start = p;
 		return re_advance(p, expbuf);
+	}
 	do {
+		for (i = 0; i < NBRA; i++) {
+			braslist[i] = 0;
+			braelist[i] = 0;
+		}
+		re_start = p;
 		if (re_advance(p, expbuf))
 			return 1;
 	} while (*p++);
 	return 0;
+}
+
+char *
+re_group_start(int i)
+{
+	if (i < 0 || i >= NBRA)
+		return 0;
+	return braslist[i];
+}
+
+char *
+re_group_end(int i)
+{
+	if (i < 0 || i >= NBRA)
+		return 0;
+	return braelist[i];
+}
+
+int
+re_anchored(void)
+{
+	return circf;
 }
 
 static int
@@ -208,6 +238,7 @@ char *lp, *ep;
 		return 0;
 
 	case CEOF:
+		re_end = lp;
 		return 1;
 
 	case CCL:

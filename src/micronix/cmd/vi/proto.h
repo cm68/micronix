@@ -13,6 +13,10 @@
 /* regex.c */
 int re_compile(char *pat);
 int re_match(char *line);
+int re_anchored(void);
+char *re_group_start(int i);
+char *re_group_end(int i);
+extern char *re_start, *re_end;
 
 /* vbuff1.c / vbuff2.c */
 int BSwitchTo(void *tbuff);

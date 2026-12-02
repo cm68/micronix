@@ -1026,13 +1026,12 @@ vi_goto_line(long n)
 	vi_line_start();
 }
 
-static int
-vi_line_has(long n)
+static char *
+vi_getline(long n, long *lenp)
 {
 	MRK *m;
 	char *buf, *d;
 	long len;
-	int ok;
 
 	vi_goto_line(n);
 	m = vi_mark();
@@ -1042,7 +1041,7 @@ vi_line_has(long n)
 		BMove(1);
 	}
 	BPntToMrk((void *)m);
-	if (len > 30000) {       /* a line the 64K heap cannot hold */
+	if (len > 20000) {       /* more than the substitution heap */
 		vi_unkill(m);
 		return 0;
 	}
@@ -1058,6 +1057,20 @@ vi_line_has(long n)
 	}
 	*d = '\0';
 	vi_unkill(m);
+	*lenp = len;
+	return buf;
+}
+
+static int
+vi_line_has(long n)
+{
+	char *buf;
+	long len;
+	int ok;
+
+	buf = vi_getline(n, &len);
+	if (!buf)
+		return 0;
 	ok = re_match(buf);
 	free((void *) buf);
 	return ok;
@@ -1397,6 +1410,283 @@ vi_ex_d(long a1, long a2, int isearch)
 	vi_unkill(orig);
 }
 
+static int
+vi_alnum(int c)
+{
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+	    (c >= '0' && c <= '9');
+}
+
+/*
+ * Append len bytes of s to a malloc'd string that grows to at most
+ * 20001 bytes.  The caller keeps the capacity in cap and the length
+ * in n.
+ */
+static int
+vi_sapp(char **buf, int *cap, int *n, char *s, int len)
+{
+	int i, nc;
+	char *nb;
+
+	if (*n + len + 1 > *cap) {
+		nc = *cap;
+		while (nc < *n + len + 1) {
+			if (nc > 10000) {
+				nc = 20001;
+				break;
+			}
+			nc *= 2;
+		}
+		if (*n + len + 1 > nc)
+			return -1;
+		nb = (char *)malloc((unsigned) nc);
+		if (!nb)
+			return -1;
+		for (i = 0; i < *n; i++)
+			nb[i] = (*buf)[i];
+		free((void *) *buf);
+		*buf = nb;
+		*cap = nc;
+	}
+	while (len-- > 0)
+		(*buf)[(*n)++] = *s++;
+	return 0;
+}
+
+/*
+ * Expand the replacement text for the match just found.  & is the
+ * whole match,  .. \9 are groups, \& and \ are literals, and a
+ * backslash before anything else quotes it.
+ */
+static int
+vi_srep(char **out, int *cap, int *n, char *rep)
+{
+	char *p = rep;
+	char *s, *e;
+	int i;
+
+	while (*p) {
+		if (*p == '&') {
+			if (vi_sapp(out, cap, n, re_start, (int)(re_end - re_start)) < 0)
+				return -1;
+			p++;
+		} else if (*p == '\\' && p[1]) {
+			p++;
+			if (*p >= '1' && *p <= '9') {
+				i = *p - '1';
+				s = re_group_start(i);
+				e = re_group_end(i);
+				if (s && e)
+					if (vi_sapp(out, cap, n, s, (int)(e - s)) < 0)
+						return -1;
+			} else if (*p == '&') {
+				if (vi_sapp(out, cap, n, "&", 1) < 0)
+					return -1;
+			} else if (*p == '\\') {
+				if (vi_sapp(out, cap, n, "\\", 1) < 0)
+					return -1;
+			} else {
+				if (vi_sapp(out, cap, n, p, 1) < 0)
+					return -1;
+			}
+			p++;
+		} else {
+			if (vi_sapp(out, cap, n, p, 1) < 0)
+				return -1;
+			p++;
+		}
+	}
+	return 0;
+}
+
+static char *
+vi_sub_line(char *line, char *rep, int global, int *didmatch, int *lenp)
+{
+	char *out, *pos;
+	int cap, n;
+	long len;
+
+	len = lenstr(line);
+	cap = (int) len + 64;
+	if (cap > 20001)
+		cap = 20001;
+	out = (char *)malloc((unsigned) cap);
+	if (!out)
+		return 0;
+	n = 0;
+	*didmatch = 0;
+	pos = line;
+	for (;;) {
+		if (!re_match(pos))
+			break;
+		*didmatch = 1;
+		if (vi_sapp(&out, &cap, &n, pos, (int)(re_start - pos)) < 0)
+			goto bad;
+		if (vi_srep(&out, &cap, &n, rep) < 0)
+			goto bad;
+		if (re_end == re_start) {
+			if (*re_end) {
+				if (vi_sapp(&out, &cap, &n, re_end, 1) < 0)
+					goto bad;
+				pos = re_end + 1;
+			} else {
+				pos = re_end;
+				break;
+			}
+		} else
+			pos = re_end;
+		if (!global || re_anchored())
+			break;
+	}
+	if (vi_sapp(&out, &cap, &n, pos, (int) lenstr(pos)) < 0)
+		goto bad;
+	out[n] = '\0';
+	*lenp = n;
+	return out;
+bad:
+	free((void *) out);
+	return 0;
+}
+
+static void
+vi_ex_s(char *p, long a1, long a2)
+{
+	char delim, pat[80], rep[80];
+	int pi, ri, global, print, i;
+	long l, changed = 0;
+	int saved = 0, matched = 0, printed = 0, count = 0;
+	MRK *orig;
+
+	delim = *p++;
+	pi = 0;
+	while (*p && *p != delim) {
+		if (*p == '\\' && p[1]) {
+			if (pi < (int) sizeof(pat) - 1)
+				pat[pi++] = *p;
+			p++;
+		}
+		if (pi < (int) sizeof(pat) - 1)
+			pat[pi++] = *p;
+		p++;
+	}
+	if (*p != delim) {
+		Error("Bad substitute");
+		return;
+	}
+	p++;
+	pat[pi] = '\0';
+	ri = 0;
+	while (*p && *p != delim) {
+		if (*p == '\\' && p[1]) {
+			if (ri < (int) sizeof(rep) - 1)
+				rep[ri++] = *p;
+			p++;
+		}
+		if (ri < (int) sizeof(rep) - 1)
+			rep[ri++] = *p;
+		p++;
+	}
+	if (*p != delim) {
+		Error("Bad substitute");
+		return;
+	}
+	p++;
+	rep[ri] = '\0';
+	global = print = 0;
+	while (*p) {
+		if (*p == 'g')
+			global = 1;
+		else if (*p == 'p')
+			print = 1;
+		else if (*p != ' ' && *p != '\t') {
+			Error("Bad substitute");
+			return;
+		}
+		p++;
+	}
+	if (!pat[0]) {
+		if (vi_expat[0])
+			vi_str(pat, vi_expat);
+		else if (vi_lastpat[0])
+			vi_str(pat, vi_lastpat);
+		else {
+			Error("No previous pattern");
+			return;
+		}
+	} else
+		vi_str(vi_expat, pat);
+	if (re_compile(pat) < 0) {
+		Error("Bad pattern");
+		return;
+	}
+	orig = vi_mark();
+	for (l = a1; l <= a2; l++) {
+		char *line, *new;
+		long len;
+		int didmatch;
+		MRK *sm, *em;
+
+		line = vi_getline(l, &len);
+		if (!line)
+			continue;
+		new = vi_sub_line(line, rep, global, &didmatch, &len);
+		if (didmatch)
+			matched = 1;
+		if (didmatch && new && !cmpstr(line, new)) {
+			if (!saved) {
+				vi_saveundo();
+				saved = 1;
+			}
+			vi_goto_line(l);
+			sm = vi_mark();
+			vi_line_end();
+			em = vi_mark();
+			BPntToMrk((void *)sm);
+			if (!BIsAtMrk((void *)em))
+				BDelToMrk((void *)em);
+			for (i = 0; new[i]; i++)
+				BInsert(new[i]);
+			vi_unkill(sm);
+			vi_unkill(em);
+			vi_modified = 1;
+			changed = l;
+			if (print) {
+				if (!printed) {
+					vi_rawstr("\n");
+					printed = 1;
+				}
+				vi_goto_line(l);
+				vi_exputline();
+				count++;
+				if (count >= vi_rows - 1) {
+					vi_more();
+					count = 0;
+				}
+			}
+		}
+		if (new)
+			free((void *) new);
+		free((void *) line);
+	}
+	if (!matched) {
+		BPntToMrk((void *)orig);
+		vi_unkill(orig);
+		Error("No match");
+		return;
+	}
+	if (printed) {
+		if (count > 0)
+			vi_more();
+		vi_scr_reset();
+	} else if (!saved)
+		BPntToMrk((void *)orig);
+	vi_unkill(orig);
+	if (changed) {
+		vi_goto_line(changed);
+		vi_recenter = 1;
+	}
+}
+
 static void
 vi_exec(char *s)
 {
@@ -1433,6 +1723,10 @@ vi_exec(char *s)
 			a1 = a2;
 			a2 = t;
 		}
+		if (*p == 's' && p[1] && !vi_alnum(p[1])) {
+			vi_ex_s(p + 1, a1, a2);
+			return;
+		}
 		if (*p == 'p') {
 			if (isearch)
 				vi_ex_p_all();
@@ -1457,6 +1751,12 @@ vi_exec(char *s)
 			return;
 		}
 		Error("Address not allowed");
+		return;
+	}
+	if (*p == 's' && p[1] && !vi_alnum(p[1])) {
+		long l = vi_curline();
+
+		vi_ex_s(p + 1, l, l);
 		return;
 	}
 	arg = p;
