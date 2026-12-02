@@ -12,7 +12,9 @@ DEPTH	= ../..
 DIR	= kstat
 CLASS	= cmd
 
-CSRCS	= kstat.c
+CSRCS	= kstat.c kstat_proc.c kstat_fs.c
+
+HSRCS	= kstat.h
 
 MANSRCS	= kstat.1
 

@@ -19,7 +19,7 @@ BIN	= /bin
 MAN	= kstat.1
 MANDIR	= /usr/man/man1
 PROG	= kstat
-OBJS	= kstat.o
+OBJS	= kstat.o kstat_proc.o kstat_fs.o
 
 all: $(PROG)
 

@@ -28,14 +28,9 @@
 #include <sys/sys.h>
 #include <sys/fs.h>
 #include <sys/stat.h>
-#include <sys/proc.h>
-#include <sys/tty.h>
-#include <sys/buf.h>
-#include <sys/mount.h>
-#include <sys/file.h>
-#include <sys/inode.h>
 #include <obj.h>
 #include <unistd.h>
+#include "kstat.h"
 
 #define KERNEL  "/micronix"
 #define MEMORY  "/dev/mem"
@@ -46,7 +41,7 @@
  */
 #define NMIO    4
 
-static int memfd;
+int memfd;
 
 /*
  * kstat is not linked with libunix - it is a /micronix reader that the
@@ -57,22 +52,6 @@ static int memfd;
  */
 
 /*
- * a bit-name table for printbits().
- */
-struct bitname {
-	unsigned mask;
-	char *name;
-};
-
-/*
- * a 32-bit value read as two 16-bit words, for fields like a file's
- * read/write pointer whose byte order is the kernel's word-swapped long.
- */
-union word32 {
-	UINT32 l;
-	unsigned w[2];
-};
-
 /*
  * look up a symbol's absolute address in the kernel object file
  * /micronix.  Returns -1 (0xffff) if the file cannot be read or the
@@ -148,7 +127,7 @@ next:
 /*
  * read n bytes of kernel memory at addr into buf.
  */
-static void
+void
 kread(addr, buf, n)
 	unsigned short addr;
 	char *buf;
@@ -161,7 +140,7 @@ kread(addr, buf, n)
 /*
  * print the set bits in v against a table of bit names.
  */
-static void
+void
 printbits(v, t, n)
 	unsigned v;
 	struct bitname *t;
@@ -177,273 +156,6 @@ printbits(v, t, n)
 	}
 	if (!any)
 		printf("-");
-}
-
-static struct bitname tstate_bits[] = {
-	{ 0x01, "LOSTOP" }, { 0x02, "HOSLEEP" }, { 0x04, "HISLEEP" },
-	{ 0x08, "STOPIN" }, { 0x10, "INSTOP" }, { 0x20, "STARTIN" },
-	{ 0x40, "OPEN" },   { 0x80, "ERROR" },
-};
-
-static struct bitname tmstate_bits[] = {
-	{ 0x01, "WOPEN" }, { 0x02, "CD" }, { 0x04, "DTR" }, { 0x20, "DIALER" },
-};
-
-static struct bitname tmode_bits[] = {
-	{ 0x8000, "SHAKE" }, { 0x4000, "ALL8" }, { 0x2000, "CBREAK" },
-	{ 0x1000, "MORE" },  { 0x0020, "RAW" },  { 0x0010, "MAPCR" },
-	{ 0x0008, "ECHO" },  { 0x0004, "OLDTTY" }, { 0x0002, "XTABS" },
-};
-
-static struct bitname pmode_bits[] = {
-	{ 0x01, "ALLOC" }, { 0x02, "ALIVE" }, { 0x04, "AWAKE" },
-	{ 0x08, "LOADED" }, { 0x10, "SWAPPED" }, { 0x20, "LOCKED" },
-	{ 0x40, "SYS" },    { 0x80, "TRACE" },
-};
-
-static struct bitname bflag_bits[] = {
-	{ 0x01, "BREAD" }, { 0x02, "BBUSY" }, { 0x04, "BSYNC" },
-	{ 0x08, "BDELWRI" }, { 0x10, "BDONE" }, { 0x20, "BLOCK" },
-	{ 0x40, "BWANT" }, { 0x80, "BERROR" },
-};
-
-static struct bitname iflag_bits[] = {
-	{ 0x01, "IBUSY" }, { 0x02, "IMOD" }, { 0x04, "IWANT" },
-	{ 0x08, "IRONLY" }, { 0x10, "IWRLOCK" }, { 0x20, "IPIPE" },
-};
-
-/*
- * process table
- */
-static void
-dump_proc(addr)
-	unsigned short addr;
-{
-	static struct proc p;		/* static: the entry does not fit a frame */
-	int i, n;
-	unsigned ba;
-	unsigned char stride;
-
-	if (seek(memfd, PROCSIZE_ADDR, 0) < 0 ||
-	    read(memfd, &stride, 1) != 1 || stride == 0) {
-		printf("\n== process table (_plist @ 0x%x): no stride ==\n", addr);
-		return;
-	}
-	printf("\n== process table (_plist @ 0x%x, %d x %d) ==\n",
-	    addr, NPROC, stride);
-	for (i = 0; i < NPROC; i++) {
-		ba = (unsigned)addr + i * (unsigned)stride;
-		n = sizeof p;
-		if (n > stride)
-			n = stride;
-		memset(&p, 0, sizeof p);
-		if (seek(memfd, ba, 0) < 0 || read(memfd, &p, n) != n)
-			break;
-		if (!(p.mode & ALLOC))
-			continue;
-		printf(" %2d @%04x pid=%u %-8.8s mode=%02x(", i, ba, p.pid, p.args, p.mode);
-		printbits(p.mode, pmode_bits, 8);
-		printf(") uid=%u pri=%u nice=%u event=%04x tty=%04x parent=%04x\n",
-		    p.uid, p.pri, p.nice, p.event, p.tty, (unsigned)p.parent);
-		printf("      status=%u nsegs=%u time=%u alarm=%u swap=%u\n",
-		    p.status, p.nsegs, p.time, p.alarm, p.swap);
-		printf("      utime=%ld stime=%ld cutime=%ld cstime=%ld\n",
-		    (long)p.utime, (long)p.stime, (long)p.cutime, (long)p.cstime);
-	}
-}
-
-/*
- * terminal structures - the point of this program for a hung tty.
- */
-static void
-dump_tty(addr)
-	unsigned short addr;
-{
-	struct tty t;
-	int i;
-	unsigned ba;
-
-	/*
-	 * queue/mstate addresses are the sleep channels (the WAIT column in
-	 * ps).  These are their byte offsets into struct tty - see tty.h.
-	 * Written out rather than computed, because c1 has no rule for
-	 * pointer subtraction.
-	 */
-#define TTY_RAWQUE 21
-#define TTY_COKQUE 26
-#define TTY_OUTQUE 31
-#define TTY_MSTATE 37
-
-	printf("\n== tty structures (_mttys @ 0x%x, %d x %d) ==\n",
-	    addr, NMIO, sizeof(struct tty));
-	seek(memfd, addr, 0);
-	for (i = 0; i < NMIO; i++) {
-		ba = (unsigned)addr + i * (unsigned)sizeof(struct tty);
-		if (read(memfd, &t, sizeof t) != sizeof t)
-			break;
-		printf(" [%d] @%04x dev=%04x ispeed=%u ospeed=%u erase=0x%02x kill=0x%02x\n",
-		    i, ba, t.dev, t.ispeed, t.ospeed, t.erase, t.kill);
-		printf("     mode=%04x(", t.mode);
-		printbits(t.mode, tmode_bits, 9);
-		printf(") state=%02x(", t.state);
-		printbits(t.state, tstate_bits, 8);
-		printf(") col=%u line=%u nextc=%u nbreak=%u\n",
-		    t.col, t.line, t.nextc, t.nbreak);
-		printf("     raw@%04x cnt=%u first=%04x last=%04x\n",
-		    ba + TTY_RAWQUE, t.rawque.count,
-		    (unsigned)t.rawque.first, (unsigned)t.rawque.last);
-		printf("     cok@%04x cnt=%u first=%04x last=%04x\n",
-		    ba + TTY_COKQUE, t.cokque.count,
-		    (unsigned)t.cokque.first, (unsigned)t.cokque.last);
-		printf("     out@%04x cnt=%u first=%04x last=%04x\n",
-		    ba + TTY_OUTQUE, t.outque.count,
-		    (unsigned)t.outque.first, (unsigned)t.outque.last);
-		printf("     opencount=%u mstate@%04x=%02x(",
-		    t.count, ba + TTY_MSTATE, t.mstate);
-		printbits(t.mstate, tmstate_bits, 4);
-		printf(")\n");
-		printf("     start=%04x stop=%04x put=%04x set=%04x\n",
-		    (unsigned)t.start, (unsigned)t.stop,
-		    (unsigned)t.put, (unsigned)t.set);
-	}
-}
-
-/*
- * buffer cache headers
- */
-static void
-dump_buf(addr, nbuf)
-	unsigned short addr;
-	unsigned nbuf;
-{
-	struct buf b;
-	int i;
-	unsigned ba;
-
-	printf("\n== buffer headers (_blist @ 0x%x, %u) ==\n", addr, nbuf);
-	seek(memfd, addr, 0);
-	for (i = 0; i < nbuf; i++) {
-		ba = (unsigned)addr + i * (unsigned)sizeof(struct buf);
-		if (read(memfd, &b, sizeof b) != sizeof b)
-			break;
-		printf(" %3d @%04x dev=%04x blk=%u flags=%02x(", i, ba, b.dev, b.blk, b.flags);
-		printbits(b.flags, bflag_bits, 8);
-		printf(") data=%04x xmem=%u err=%u time=%u\n",
-		    (unsigned)b.data, b.xmem, b.error, b.time);
-		printf("      forw=%04x back=%04x cyl=%u hash=%04x\n",
-		    (unsigned)b.forw, (unsigned)b.back, b.cyl, (unsigned)b.b_hash);
-	}
-}
-
-/*
- * mount table
- */
-static void
-dump_mount(addr)
-	unsigned short addr;
-{
-	struct mount m;
-	unsigned char nm = 0;
-	int i;
-	unsigned ba;
-
-	/* the kernel publishes its NMOUNT at 0x3ea, see sys/uhdr.s */
-	kread(NMTAB_ADDR, (char *)&nm, 1);
-	printf("\n== mount table (_mlist @ 0x%x, %u x %d) ==\n",
-	    addr, nm, sizeof(struct mount));
-	seek(memfd, addr, 0);
-	for (i = 0; i < nm; i++) {
-		ba = (unsigned)addr + i * (unsigned)sizeof(struct mount);
-		if (read(memfd, &m, sizeof m) != sizeof m)
-			break;
-		if (m.dev == 0 && m.inode == 0)
-			continue;
-		printf(" [%d] @%04x dev=%04x inode=%04x ronly=%u fsize=%u isize=%u\n",
-		    i, ba, m.dev, (unsigned)m.inode, m.ronly, m.fsize, m.isize);
-	}
-}
-
-/*
- * open file table
- */
-static void
-dump_file(addr)
-	unsigned short addr;
-{
-	struct file f;
-	union word32 rp;
-	int i;
-	unsigned ba;
-
-	printf("\n== file table (_flist @ 0x%x, %d x %d) ==\n",
-	    addr, NFILE, sizeof(struct file));
-	seek(memfd, addr, 0);
-	for (i = 0; i < NFILE; i++) {
-		ba = (unsigned)addr + i * (unsigned)sizeof(struct file);
-		if (read(memfd, &f, sizeof f) != sizeof f)
-			break;
-		if (f.count == 0)
-			continue;
-		rp.l = f.rwptr;
-		printf(" %2d @%04x mode=%02x count=%u inode=%04x rwptr=%04x:%04x\n",
-		    i, ba, f.mode, f.count, (unsigned)f.inode, rp.w[0], rp.w[1]);
-	}
-}
-
-/*
- * in-core inode table
- */
-static void
-dump_inode(addr)
-	unsigned short addr;
-{
-	struct inode in;
-	int i;
-	unsigned ba;
-
-	printf("\n== inode table (_ilist @ 0x%x, %d x %d) ==\n",
-	    addr, NINODE, sizeof(struct inode));
-	seek(memfd, addr, 0);
-	for (i = 0; i < NINODE; i++) {
-		ba = (unsigned)addr + i * (unsigned)sizeof(struct inode);
-		if (read(memfd, &in, sizeof in) != sizeof in)
-			break;
-		if (in.i_count == 0 && !(in.i_flags & IBUSY))
-			continue;
-		printf(" %2d @%04x dev=%04x inum=%u mode=%x nlink=%u uid=%u gid=%u "
-		    "size=%u flags=%02x(", i, ba, in.i_dev, in.i_inum,
-		    in.i_mode, in.i_nlink, in.i_uid, in.i_gid,
-		    in.i_size0, in.i_flags);
-		printbits(in.i_flags, iflag_bits, 6);
-		printf(") count=%u mount=%04x time=%u\n",
-		    in.i_count, (unsigned)in.i_mount, in.i_time);
-	}
-}
-
-/*
- * clist - count the free cblocks.
- */
-static void
-dump_clist(clist, cfree)
-	unsigned short clist;
-	unsigned short cfree;
-{
-	struct cblock cb;
-	unsigned short p;
-	int n = 0;
-
-	printf("\n== clist (_clist @ 0x%x, _cfree @ 0x%x) ==\n", clist, cfree);
-	p = cfree;
-	while (p != 0) {
-		kread(p, (char *)&cb, sizeof cb);
-		n++;
-		p = (unsigned short)cb.next;
-		if (n > CSIZE) {
-			printf("  (free list loops at %u blocks)\n", n);
-			break;
-		}
-	}
-	printf("  free cblocks: %d\n", n);
 }
 
 /*
