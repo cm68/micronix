@@ -19,7 +19,7 @@
  *	RECOMP 0	no re_comp either - both 0 selects the
  *			built-in plain substring match
  *	SHELL_ESCAPE 1	libc has system()
- *	EDITOR 1	and the tree has vi
+ *	EDITOR 1	and the tree has stevie
  *	GLOB 0		no popen
  *	LOGFILE 0	the -l machinery is more code than the
  *			machine has room to spend on it
@@ -34,7 +34,7 @@
 #define	RECOMP		0
 #define	SHELL_ESCAPE	1
 #define	EDITOR		1
-#define	EDIT_PGM	"vi"
+#define	EDIT_PGM	"stevie"
 #define	GLOB		0
 #define	LOGFILE		0
 #define	ONLY_RETURN	0

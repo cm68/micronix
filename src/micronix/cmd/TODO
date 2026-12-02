@@ -15,7 +15,7 @@
 # Nothing is still in /bin as the distribution's binary.  The four that
 # were, in order of how little was missing:
 #
-#	edit - a line editor of Whitesmith's own, and NOT cmd/vi.  cmd/vi
+#	edit - a line editor of Whitesmith's own, and NOT cmd/stevie.  cmd/stevie
 #	   is STEVIE, a screen editor, and the edit.c in it is one of
 #	   STEVIE's modules rather than this program.  It is now cmd/edit,
 #	   reconstructed from its Ratfor source (.r files).

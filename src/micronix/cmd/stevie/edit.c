@@ -1,7 +1,7 @@
 /*
  * edit commands
  *
- * cmd/vi/edit.c
+ * cmd/stevie/edit.c
  * Changed: <2022-01-06 16:39:23 curt>
  */
 

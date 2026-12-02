@@ -8,7 +8,7 @@
  * file (the *.r files, with the common blocks ctxt cpat cbuf cfile
  * cscrat clines); this is a straight translation of it into C.
  *
- * It is NOT the same program as cmd/vi (STEVIE) and not the same as
+ * It is NOT the same program as cmd/stevie (STEVIE) and not the same as
  * ed - the command set and the regular expression dialect (?, @, [ ],
  * { }, *, %, $) are the Software Tools ones, and the man page spells
  * them out.

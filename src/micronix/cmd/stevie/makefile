@@ -1,11 +1,15 @@
 #
-# makefile for vi
+# makefile for stevie
 #
-# micronix/cmd/vi/makefile
+# micronix/cmd/stevie/makefile
 #
 # The native build: this runs inside micronix, under the make in
 # cmd/make, against the compiler in /bin/ccc.  The GNUmakefile beside
 # it cross builds the same program on the host.
+#
+# STevie is Tim Thompson's screen editor.  It went into this tree as
+# vi; the directory, binary and page now carry its own name, and vi
+# remains an installed alias for the commands that still name it.
 #
 # vim: tabstop=4 shiftwidth=4 noexpandtab:
 
@@ -17,9 +21,10 @@ CC	= ccc
 #
 CFLAGS	= -O
 BIN	= /bin
-MAN	= vi.1
+MAN1	= stevie.1
+MAN2	= vi.1
 MANDIR	= /usr/man/man1
-PROG	= vi
+PROG	= stevie
 HDRS	= stevie.h
 LIBS	= -lutil
 OBJS	= cmdline.o edit.o linefunc.o main.o misccmds.o normal.o \
@@ -34,9 +39,12 @@ $(OBJS): $(HDRS)
 
 install: $(PROG)
 	mkdir -p $(BIN)
-	cp $(PROG) $(BIN)/vi
+	cp $(PROG) $(BIN)/stevie
+	rm -f $(BIN)/vi
+	ln $(BIN)/stevie $(BIN)/vi
 	mkdir -p $(MANDIR)
-	cp $(MAN) $(MANDIR)/$(MAN)
+	cp $(MAN1) $(MANDIR)/$(MAN1)
+	cp $(MAN2) $(MANDIR)/$(MAN2)
 
 clean:
 	rm -f $(OBJS) *.nam *.tok *.x
@@ -51,5 +59,7 @@ clobber: clean
 # generation installed.
 #
 verify: $(PROG)
+	cmp $(PROG) $(BIN)/stevie
 	cmp $(PROG) $(BIN)/vi
-	cmp $(MAN) $(MANDIR)/$(MAN)
+	cmp $(MAN1) $(MANDIR)/$(MAN1)
+	cmp $(MAN2) $(MANDIR)/$(MAN2)

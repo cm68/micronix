@@ -1,7 +1,7 @@
 /*
  * STevie - ST editor for VI enthusiasts.    ...Tim Thompson...twitch!tjt...
  *
- * cmd/vi/normal.c
+ * cmd/stevie/normal.c
  * Changed: <2022-01-06 16:40:45 curt>
  */
 

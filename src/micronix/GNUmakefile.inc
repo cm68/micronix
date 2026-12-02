@@ -168,7 +168,7 @@ MXMAN	 = $(DESTDIR)$(MXROOT)/man
 #
 # Where the binary goes in the filesystem.  Everything this tree
 # builds lives in /bin on the running system - that is where cp, ls,
-# make, mkdir, mknod, pwd, rm, sh, vi and form are on the 1.6
+# make, mkdir, mknod, pwd, rm, sh, stevie and form are on the 1.6
 # standalone - so /bin is the default and a directory that belongs
 # elsewhere says so.  init is the one that does: /etc/init.
 #

@@ -1,4 +1,4 @@
-.he "vi (1)                       8/12/26                       vi (1)"
+.he "stevie (1)                   12/02/26                  stevie (1)"
 .fo "                               -#-"
 .in 5
 .rm 65
@@ -7,7 +7,7 @@ NAME
 .in +5
 .br
 .bd
-vi
+stevie
 - a screen editor
 .sp 2
 .in -5
@@ -16,14 +16,14 @@ SYNTAX
 .in +5
 .br
 .bd
-vi [ -d ] file
+stevie [ -d ] file
 .sp 2
 .in -5
 .bd
 DESCRIPTION
 .in +5
 .br
-Vi is STevie, Tim Thompson's editor for vi enthusiasts, ported here.
+Stevie is Tim Thompson's editor for vi enthusiasts, ported here.
 It takes one file, which it reads into memory; a file that does not
 exist yet is not an error and is announced as a new one.
 .sp
@@ -73,12 +73,12 @@ columns is refused.
 The debugging flag sets a variable that nothing reads, so it does
 nothing at present.
 .sp
-The usage message calls the program stevie, which is the name it was
-ported under.
+The editor is also installed as vi, so commands that still name the
+old file keep working.
 .sp 2
 .in -5
 .bd
 SEE ALSO
 .in +5
 .br
-s (1), clear (1), reset (1)
+vi (1), s (1), clear (1), reset (1)
