@@ -300,9 +300,19 @@ ch_beg_seek()
 	public POSITION
 ch_length()
 {
+	/*
+	 * Keep the length once it is known.  For a file the first call
+	 * asks the kernel; for a pipe fch_get has already recorded it
+	 * when the short read arrived.  The line readers ask this at
+	 * every end-of-file check, and an lseek apiece would put a
+	 * syscall in the path of every line scrolled.
+	 */
+	if (ch_fsize != NULL_POSITION)
+		return (ch_fsize);
 	if (ispipe)
 		return (ch_fsize);
-	return ((POSITION)(lseek(file, (long)0, 2)));
+	ch_fsize = (POSITION)(lseek(file, (long)0, 2));
+	return (ch_fsize);
 }
 
 /*

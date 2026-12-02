@@ -397,10 +397,14 @@ forw_raw_line(curr_pos)
 {
 	register char *p;
 	register int c;
-	POSITION new_pos;
+	POSITION new_pos, len;
 
-	if (curr_pos == NULL_POSITION || ch_seek(curr_pos) ||
-		(c = ch_forw_get()) == EOF)
+	if (curr_pos == NULL_POSITION)
+		return (NULL_POSITION);
+	len = ch_length();
+	if (len != NULL_POSITION && curr_pos >= len)
+		return (NULL_POSITION);
+	if (ch_seek(curr_pos) || (c = ch_forw_get()) == EOF)
 		return (NULL_POSITION);
 
 	p = linebuf;
@@ -441,10 +445,14 @@ back_raw_line(curr_pos)
 {
 	register char *p;
 	register int c;
-	POSITION new_pos;
+	POSITION new_pos, len;
 
-	if (curr_pos == NULL_POSITION || curr_pos <= (POSITION)0 ||
-		ch_seek(curr_pos-1))
+	if (curr_pos == NULL_POSITION || curr_pos <= (POSITION)0)
+		return (NULL_POSITION);
+	len = ch_length();
+	if (len != NULL_POSITION && curr_pos > len)
+		return (NULL_POSITION);
+	if (ch_seek(curr_pos-1))
 		return (NULL_POSITION);
 
 	p = &linebuf[sizeof(linebuf)];

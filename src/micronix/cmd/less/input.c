@@ -24,10 +24,23 @@ extern char *line;
 forw_line(curr_pos)
 	POSITION curr_pos;
 {
-	POSITION new_pos;
+	POSITION new_pos, len;
 	register int c;
 
-	if (curr_pos == NULL_POSITION || ch_seek(curr_pos))
+	if (curr_pos == NULL_POSITION)
+		return (NULL_POSITION);
+
+	/*
+	 * Once the length is known, a position at or past it is end
+	 * of file; ch_seek would otherwise accept the next block and
+	 * forw_line would read bytes past the data, which is how a
+	 * screenful of control markers got rendered as ^^^^^.
+	 */
+	len = ch_length();
+	if (len != NULL_POSITION && curr_pos >= len)
+		return (NULL_POSITION);
+
+	if (ch_seek(curr_pos))
 		return (NULL_POSITION);
 
 	c = ch_forw_get();
@@ -91,11 +104,15 @@ forw_line(curr_pos)
 back_line(curr_pos)
 	POSITION curr_pos;
 {
-	POSITION new_pos, begin_new_pos;
+	POSITION new_pos, begin_new_pos, len;
 	int c;
 
-	if (curr_pos == NULL_POSITION || curr_pos <= (POSITION)0 ||
-		ch_seek(curr_pos-1))
+	if (curr_pos == NULL_POSITION || curr_pos <= (POSITION)0)
+		return (NULL_POSITION);
+	len = ch_length();
+	if (len != NULL_POSITION && curr_pos > len)
+		return (NULL_POSITION);
+	if (ch_seek(curr_pos-1))
 		return (NULL_POSITION);
 
 	if (squeeze)
