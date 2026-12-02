@@ -13,7 +13,7 @@ DEPTH	= ../..
 DIR	= vi
 CLASS	= cmd
 
-CSRCS	= vi.c vbuff.c vbuff1.c vbuff2.c term.c sysdep.c support.c
+CSRCS	= vi.c vbuff.c vbuff1.c vbuff2.c term.c sysdep.c support.c regex.c
 
 HSRCS	= vi.h std.h flags.h trace.h proto.h mince.h vbuff.h
 

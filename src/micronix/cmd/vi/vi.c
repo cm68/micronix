@@ -22,6 +22,7 @@ extern int free_page(BUFF *tbuff, PAGE_DESC *tpage);
 char vi_file[64];
 char vi_msg[80];
 char vi_lastpat[80];
+char vi_expat[80];
 char vi_cmd[80];
 
 int vi_modified;
@@ -49,6 +50,10 @@ ClrEcho()
 
 MRK *vi_topmark;
 long vi_insstart;
+
+/* The rendered rows, compared before a row is written again. */
+static char vi_oldrow[ROWMAX][COLMAX];
+static int vi_oldlen[ROWMAX];
 
 static MRK *vi_mark(void);
 static void vi_unkill(MRK *m);
@@ -964,17 +969,389 @@ vi_cmdline(int first)
 	}
 }
 
+/*
+ * ex addresses.  An address is a line number, ., $, or /pattern/ or
+ * ?pattern/ (the pattern is the editor's search string), and a range
+ * is one address or two separated by a comma.  The addresses are
+ * resolved before the command is looked at.
+ */
+static long
+vi_curline(void)
+{
+	long n = 1;
+	MRK *m = vi_mark();
+
+	BToStart();
+	while (BIsBeforeMrk((void *)m)) {
+		if (Buff() == '\n')
+			n++;
+		BMove(1);
+	}
+	BPntToMrk((void *)m);
+	vi_unkill(m);
+	return n;
+}
+
+static long
+vi_lastline(void)
+{
+	long n = 1;
+	int lastnl = 0;
+	MRK *m = vi_mark();
+
+	BToStart();
+	while (!BIsEnd()) {
+		lastnl = Buff() == '\n';
+		if (lastnl)
+			n++;
+		BMove(1);
+	}
+	if (lastnl)
+		n--;
+	BPntToMrk((void *)m);
+	vi_unkill(m);
+	return n;
+}
+
+static void
+vi_goto_line(long n)
+{
+	long l;
+
+	BToStart();
+	for (l = 1; l < n; l++)
+		if (!vi_next_line())
+			break;
+	vi_line_start();
+}
+
+static int
+vi_line_has(long n)
+{
+	MRK *m;
+	char *buf, *d;
+	long len;
+	int ok;
+
+	vi_goto_line(n);
+	m = vi_mark();
+	len = 0;
+	while (!BIsEnd() && Buff() != '\n') {
+		len++;
+		BMove(1);
+	}
+	BPntToMrk((void *)m);
+	if (len > 30000) {       /* a line the 64K heap cannot hold */
+		vi_unkill(m);
+		return 0;
+	}
+	buf = (char *)malloc((unsigned) len + 1);
+	if (!buf) {
+		vi_unkill(m);
+		return 0;
+	}
+	d = buf;
+	while (!BIsEnd() && Buff() != '\n') {
+		*d++ = Buff();
+		BMove(1);
+	}
+	*d = '\0';
+	vi_unkill(m);
+	ok = re_match(buf);
+	free((void *) buf);
+	return ok;
+}
+
+static long
+vi_find_line(long base, int dir)
+{
+	long last, l, i, x;
+
+	last = vi_lastline();
+	if (last < 1)
+		last = 1;
+	if (base < 1)
+		base = 1;
+	for (i = 1; i <= last; i++) {
+		if (dir > 0)
+			x = base - 1 + i;
+		else
+			x = base - 1 + last * 2 - i;
+		x %= last;
+		l = x + 1;
+		if (vi_line_has(l))
+			return l;
+	}
+	return 0;
+}
+
+static int
+vi_parse_addr(char **pp, long *out, int *given, long base)
+{
+	char *p = *pp;
+	char pat[80];
+	int i, delim;
+	long n;
+
+	while (*p == ' ' || *p == '\t')
+		p++;
+	*given = 0;
+	if (*p >= '0' && *p <= '9') {
+		n = 0;
+		while (*p >= '0' && *p <= '9') {
+			n = n * 10 + *p - '0';
+			p++;
+		}
+		*out = n;
+		*given = 1;
+	} else if (*p == '.') {
+		p++;
+		*out = vi_curline();
+		*given = 1;
+	} else if (*p == '$') {
+		p++;
+		*out = vi_lastline();
+		*given = 1;
+	} else if (*p == '/' || *p == '?') {
+		delim = *p++;
+		i = 0;
+		while (*p && *p != delim) {
+			if (*p == '\\' && p[1]) {
+				if (i < (int) sizeof(pat) - 1)
+					pat[i++] = *p;
+				p++;
+			}
+			if (i < (int) sizeof(pat) - 1)
+				pat[i++] = *p;
+			p++;
+		}
+		if (*p != delim)
+			return -1;
+		p++;
+		pat[i] = '\0';
+		if (!pat[0]) {
+			if (!vi_expat[0])
+				return -1;
+			vi_str(pat, vi_expat);
+		} else
+			vi_str(vi_expat, pat);
+		if (base < 0)
+			base = vi_curline();
+		if (re_compile(pat) < 0)
+			return -1;
+		n = vi_find_line(base, delim == '/');
+		if (n < 1)
+			return -1;
+		*out = n;
+		*given = 1;
+	} else {
+		*pp = p;
+		return 0;
+	}
+	*pp = p;
+	return 1;
+}
+
+static int
+vi_ex_parse(char **pp, long *a1, long *a2, int *naddr)
+{
+	char *p = *pp;
+	long v;
+	int g, r;
+
+	*naddr = 0;
+	if (*p == '%') {
+		p++;
+		*a1 = 1;
+		*a2 = vi_lastline();
+		*naddr = 2;
+		*pp = p;
+		return 0;
+	}
+	r = vi_parse_addr(&p, &v, &g, -1);
+	if (r < 0)
+		return -1;
+	if (!g) {
+		if (*p == ',' || *p == ';') {
+			v = vi_curline();
+			g = 1;
+		} else {
+			*pp = p;
+			return 0;
+		}
+	}
+	*a1 = v;
+	*a2 = v;
+	*naddr = 1;
+	if (*p == ',' || *p == ';') {
+		p++;
+		r = vi_parse_addr(&p, &v, &g, *a1);
+		if (r < 0)
+			return -1;
+		if (!g)
+			v = vi_lastline();
+		*a2 = v;
+		*naddr = 2;
+	}
+	*pp = p;
+	return 0;
+}
+
+static void
+vi_rawstr(char *s)
+{
+	while (*s) {
+		if (*s == '\n')
+			TPutChar('\r');
+		TPutChar(*s++);
+	}
+}
+
+static void
+vi_exputline(void)
+{
+	int c, col = 0, tw;
+
+	tw = tabincr;
+	if (tw < 1)
+		tw = 8;
+	while (!BIsEnd() && (c = Buff()) != '\n') {
+		if (c == '\t') {
+			do {
+				TPutChar(' ');
+				col++;
+			} while (col % tw);
+		} else if (c < ' ' || c == 127) {
+			TPutChar('^');
+			TPutChar(c ^ '@');
+			col += 2;
+		} else {
+			TPutChar(c);
+			col++;
+		}
+		BMove(1);
+	}
+	vi_rawstr("\n");
+}
+
+static void
+vi_more(void)
+{
+	vi_rawstr("-- More --");
+	K_Flush();
+	TGetKb();
+	vi_rawstr("\n");
+}
+
+static void
+vi_scr_reset(void)
+{
+	int i;
+
+	TClrWind();
+	for (i = 0; i < ROWMAX; i++)
+		vi_oldlen[i] = 0;
+}
+
+static void
+vi_show_line(void)
+{
+	char b[80];
+	int i = 0, c;
+	MRK *m = vi_mark();
+
+	while (!BIsEnd() && (c = Buff()) != '\n' && i < (int) sizeof(b) - 1) {
+		b[i++] = c;
+		BMove(1);
+	}
+	b[i] = '\0';
+	BPntToMrk((void *)m);
+	vi_unkill(m);
+	vi_message(b);
+}
+
+static void
+vi_ex_p(long a1, long a2)
+{
+	long l;
+	int count = 0;
+
+	if (a1 == a2) {
+		vi_goto_line(a1);
+		vi_show_line();
+		vi_recenter = 1;
+		return;
+	}
+	vi_rawstr("\n");
+	for (l = a1; l <= a2; l++) {
+		vi_goto_line(l);
+		vi_exputline();
+		count++;
+		if (count >= vi_rows - 1 && l < a2) {
+			vi_more();
+			count = 0;
+		}
+	}
+	vi_more();
+	vi_scr_reset();
+	vi_goto_line(a2);
+	vi_recenter = 1;
+}
+
 static void
 vi_exec(char *s)
 {
 	char *p = s, *arg;
 	char *d;
-	int force = 0;
+	long a1, a2;
+	int naddr, force = 0;
 
-	while (*p == ' ')
+	while (*p == ' ' || *p == '\t')
 		p++;
 	if (!*p)
 		return;
+	if (vi_ex_parse(&p, &a1, &a2, &naddr) < 0) {
+		Error("Bad address");
+		return;
+	}
+	while (*p == ' ' || *p == '\t')
+		p++;
+	if (naddr) {
+		long last = vi_lastline();
+
+		if (a1 < 1)
+			a1 = 1;
+		if (a2 < 1)
+			a2 = 1;
+		if (a1 > last)
+			a1 = last;
+		if (a2 > last)
+			a2 = last;
+		if (a1 > a2) {
+			long t = a1;
+
+			a1 = a2;
+			a2 = t;
+		}
+		if (*p == 'p') {
+			vi_ex_p(a1, a2);
+			return;
+		}
+		if (*p == '=') {
+			char b[40];
+
+			vi_num(b, a2);
+			vi_message(b);
+			return;
+		}
+		if (!*p) {
+			vi_goto_line(a2);
+			vi_recenter = 1;
+			return;
+		}
+		Error("Address not allowed");
+		return;
+	}
 	arg = p;
 	while (*p && *p != ' ')
 		p++;
@@ -986,6 +1363,12 @@ vi_exec(char *s)
 	if (p[-1] == '!') {
 		p[-1] = '\0';
 		force = 1;
+	}
+	if (cmpstr(arg, "p")) {
+		long l = vi_curline();
+
+		vi_ex_p(l, l);
+		return;
 	}
 	if (cmpstr(arg, "q")) {
 		if (vi_modified && !force) {
@@ -1064,55 +1447,13 @@ vi_exec(char *s)
 	}
 	if (cmpstr(arg, "=")) {
 		char b[40];
-		long n = 1;
-		MRK *m = vi_mark();
 
-		BToStart();
-		while (BIsBeforeMrk((void *)m)) {
-			if (Buff() == '\n')
-				n++;
-			BMove(1);
-		}
-		BPntToMrk((void *)m);
-		vi_unkill(m);
-		vi_num(b, n);
-		vi_message(b);
-		return;
-	}
-	if (cmpstr(arg, "$=")) {
-		char b[40];
-		long n = 1;
-		MRK *m = vi_mark();
-		int lastnl = 0;
-
-		BToStart();
-		while (!BIsEnd()) {
-			lastnl = Buff() == '\n';
-			if (lastnl)
-				n++;
-			BMove(1);
-		}
-		if (lastnl)
-			n--;
-		BPntToMrk((void *)m);
-		vi_unkill(m);
-		vi_num(b, n);
+		vi_num(b, vi_curline());
 		vi_message(b);
 		return;
 	}
 	if (cmpstr(arg, "set")) {
 		vi_message("options are fixed");
-		return;
-	}
-	if (vi_digit(arg[0])) {
-		long line = 0;
-		char *q = arg;
-		while (vi_digit(*q))
-			line = line * 10 + *q++ - '0';
-		BToStart();
-		while (--line > 0 && vi_next_line())
-			;
-		vi_recenter = 1;
 		return;
 	}
 	Error("Not a vi command");
@@ -1124,16 +1465,16 @@ vi_exec(char *s)
  * a cursor move writes nothing but the status line, and an edit
  * rewrites only the rows it touched.
  */
-static char vi_oldrow[ROWMAX][COLMAX];
-static int vi_oldlen[ROWMAX];
-
 static int
 vi_cell(char *row, int len, int c)
 {
-	int i, w;
+	int i, w, tw;
 
 	if (c == '\t') {
-		w = 8 - (len % 8);
+		tw = tabincr;
+		if (tw < 1)
+			tw = 8;
+		w = tw - (len % tw);
 		for (i = 0; i < w; i++)
 			if (len < vi_cols - 1)
 				row[len++] = ' ';

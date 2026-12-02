@@ -18,7 +18,7 @@ PROG	= vi
 
 HDRS	= vi.h std.h flags.h trace.h proto.h mince.h vbuff.h
 
-OBJS	= vi.o vbuff.o vbuff1.o vbuff2.o term.o sysdep.o support.o
+OBJS	= vi.o vbuff.o vbuff1.o vbuff2.o term.o sysdep.o support.o regex.o
 
 all: $(PROG)
 

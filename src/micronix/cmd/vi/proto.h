@@ -10,6 +10,10 @@
 #ifndef _MINCE_PROTO_H
 #define _MINCE_PROTO_H
 
+/* regex.c */
+int re_compile(char *pat);
+int re_match(char *line);
+
 /* vbuff1.c / vbuff2.c */
 int BSwitchTo(void *tbuff);
 int BMove(int dist);

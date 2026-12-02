@@ -84,7 +84,20 @@ J r ~	Join lines, replace one character, toggle case.
 .in -10
 .sp
 The colon commands are :w, :w file, :q, :q!, :wq, :x, :e file,
-:r file, :f, :=, :$=, :set and a line number.
+:r file, :f, :=, :$=, :set and :p.
+.sp
+A colon command may carry an ex address or a range of addresses: a
+line number, . for the current line, $ for the last line, % for the
+whole file, or /re/ and ?re? to search forward and back.  Two
+addresses are separated by a comma, as in :2,5p, :.,$p or :1,.p; an
+omitted first address is ., an omitted second is $.  In an address
+the pattern is a basic regular expression, so ^, $, ., *, a bracket
+class, \e(...\e) groups and \e1 back references work; a backslash
+quotes the delimiter.
+.sp
+For now p is the command that takes an address.  It prints the lines,
+and a range that does not fit pages with "-- More --".  An address
+alone moves to that line; the other colon commands take no address.
 .sp 2
 .in -5
 .bd
