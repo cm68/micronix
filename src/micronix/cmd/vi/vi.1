@@ -96,8 +96,10 @@ class, \e(...\e) groups and \e1 back references work; a backslash
 quotes the delimiter.
 .sp
 For now p is the command that takes an address.  It prints the lines,
-and a range that does not fit pages with "-- More --".  An address
-alone moves to that line; the other colon commands take no address.
+and a range that does not fit pages with "-- More --".  A lone /re/
+or ?re? address with p prints every line in the file that matches,
+in file order.  An address alone moves to that line; the other colon
+commands take no address.
 .sp 2
 .in -5
 .bd

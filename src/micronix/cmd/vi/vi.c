@@ -23,6 +23,7 @@ char vi_file[64];
 char vi_msg[80];
 char vi_lastpat[80];
 char vi_expat[80];
+char *vi_exerr;
 char vi_cmd[80];
 
 int vi_modified;
@@ -1086,7 +1087,7 @@ vi_find_line(long base, int dir)
 }
 
 static int
-vi_parse_addr(char **pp, long *out, int *given, long base)
+vi_parse_addr(char **pp, long *out, int *given, long base, int *search)
 {
 	char *p = *pp;
 	char pat[80];
@@ -1096,6 +1097,7 @@ vi_parse_addr(char **pp, long *out, int *given, long base)
 	while (*p == ' ' || *p == '\t')
 		p++;
 	*given = 0;
+	*search = 0;
 	if (*p >= '0' && *p <= '9') {
 		n = 0;
 		while (*p >= '0' && *p <= '9') {
@@ -1140,8 +1142,11 @@ vi_parse_addr(char **pp, long *out, int *given, long base)
 		if (re_compile(pat) < 0)
 			return -1;
 		n = vi_find_line(base, delim == '/');
-		if (n < 1)
+		if (n < 1) {
+			vi_exerr = "Pattern not found";
 			return -1;
+		}
+		*search = 1;
 		*out = n;
 		*given = 1;
 	} else {
@@ -1153,13 +1158,14 @@ vi_parse_addr(char **pp, long *out, int *given, long base)
 }
 
 static int
-vi_ex_parse(char **pp, long *a1, long *a2, int *naddr)
+vi_ex_parse(char **pp, long *a1, long *a2, int *naddr, int *search)
 {
 	char *p = *pp;
 	long v;
-	int g, r;
+	int g, r, s1, s2;
 
 	*naddr = 0;
+	*search = 0;
 	if (*p == '%') {
 		p++;
 		*a1 = 1;
@@ -1168,7 +1174,7 @@ vi_ex_parse(char **pp, long *a1, long *a2, int *naddr)
 		*pp = p;
 		return 0;
 	}
-	r = vi_parse_addr(&p, &v, &g, -1);
+	r = vi_parse_addr(&p, &v, &g, -1, &s1);
 	if (r < 0)
 		return -1;
 	if (!g) {
@@ -1183,15 +1189,17 @@ vi_ex_parse(char **pp, long *a1, long *a2, int *naddr)
 	*a1 = v;
 	*a2 = v;
 	*naddr = 1;
+	*search = s1;
 	if (*p == ',' || *p == ';') {
 		p++;
-		r = vi_parse_addr(&p, &v, &g, *a1);
+		r = vi_parse_addr(&p, &v, &g, *a1, &s2);
 		if (r < 0)
 			return -1;
 		if (!g)
 			v = vi_lastline();
 		*a2 = v;
 		*naddr = 2;
+		*search = 0;
 	}
 	*pp = p;
 	return 0;
@@ -1292,9 +1300,42 @@ vi_ex_p(long a1, long a2)
 			count = 0;
 		}
 	}
-	vi_more();
+	if (count > 0)
+		vi_more();
 	vi_scr_reset();
 	vi_goto_line(a2);
+	vi_recenter = 1;
+}
+
+static void
+vi_ex_p_all(void)
+{
+	long l, last, prev = 0;
+	int count = 0;
+
+	last = vi_lastline();
+	vi_rawstr("\n");
+	for (l = 1; l <= last; l++) {
+		if (!vi_line_has(l))
+			continue;
+		prev = l;
+		vi_goto_line(l);
+		vi_exputline();
+		count++;
+		if (count >= vi_rows - 1 && l < last) {
+			vi_more();
+			count = 0;
+		}
+	}
+	if (!prev) {
+		vi_scr_reset();
+		vi_message("Pattern not found");
+		return;
+	}
+	if (count > 0)
+		vi_more();
+	vi_scr_reset();
+	vi_goto_line(prev);
 	vi_recenter = 1;
 }
 
@@ -1304,14 +1345,15 @@ vi_exec(char *s)
 	char *p = s, *arg;
 	char *d;
 	long a1, a2;
-	int naddr, force = 0;
+	int naddr, isearch = 0, force = 0;
 
 	while (*p == ' ' || *p == '\t')
 		p++;
 	if (!*p)
 		return;
-	if (vi_ex_parse(&p, &a1, &a2, &naddr) < 0) {
-		Error("Bad address");
+	vi_exerr = 0;
+	if (vi_ex_parse(&p, &a1, &a2, &naddr, &isearch) < 0) {
+		Error(vi_exerr ? vi_exerr : "Bad address");
 		return;
 	}
 	while (*p == ' ' || *p == '\t')
@@ -1334,7 +1376,10 @@ vi_exec(char *s)
 			a2 = t;
 		}
 		if (*p == 'p') {
-			vi_ex_p(a1, a2);
+			if (isearch)
+				vi_ex_p_all();
+			else
+				vi_ex_p(a1, a2);
 			return;
 		}
 		if (*p == '=') {
