@@ -1,0 +1,158 @@
+.he "mince (1)                    12/02/26                    mince (1)"
+.fo "                               -#-"
+.in 5
+.rm 65
+.bd
+NAME
+.in +5
+.br
+.bd
+mince
+- a screen editor
+.sp 2
+.in -5
+.bd
+SYNTAX
+.in +5
+.br
+.bd
+mince [ -b ] [ file ]
+.sp 2
+.in -5
+.bd
+DESCRIPTION
+.in +5
+.br
+Mince is the Mark of the Unicorn screen editor, MINCE Is Not
+Complete Emacs.  This is the SMALL build: nine buffers, short
+names, five one-kilobyte pages of text in memory, and the rest in
+a swap file on disk.  The whole file is never held in memory, so
+a file larger than the machine's address space can be edited.
+.sp
+The named file is read into the first buffer; a file that does not
+exist is a new file.  With no file name the editor starts on an
+empty buffer named main.  Text is written back only when a save or
+write command is given.
+.sp
+The terminal is put in raw mode for the life of the editor and
+restored on exit.  The screen is an 80 by 24 ANSI/VT100 terminal;
+the escape sequences are built in.  There is no termcap lookup and
+no terminal database to maintain.
+.sp 2
+.in -5
+.bd
+OPTIONS
+.in +5
+.br
+.in +10
+.ti -10
+-b	Accepted for compatibility.  Micronix files are read and
+written as bytes; there is no line-ending translation to turn off.
+
+.in -10
+.sp 2
+.in -5
+.bd
+COMMANDS
+.in +5
+.br
+Keys are Emacs-like.  A control key is written C-x; a meta key is
+ESC followed by the letter, written M-x.
+.sp
+.in +10
+.ti -10
+C-x C-s	Save the current buffer in its file.
+
+.ti -10
+C-x C-w	Write the buffer to a named file.
+
+.ti -10
+C-x C-r	Read a file into a buffer.
+
+.ti -10
+C-x C-f	Find a file and make it the current buffer.
+
+.ti -10
+C-x C-c	Exit.  An unmodified buffer leaves at once; a modified one asks
+first.
+
+.ti -10
+C-v	Next screen.
+
+.ti -10
+M-v	Previous screen.
+
+.ti -10
+M-<	Beginning of the buffer.
+
+.ti -10
+M->	End of the buffer.
+
+.ti -10
+C-s	Search forward; C-r searches backward.
+
+.ti -10
+M-r	Replace, with a query at each match.
+
+.ti -10
+C-k	Kill to the end of the line; C-y yanks it back.
+
+.ti -10
+C-g	Abort the command being read.
+
+.in -10
+.sp
+The complete command set, the mode line, and the fill, tab and
+indent settings are described in the MINCE user guide.  This build
+has the SMALL feature set; the shell-command and LARGE-only
+commands are not present.
+.sp 2
+.in -5
+.bd
+FILES
+.in +5
+.br
+.in +10
+.ti -10
+/tmp/mince.<pid>.swp	Default swap file, one per editor process.  It holds the pages
+of the buffer that are not in memory and is removed on a clean exit.
+In this build it can address 2048 pages of 1024 bytes, two megabytes
+of text.  The process id keeps two editors from sharing one file.
+
+.in -10
+.sp 2
+.in -5
+.bd
+ENVIRONMENT
+.in +5
+.br
+.in +10
+.ti -10
+MINCESWAP	Use this file as the swap file instead of the per-process default.
+Two editors must not name the same file here.
+
+.ti -10
+MINCEPAGES	Number of one-kilobyte pages held in memory.
+
+.in -10
+.sp 2
+.in -5
+.bd
+SEE ALSO
+.in +5
+.br
+ed (1), vi (1), sh (1), bsh (1)
+.sp 2
+.in -5
+.bd
+NOTES
+.in +5
+.br
+The main loop polls the console with select(2).  select has no
+timeout of its own, so a one-second alarm is the deadline: a key
+is seen as soon as it arrives, and an idle screen is refreshed
+once a second.  A terminal that closes reads as end of file and
+the editor exits cleanly.
+.sp
+The swap file is created when the editor starts and removed on a
+clean exit.  A crash leaves it behind; it is safe to remove.

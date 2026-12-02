@@ -1,0 +1,38 @@
+MINCE - MINCE Is Not Complete Emacs
+
+This is the Mark of the Unicorn screen editor, built for Micronix in
+its SMALL shape: nine buffers, short names, five 1K pages of virtual
+buffer in memory and the rest in /tmp/mince.swp.
+
+The editor source is the Whitesmiths/SDCC port of MINCE 3.21.  The
+files in this directory are that source with the system-dependent
+pieces replaced:
+
+	std.h		the C shape MINCE expects of ccc
+	flags.h		SMALL
+	sysdep.c	the Micronix console, files, raw tty and select poll
+	support.c	MINCE's own string and number routines
+	proto.h		prototypes for ccc's 8-bit argument ABI
+	term.c		the terminal support, ANSI/VT100 hardcoded
+
+The terminal is an ANSI/VT100 console at 80x24.  The escape sequences
+are built into term.c; there is no termcap lookup and no terminal
+database.  The console is put in RAW mode for the life of the editor
+and restored on exit.  The main loop polls it with select(2), using a
+one-second alarm as the deadline, so typeahead is seen immediately and
+an idle screen is refreshed once a second.
+
+Usage:
+
+	mince [file]
+	mince -b [file]
+
+The editor has no shell-command feature in this SMALL build.  It uses
+/tmp/mince.<pid>.swp, one file per editor process, so several editors
+can run at once; set MINCESWAP only if you give each editor its own
+name.  The swap file can address 2048 pages of 1024 bytes, two
+megabytes of text; a larger file needs the LARGE build, which is not
+built here.
+
+The source files carry the original Mark of the Unicorn copyright and
+disclaimer.  See the comments at the head of mince.c and supp.c.

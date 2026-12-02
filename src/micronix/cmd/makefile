@@ -122,6 +122,7 @@ all:
 	cd makekey ; make all
 	cd md ; make all
 	cd man ; make all
+	cd mince ; make all
 	cd mkdir ; make all
 	cd mkfs ; make all
 	cd mknod ; make all
@@ -270,6 +271,7 @@ install:
 	cd makekey ; make install
 	cd md ; make install
 	cd man ; make install
+	cd mince ; make install
 	cd mkdir ; make install
 	cd mkfs ; make install
 	cd mknod ; make install
@@ -419,6 +421,7 @@ clean:
 	cd makekey ; make clean
 	cd md ; make clean
 	cd man ; make clean
+	cd mince ; make clean
 	cd mkdir ; make clean
 	cd mkfs ; make clean
 	cd mknod ; make clean
@@ -568,6 +571,7 @@ clobber:
 	cd makekey ; make clobber
 	cd md ; make clobber
 	cd man ; make clobber
+	cd mince ; make clobber
 	cd mkdir ; make clobber
 	cd mkfs ; make clobber
 	cd mknod ; make clobber
@@ -719,6 +723,7 @@ verify:
 	cd makekey ; make verify
 	cd md ; make verify
 	cd man ; make verify
+	cd mince ; make verify
 	cd mkdir ; make verify
 	cd mkfs ; make verify
 	cd mknod ; make verify
