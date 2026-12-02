@@ -934,6 +934,15 @@ vi_prompt(char *label, char *buf, int size)
 			buf[0] = '\0';
 			return;
 		}
+		if (c == CTRL('V')) {
+			/* quote the next byte, so a CR can go in a pattern */
+			c = TGetKb();
+			if (i < size - 1) {
+				buf[i++] = c;
+				buf[i] = '\0';
+			}
+			continue;
+		}
 		if (c == '\r' || c == '\n') {
 			buf[i] = '\0';
 			return;

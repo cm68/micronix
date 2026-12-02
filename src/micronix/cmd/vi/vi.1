@@ -108,6 +108,9 @@ is a basic regular expression.  The replacement may use & for the
 whole match and \e1 .. \e9 for groups, with \e& and \e\e for
 literals.  g replaces every occurrence on a line, and p prints each
 changed line.  The delimiter may be any character, not only /.
+A control character is typed with Ctrl-V in front of it and shows as
+^X, so a DOS carriage return is Ctrl-V Ctrl-M and :%s/^M// removes
+every one.
 .sp 2
 .in -5
 .bd
