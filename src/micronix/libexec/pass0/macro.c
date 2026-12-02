@@ -385,7 +385,7 @@ void
 macbuf_init(void)
 {
     if (!macbuffer)
-        macbuffer = xalloc(MACBUF);
+        macbuffer = permalloc(MACBUF);
 }
 
 /*

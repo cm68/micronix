@@ -11,7 +11,8 @@
 
 /*
  * permalloc()/permdup() (interned names, macro definitions, typedefs,
- * include paths) now live in libc: see libsrc/libc/permalloc.c.
+ * include paths) are the target's permanent arena in arena.c; the host
+ * build keeps libc's chunked version in libsrc/libc/permaloc.c.
  */
 
 /*

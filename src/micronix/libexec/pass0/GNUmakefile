@@ -43,7 +43,7 @@ LIBS	= $(DEPTH)/lib/libccc/libccc.a
 
 HSRCS	= astops.h cpp.h debug.h format.h flt.h lexeme.h lexops.h libutil.h
 
-CSRCS	= cfold.c cpp.c emit.c filtutil.c flt.c io.c knr.c kw.c kwtab.c \
+CSRCS	= arena.c cfold.c cpp.c emit.c filtutil.c flt.c io.c knr.c kw.c kwtab.c \
 	 lex.c lexdata.c macro.c norm.c tdsrc.c util.c
 ASSRCS	= asmkw.s
 
