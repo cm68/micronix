@@ -24,7 +24,7 @@ BIN	= /bin
 MAN	= diff.1
 MANDIR	= /usr/man/man1
 PROG	= diff
-OBJS	= diff.o diffdir.o diffreg.o
+OBJS	= diff.o diffdir.o diffreg.o diffreg2.o diffreg3.o diffreg4.o
 
 all: $(PROG) diffh
 

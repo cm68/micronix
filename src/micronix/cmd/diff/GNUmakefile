@@ -15,14 +15,14 @@ DEPTH	= ../..
 DIR	= diff
 CLASS	= cmd
 
-OBJS	= diff.o diffdir.o diffreg.o
+OBJS	= diff.o diffdir.o diffreg.o diffreg2.o diffreg3.o diffreg4.o
 TARGETS	= diffh
 
 
-HSRCS	= diff.h
+HSRCS	= diff.h diffreg.h
 MANSRCS	= diff.1
 
-CSRCS	= diff.c diffdir.c diffreg.c diffh.c
+CSRCS	= diff.c diffdir.c diffreg.c diffreg2.c diffreg3.c diffreg4.c diffh.c
 
 include $(DEPTH)/GNUmakefile.inc
 
