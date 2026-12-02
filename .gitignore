@@ -420,6 +420,7 @@ src/micronix/cmd/make/make
 src/micronix/cmd/makekey/makekey
 src/micronix/cmd/md/md
 src/micronix/cmd/man/man
+src/micronix/cmd/mince/mince
 src/micronix/cmd/mkdir/mkdir
 src/micronix/cmd/mkfs/mkfs
 src/micronix/cmd/mknod/mknod
@@ -503,6 +504,7 @@ src/micronix/cmd/stevie/*.obj
 src/micronix/cmd/stevie/*.com
 src/micronix/cmd/stevie/*.$$$
 src/micronix/cmd/wc/wc
+src/micronix/cmd/which/which
 src/micronix/cmd/who/who
 src/micronix/cmd/write/write
 src/micronix/cmd/xargs/xargs
