@@ -1,0 +1,53 @@
+.he "which (1)                   12/02/26                    which (1)"
+.fo "                               -#-"
+.in 5
+.rm 65
+.bd
+NAME
+.in +5
+.br
+.bd
+which
+- locate a command along PATH
+.sp 2
+.in -5
+.bd
+SYNTAX
+.in +5
+.br
+.bd
+which name ...
+.sp 2
+.in -5
+.bd
+DESCRIPTION
+.in +5
+.br
+Which looks for each name in the PATH inherited from the shell.  A
+name containing a slash is checked as given.  Otherwise each
+colon-separated directory is tried in order, and the first executable
+regular file is printed.
+.sp
+An empty PATH entry means the current directory.  If PATH is not in
+the environment, the shell's default,
+.bd
+:/bin:/usr/bin,
+is used.
+.sp
+A directory is not a command.  A candidate must be a regular file, not
+just a name that happens to be executable because it is a directory.
+.sp 2
+.in -5
+.bd
+DIAGNOSTICS
+.in +5
+.br
+Each name that is not found is reported on the standard error.  The
+exit status is 0 only if every name was found.
+.sp 2
+.in -5
+.bd
+SEE ALSO
+.in +5
+.br
+sh (1), env (1)

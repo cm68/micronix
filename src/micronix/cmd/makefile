@@ -186,6 +186,7 @@ all:
 	cd vi ; make all
 	cd wall ; make all
 	cd wc ; make all
+	cd which ; make all
 	cd who ; make all
 	cd write ; make all
 	cd xargs ; make all
@@ -333,6 +334,7 @@ install:
 	cd vi ; make install
 	cd wall ; make install
 	cd wc ; make install
+	cd which ; make install
 	cd who ; make install
 	cd write ; make install
 	cd xargs ; make install
@@ -481,6 +483,7 @@ clean:
 	cd vi ; make clean
 	cd wall ; make clean
 	cd wc ; make clean
+	cd which ; make clean
 	cd who ; make clean
 	cd write ; make clean
 	cd xargs ; make clean
@@ -627,6 +630,7 @@ clobber:
 	cd vi ; make clobber
 	cd wall ; make clobber
 	cd wc ; make clobber
+	cd which ; make clobber
 	cd who ; make clobber
 	cd write ; make clobber
 	cd xargs ; make clobber
@@ -779,6 +783,7 @@ verify:
 	cd vi ; make verify
 	cd wall ; make verify
 	cd wc ; make verify
+	cd which ; make verify
 	cd who ; make verify
 	cd write ; make verify
 	cd xargs ; make verify
