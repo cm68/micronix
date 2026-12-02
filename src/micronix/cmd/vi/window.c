@@ -67,52 +67,49 @@ windinit()
 
 
 	/*
-	 * get rows and columns from the terminal:
-	 * go the the right bottom by sending absurd coordinates
-	 * and then asking where the cursor is
+	 * Get the terminal size.  Reset origin mode and the scrolling
+	 * region first: a previous full-screen program may have left
+	 * either set, and then the cursor cannot reach the real bottom
+	 * right.  Position at absurd coordinates (the terminal clamps
+	 * them to its last row and column), then ask where the cursor
+	 * landed.  The answer is ESC [ row ; column R.
 	 */
-	write(1, "\033[6l", 4);             /* set absolute addressing */
-    write(1, "\033[999;999H", 10);      /* send to extreme corner */
-    write(1, "\033[6n", 4);             /* we're the hakawi */
+	write(1, "\033[?6l", 5);             /* absolute addressing */
+	write(1, "\033[r", 3);                /* scrolling region = screen */
+	write(1, "\033[999;999H", 10);        /* send to extreme corner */
+	write(1, "\033[6n", 4);               /* ask where it landed */
 
-    /*
-     * read the current actual cursor position
-	 * 	ESC [ NN ; YY R
-     */
-    for (i = 0;; i++) {
-        read(0, &controlbuf[i], 1);
-        if (controlbuf[i] == 'R') {
-            break;
-        }
-    }
-#ifdef notdef
-    controlbuf[++i] = '\0';
-    controlbuf[0] = 'E';
-    logmsg(controlbuf);
-#endif
+	for (i = 0; i < (int) sizeof(controlbuf) - 1; i++) {
+		if (read(0, &controlbuf[i], 1) != 1)
+			break;
+		if (controlbuf[i] == 'R')
+			break;
+	}
+	controlbuf[i] = '\0';
 
-    for (i = 2; controlbuf[i] != ';'; i++);
+	Rows = Columns = 0;
+	if (i > 3 && controlbuf[0] == '\033' && controlbuf[1] == '[') {
+		Rows = atoi(&controlbuf[2]);
+		for (j = 2; controlbuf[j] && controlbuf[j] != ';'; j++)
+			;
+		if (controlbuf[j] == ';')
+			Columns = atoi(&controlbuf[j + 1]);
+	}
 
-    Rows = atoi(&controlbuf[2]);
-    Columns = atoi(&controlbuf[i+1]);
-
-#ifdef notdef
-    sprintf(controlbuf, "parsed terminal size: %d %d\n", Rows, Columns);
-    logmsg(controlbuf);
-#endif
-
-    if (Columns < 60 || Columns > 200)
-        Columns = 80;
-    if (Rows < 16 || Rows > 80)
-        Rows = 24;
-
-    if (Rows > MAXROWS) Rows = MAXROWS;
-    if (Columns > MAXCOLS) Columns = MAXCOLS;
-
-#ifdef notdef
-    sprintf(controlbuf, "set terminal size: %d %d\n", Rows, Columns);
-    logmsg(controlbuf);
-#endif
+	/*
+	 * A terminal that did not answer, or answered with something
+	 * that is not a cursor position, falls back to 24 by 80.  The
+	 * real minimum a vi screen can use is three rows by sixteen
+	 * columns; do not turn a genuine 24 by 40 into 24 by 80.
+	 */
+	if (Rows < 3 || Columns < 16) {
+		Rows = 24;
+		Columns = 80;
+	}
+	if (Rows > MAXROWS)
+		Rows = MAXROWS;
+	if (Columns > MAXCOLS)
+		Columns = MAXCOLS;
 }
 
 /*
@@ -128,6 +125,9 @@ windgoto(r, c)
 windexit(r)
     int r;
 {
+    write(1, "\033[r", 3);              /* scrolling region = screen */
+    write(1, "\033[?6l", 5);            /* absolute addressing */
+    write(1, "\033[?25h", 6);           /* cursor visible */
 #ifdef linux
     tcsetattr(0, TCSANOW, &save_term);
 #else
@@ -144,7 +144,7 @@ windexit(r)
  */
 windclear()
 {
-    sprintf(controlbuf, "\033[6l\033[2J\033[H\033[1;%dr", Rows);
+    sprintf(controlbuf, "\033[?6l\033[2J\033[H\033[1;%dr", Rows);
     write(1, controlbuf, strlen(controlbuf));
 }
 
