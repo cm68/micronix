@@ -18,6 +18,28 @@
  */
 
 #include	"defs.h"
+#include "ctype.h"
+#include "sig.h"
+
+/*
+ * Externs used by this file.  They used to live in defs.h;
+ * keeping them here leaves pass0's fixed header cost out of the
+ * files that do not need them.
+ */
+extern STRING	histsrc;		/* the line readc is to serve */
+extern UFD		output;
+extern BOOL		trapnote;
+extern BYTPTR	end;
+
+/*
+ * Functions and memory externs used by this file.  The
+ * headers now carry only macros and constants.
+ */
+INT		histedit(FILE, char *, int);		/* edit.c: edit one terminal line */
+INT		histread(FILE);		/* history.c: read and expand one line */
+INT		histfirst(void);
+INT		histcount(void);		/* history.c: the ring, for the editor */
+STRING		histevent(int);
 
 /* the library header costs c0 heap in a 64K process; name what this file calls */
 extern int read(int, char *, int);

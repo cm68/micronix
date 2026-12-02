@@ -8,7 +8,45 @@
  */
 
 #include	"defs.h"
+#include "ctype.h"
+#include "stak.h"
+#include "sig.h"
+
+/*
+ * Externs used by this file.  They used to live in defs.h;
+ * keeping them here leaves pass0's fixed header cost out of the
+ * files that do not need them.
+ */
+extern STRING	histsrc;		/* the line readc is to serve */
+extern IOPTR		iopend;		/* documents waiting to be read at NL */
+extern struct sysnod reserved[];
+extern INT		wdval;
+extern INT		wdnum;
+extern ARGPTR		wdarg;
+extern INT		wdset;
+extern BOOL		reserv;
+extern FILE		standin;
+extern INT		peekc;
+extern INT		flags;
+extern BOOL		trapnote;
+extern CHAR		jobline[JOBNM];
+extern INT		joblinep;
+extern BOOL		jobsnap;
 #include	"sym.h"
+
+/*
+ * Functions and memory externs used by this file.  The
+ * headers now carry only macros and constants.
+ */
+STKPTR		locstak(void);
+INT		histread(FILE);		/* history.c: read and expand one line */
+VOID		chkpr(char);		/* main.c: the character is byte-wide */
+void *endstak(REG STRING);
+extern char	_ctype1[];
+extern char	_ctype2[];
+int estabf(REG STRING);
+VOID		prc(CHAR);
+INT		nextc(CHAR);		/* word.c: one character, byte-wide */
 
 /* the library header costs c0 heap in a 64K process; name what this file calls */
 extern int close(int);

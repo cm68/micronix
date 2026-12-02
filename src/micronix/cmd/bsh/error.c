@@ -8,6 +8,33 @@
  */
 
 #include	"defs.h"
+#include <setjmp.h>
+#include "sig.h"
+
+/*
+ * Externs used by this file.  They used to live in defs.h;
+ * keeping them here leaves pass0's fixed header cost out of the
+ * files that do not need them.
+ */
+extern IOPTR		iotemp;		/* files to be deleted sometime */
+extern MSG		colon;
+extern STRING		exitadr;
+extern INT		flags;
+extern jmp_buf		errshell;
+extern BOOL		trapnote;
+extern STRING		trapcom[];
+extern INT		exitval;
+
+/*
+ * Functions and memory externs used by this file.  The
+ * headers now carry only macros and constants.
+ */
+VOID		prs(STRING);
+int execexp(STRING, UFD);
+int assnum(STRING *, INT);
+int exitsh(INT);
+int failed(STRING, STRING);
+int error(STRING);
 
 /* the library header costs c0 heap in a 64K process; name what this file calls */
 extern void exit(int);

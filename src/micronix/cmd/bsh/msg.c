@@ -9,6 +9,59 @@
 
 
 #include	"defs.h"
+
+/*
+ * Externs used by this file.  They used to live in defs.h;
+ * keeping them here leaves pass0's fixed header cost out of the
+ * files that do not need them.
+ */
+extern MSG		atline;
+extern MSG		readmsg;
+extern MSG		colon;
+extern MSG		minus;
+extern MSG		nullstr;
+extern MSG		sptbnl;
+extern MSG		unexpected;
+extern MSG		endoffile;
+extern MSG		synmsg;
+extern struct sysnod reserved[];
+extern MSG		stdprompt;
+extern MSG		supprompt;
+extern MSG		profile;
+extern MSG		loginprof;
+extern MSG		defpath;
+extern MSG		mailname;
+extern MSG		homename;
+extern MSG		pathname;
+extern MSG		fngname;
+extern MSG		ifsname;
+extern MSG		ps1name;
+extern MSG		ps2name;
+extern MSG		devnull;
+extern MSG		export;
+extern MSG		mailmsg;
+extern MSG		coredump;
+extern MSG		badopt;
+extern MSG		badparam;
+extern MSG		badsub;
+extern MSG		nospace;
+extern MSG		notfound;
+extern MSG		badtrap;
+extern MSG		baddir;
+extern MSG		badshift;
+extern MSG		illegal;
+extern MSG		execpmsg;
+extern MSG		notid;
+extern MSG		badcreate;
+extern MSG		piperr;
+extern MSG		badopen;
+extern MSG		badnum;
+extern MSG		arglist;
+extern MSG		txtbsy;
+extern MSG		toobig;
+extern MSG		badexec;
+extern MSG		badfile;
+extern BYTPTR	end;
 #include	"sym.h"
 
 MSG		version = "\nVERSION sys137	DATE 1978 Nov 6 14:29:22\n";

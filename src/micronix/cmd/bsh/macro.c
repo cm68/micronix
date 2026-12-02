@@ -8,7 +8,73 @@
  */
 
 #include	"defs.h"
+/*
+ * The ctype tests this file uses.  The full ctype.h defines the whole
+ * two-table interface; these are the only tests referenced here.
+ */
+#define T_SUB	01
+#define T_QOT	0100
+#define T_AST	04
+#define T_BRC	01
+#define T_DIG	010
+#define T_IDC	0100
+#define T_SHN	040
+#define T_DEF	02
+#define T_SET	0200
+#define _IDCH	(T_IDC|T_DIG)
+#define subchar(c)	(((c)&QUOTE)==0 ANDF _ctype1[c]&(T_SUB|T_QOT))
+#define dolchar(c)	(((c)&QUOTE)==0 ANDF _ctype2[c]&(T_AST|T_BRC|T_DIG|T_IDC|T_SHN))
+#define defchar(c)	(((c)&QUOTE)==0 ANDF _ctype2[c]&(T_DEF))
+#define setchar(c)	(((c)&QUOTE)==0 ANDF _ctype2[c]&(T_SET))
+#define digchar(c)	(((c)&QUOTE)==0 ANDF _ctype2[c]&(T_AST|T_DIG))
+#define letter(c)	(((c)&QUOTE)==0 ANDF _ctype2[c]&(T_IDC))
+#define alphanum(c)	(((c)&QUOTE)==0 ANDF _ctype2[c]&(_IDCH))
+#define astchar(c)	(((c)&QUOTE)==0 ANDF _ctype2[c]&(T_AST))
+#include "stak.h"
+#include "name.h"
+
+/*
+ * Externs used by this file.  They used to live in defs.h;
+ * keeping them here leaves pass0's fixed header cost out of the
+ * files that do not need them.
+ */
+extern UFD		output;
+extern INT		dolc;
+extern STRING		*dolv;
+extern CHAR	flagadr[];
+extern STRING		cmdadr;
+extern STRING		exitadr;
+extern STRING		dolladr;
+extern STRING		pcsadr;
+extern STRING		pidadr;
+extern INT		peekc;
+extern INT		flags;
+extern MSG		badparam;
+extern MSG		badsub;
 #include	"sym.h"
+
+/*
+ * Functions and memory externs used by this file.  The
+ * headers now carry only macros and constants.
+ */
+extern STKPTR		stakbot;
+STKPTR		locstak(void);
+STRING		movstr(REG STRING, REG STRING);
+extern STKPTR		staktop;
+void *endstak(REG STRING);
+extern char	_ctype1[];
+extern char	_ctype2[];
+VOID		await(INT);
+int assign(NAMPTR, STRING);
+TREPTR		makefork(INT, TREPTR);
+NAMPTR		lookup(REG STRING);
+int failed(STRING, STRING);
+TREPTR		cmd(REG INT, INT);
+int initf(UFD);
+int error(STRING);
+int estabf(REG STRING);
+STRING		macro(STRING);
+int subst(INT, INT);
 
 /* the library header costs c0 heap in a 64K process; name what this file calls */
 extern int close(int);

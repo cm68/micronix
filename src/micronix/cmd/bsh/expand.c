@@ -8,10 +8,36 @@
  */
 
 #include	"defs.h"
+/*
+ * The ctype test this file uses.  The full ctype.h defines the whole
+ * two-table interface; this file references only fngchar().
+ */
+#define T_FNG	020
+#define fngchar(c)	(((c)&QUOTE)==0 ANDF _ctype2[c]&(T_FNG))
+#include "stak.h"
+#include "sig.h"
+
+/*
+ * Externs used by this file.  They used to live in defs.h;
+ * keeping them here leaves pass0's fixed header cost out of the
+ * files that do not need them.
+ */
+extern ARGPTR		gchain;
+extern MSG		nullstr;
+extern BOOL		trapnote;
+extern BYTPTR	end;
 #include	<sys/fs.h>
 #define DIRSIZ 15
 #include	<sys/stat.h>
 #include	<sys/dir.h>
+
+/*
+ * Functions and memory externs used by this file.  The
+ * headers now carry only macros and constants.
+ */
+STKPTR		locstak(void);
+void *endstak(REG STRING);
+extern char	_ctype2[];
 
 /* the library header costs c0 heap in a 64K process; name what this file calls */
 extern int close(int);

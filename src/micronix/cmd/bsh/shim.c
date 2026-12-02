@@ -4,9 +4,22 @@
  */
 
 #include	"defs.h"
+
+/*
+ * Externs used by this file.  They used to live in defs.h;
+ * keeping them here leaves pass0's fixed header cost out of the
+ * files that do not need them.
+ */
+extern INT	shmask;
 #ifdef	MICRONIX1
 #include	"dup.h"
 #endif
+
+/*
+ * Functions and memory externs used by this file.  The
+ * headers now carry only macros and constants.
+ */
+INT		umask(INT);
 
 INT		shmask;
 

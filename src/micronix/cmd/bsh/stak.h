@@ -34,7 +34,6 @@
 /* for local use only since it hands
  * out a real address for the stack top
  */
-STKPTR		locstak(void);
 
 /* Will allocate the item being used and return its
  * address (safe now).
@@ -44,33 +43,24 @@ STKPTR		locstak(void);
 /* For use after `locstak' to hand back
  * new stack top and then allocate item
  */
-void *endstak(REG STRING);
 
 /* Copy a string onto the stack and
  * allocate the space.
  */
-STKPTR		cpystak(STKPTR);
 
 /* Allocate given ammount of stack space */
-void *getstak(INT);
 
 /* A chain of ptrs of stack blocks that
  * have become covered by heap allocation.
  * `tdystak' will return them to the heap.
  */
-extern BLKPTR		stakbsy;
 
 /* Base of the entire stack */
-extern STKPTR		stakbas;
 
 /* Top of entire stack */
-extern STKPTR		brkend;
 
 /* Base of current item */
-extern STKPTR		stakbot;
 
 /* Top of current item */
-extern STKPTR		staktop;
 
 /* Used with tdystak */
-STKPTR		savstak(void);

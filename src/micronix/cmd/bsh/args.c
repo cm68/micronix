@@ -9,6 +9,31 @@
 
 #include	"defs.h"
 
+/*
+ * Externs used by this file.  They used to live in defs.h;
+ * keeping them here leaves pass0's fixed header cost out of the
+ * files that do not need them.
+ */
+extern INT		dolc;
+extern STRING		*dolv;
+extern DOLPTR		argfor;
+extern CHAR	flagadr[];
+extern STRING		dolladr;
+extern STRING		comdiv;
+extern INT		flags;
+extern MSG		badopt;
+
+/*
+ * Functions and memory externs used by this file.  The
+ * headers now carry only macros and constants.
+ */
+STRING		make(STRING);
+int failed(STRING, STRING);
+int assnum(STRING *, INT);
+void *alloc(POS);
+VOID		setargs(STRING []);
+DOLPTR		useargs(void);
+
 /* the library header costs c0 heap in a 64K process; name what this file calls */
 VOID free(BLKPTR);
 

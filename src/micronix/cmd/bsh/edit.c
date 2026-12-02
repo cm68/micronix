@@ -33,8 +33,31 @@
  * line reader.
  */
 
-#include	"defs.h"
+#include	<types.h>
+#include	"mac.h"
+#include	"mode.h"
+#include	"sig.h"
 #include	<sys/sgtty.h>
+
+/*
+ * Externs used by this file.  They used to live in defs.h;
+ * keeping them here leaves pass0's fixed header cost out of the
+ * files that do not need them.
+ */
+extern UFD		output;
+extern BOOL		trapnote;
+extern INT		kill();
+extern BYTPTR	end;
+#include	<sys/sgtty.h>
+
+/*
+ * Functions and memory externs used by this file.  The
+ * headers now carry only macros and constants.
+ */
+INT		histfirst(void);
+INT		histcount(void);		/* history.c: the ring, for the editor */
+STRING		histevent(int);
+INT		histedit(FILE, char *, int);		/* edit.c: edit one terminal line */
 
 /* the library header costs c0 heap in a 64K process; name what this file calls */
 extern int gtty(int, char *);

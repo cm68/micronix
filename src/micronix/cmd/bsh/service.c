@@ -8,6 +8,67 @@
  */
 
 #include	"defs.h"
+#include <setjmp.h>
+#include "stak.h"
+#include "name.h"
+extern FILE		standin;
+
+/*
+ * Externs used by this file.  They used to live in defs.h;
+ * keeping them here leaves pass0's fixed header cost out of the
+ * files that do not need them.
+ */
+extern UFD		output;
+extern INT		ioset;
+extern MSG		minus;
+extern MSG		nullstr;
+extern NAMNOD		pathnod;
+extern MSG		defpath;
+extern CHAR		tmpout[];
+extern STRING		comdiv;
+extern INT		flags;
+extern jmp_buf		subshell;
+extern BOOL		backnote;
+extern CHAR		jobline[JOBNM];
+extern VOID		joblist(void);
+extern VOID		jobfg(INT);
+extern VOID		jobbg(INT);
+extern INT		kill();
+extern INT		exitval;
+extern MSG		coredump;
+extern MSG		notfound;
+extern MSG		arglist;
+extern MSG		txtbsy;
+extern MSG		toobig;
+extern MSG		badexec;
+extern MSG		badfile;
+
+/*
+ * Functions and memory externs used by this file.  The
+ * headers now carry only macros and constants.
+ */
+int prn(INT);
+VOID		prs(STRING);
+VOID		exname(REG NAMPTR);
+STKPTR		locstak(void);
+VOID		setargs(STRING []);
+int namscan(VOID (*)());
+int exitsh(INT);
+extern STKPTR		staktop;
+STKPTR		cpystak(STKPTR);
+int rename(REG INT, REG INT);
+int subst(INT, INT);
+int failed(STRING, STRING);
+STRING		mactrim(STRING);
+INT		any(CHAR, STRING);	/* string.c: c in s */
+int jobctl(int, int);
+STRING		*setenv(void);
+VOID		prc(CHAR);
+VOID		await(INT);
+STRING		getpath(STRING);
+VOID		post(INT);
+STRING		execs(STRING, REG STRING []);
+STRING		catpath(REG STRING, STRING);
 
 /* the library header costs c0 heap in a 64K process; name what this file calls */
 extern long lseek(unsigned char, long, int);

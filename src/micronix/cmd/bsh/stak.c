@@ -8,6 +8,32 @@
  */
 
 #include	"defs.h"
+#include "brkincr.h"
+#include "stak.h"
+
+/*
+ * Externs used by this file.  They used to live in defs.h;
+ * keeping them here leaves pass0's fixed header cost out of the
+ * files that do not need them.
+ */
+extern MSG		nullstr;
+extern POS		brkincr;
+
+/*
+ * Functions and memory externs used by this file.  The
+ * headers now carry only macros and constants.
+ */
+STRING		movstr(REG STRING, REG STRING);
+extern STKPTR		stakbot;
+extern BLKPTR		stakbsy;
+STKPTR		locstak(void);
+extern STKPTR		staktop;
+extern STKPTR		brkend;
+void *endstak(REG STRING);
+STKPTR		savstak(void);
+STKPTR		cpystak(STKPTR);
+void *getstak(INT);
+extern STKPTR		stakbas;
 
 STKPTR		stakbot=nullstr;
 BLKPTR		stakbsy;

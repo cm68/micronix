@@ -8,6 +8,32 @@
  */
 
 #include	"defs.h"
+#include "sig.h"
+
+/*
+ * Externs used by this file.  They used to live in defs.h;
+ * keeping them here leaves pass0's fixed header cost out of the
+ * files that do not need them.
+ */
+extern INT		flags;
+extern POS		brkincr;
+extern BOOL		trapnote;
+extern BOOL		backnote;
+extern STRING		trapcom[];
+extern BOOL		trapflg[];
+extern INT		exitval;
+extern MSG		nospace;
+
+/*
+ * Functions and memory externs used by this file.  The
+ * headers now carry only macros and constants.
+ */
+int execexp(STRING, UFD);
+int error(STRING);
+VOID		fault(REG INT);
+int clrsig(INT);
+int getsig(int);
+int ignsig(int);
 
 /* the library header costs c0 heap in a 64K process; name what this file calls */
 extern short signal(int, short);

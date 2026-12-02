@@ -8,7 +8,46 @@
  */
 
 #include	"defs.h"
+#include "ctype.h"
+#include "stak.h"
+
+/*
+ * Externs used by this file.  They used to live in defs.h;
+ * keeping them here leaves pass0's fixed header cost out of the
+ * files that do not need them.
+ */
+extern UFD		output;
+extern INT		ioset;
+extern IOPTR		iotemp;		/* files to be deleted sometime */
+extern CHAR		tmpout[];
+extern STRING		tmpnam;
+extern INT		serial;
+extern FILE		standin;
+extern INT		flags;
+extern CHAR		numbuf[];
+extern MSG		badcreate;
+extern MSG		piperr;
+extern MSG		badopen;
+extern INT	shmask;
 #include	"dup.h"
+
+/*
+ * Functions and memory externs used by this file.  The
+ * headers now carry only macros and constants.
+ */
+INT		nextc(CHAR);		/* word.c: one character, byte-wide */
+STKPTR		locstak(void);
+STRING		movstr(REG STRING, REG STRING);
+VOID		chkpr(char);		/* main.c: the character is byte-wide */
+extern char	_ctype1[];
+STKPTR		cpystak(STKPTR);
+int failed(STRING, STRING);
+STRING		mactrim(STRING);
+int error(STRING);
+INT		dup2(REG INT, REG INT);
+int rename(REG INT, REG INT);
+int initf(UFD);
+int estabf(REG STRING);
 
 /* the library header costs c0 heap in a 64K process; name what this file calls */
 extern int close(int);

@@ -24,8 +24,8 @@ CSRCS	= argscan.c args.c blok.c builtin.c cmd.c ctype.c edit.c error.c expand.c 
 	  fault.c globals.c history.c io.c macro.c main.c msg.c name.c \
 	  print.c service.c setbrk.c shim.c stak.c string.c word.c xec.c
 
-HSRCS	= brkincr.h ctype.h defs.h dup.h mac.h mode.h name.h stak.h \
-	  sym.h timeout.h
+HSRCS	= brkincr.h ctype.h defs.h defsmac.h dup.h mac.h minmode.h \
+	  mode.h name.h sig.h stak.h sym.h timeout.h
 
 #
 # sh is this same program under the system's name.  bsh is the

@@ -15,8 +15,8 @@ BIN	= /bin
 MAN	= bsh.1 sh.1
 MANDIR	= /usr/man/man1
 PROG	= bsh
-HDRS	= brkincr.h ctype.h defs.h dup.h mac.h mode.h name.h stak.h \
-	  sym.h timeout.h
+HDRS	= brkincr.h ctype.h defs.h defsmac.h dup.h mac.h minmode.h \
+	  mode.h name.h sig.h stak.h sym.h timeout.h
 OBJS	= argscan.o args.o blok.o builtin.o cmd.o ctype.o edit.o error.o expand.o \
 	  fault.o globals.o history.o io.o macro.o main.o msg.o name.o \
 	  print.o service.o setbrk.o shim.o stak.o string.o word.o xec.o

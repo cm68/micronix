@@ -8,6 +8,60 @@
  */
 
 #include	"defs.h"
+#include "ctype.h"
+#include "stak.h"
+#include "name.h"
+extern FILE		standin;
+
+/*
+ * Externs used by this file.  They used to live in defs.h;
+ * keeping them here leaves pass0's fixed header cost out of the
+ * files that do not need them.
+ */
+extern MSG		nullstr;
+extern NAMNOD		fngnod;
+extern NAMNOD		ifsnod;
+extern NAMNOD		homenod;
+extern NAMNOD		mailnod;
+extern NAMNOD		pathnod;
+extern NAMNOD		ps1nod;
+extern NAMNOD		ps2nod;
+extern INT		flags;
+extern STRING		*environ;
+extern CHAR		numbuf[];
+extern MSG		export;
+extern MSG		notid;
+
+/*
+ * Functions and memory externs used by this file.  The
+ * headers now carry only macros and constants.
+ */
+extern STKPTR		stakbot;
+VOID		prs(STRING);
+INT		nextc(CHAR);		/* word.c: one character, byte-wide */
+STRING		movstr(REG STRING, REG STRING);
+extern STKPTR		staktop;
+extern char	_ctype1[];
+extern char	_ctype2[];
+void *getstak(INT);
+int failed(STRING, STRING);
+STRING		mactrim(STRING);
+void *alloc(POS);
+INT		any(CHAR, STRING);	/* string.c: c in s */
+int initf(UFD);
+VOID		prc(CHAR);
+VOID		printnam(NAMPTR);
+VOID		exname(REG NAMPTR);
+STRING		make(STRING);
+int namscan(VOID (*)());
+VOID		setname(STRING, INT);
+VOID		getenv();
+int setlist(REG ARGPTR, INT);
+int assign(NAMPTR, STRING);
+NAMPTR		lookup(REG STRING);
+int assnum(STRING *, INT);
+STRING		*setenv(void);
+VOID		printflg(REG NAMPTR);
 
 /* the library header costs c0 heap in a 64K process; name what this file calls */
 extern long lseek(unsigned char, long, int);

@@ -8,7 +8,44 @@
  */
 
 #include	"defs.h"
+#include "stak.h"
+
+/*
+ * Externs used by this file.  They used to live in defs.h;
+ * keeping them here leaves pass0's fixed header cost out of the
+ * files that do not need them.
+ */
+extern IOPTR		iopend;		/* documents waiting to be read at NL */
+extern MSG		atline;
+extern MSG		colon;
+extern MSG		unexpected;
+extern MSG		endoffile;
+extern MSG		synmsg;
+extern struct sysnod reserved[];
+extern INT		wdval;
+extern INT		wdnum;
+extern ARGPTR		wdarg;
+extern INT		wdset;
+extern BOOL		reserv;
+extern FILE		standin;
+extern INT		peekc;
+extern INT		flags;
+extern BYTPTR	end;
 #include	"sym.h"
+
+/*
+ * Functions and memory externs used by this file.  The
+ * headers now carry only macros and constants.
+ */
+int prn(INT);
+VOID		prs(STRING);
+INT		nextc(CHAR);		/* word.c: one character, byte-wide */
+int exitsh(INT);
+VOID		chkpr(char);		/* main.c: the character is byte-wide */
+void *getstak(INT);
+VOID		prc(CHAR);
+TREPTR		makefork(INT, TREPTR);
+TREPTR		cmd(REG INT, INT);
 
 PROC IOPTR	inout(IOPTR);
 PROC VOID	chkword(void);

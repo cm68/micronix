@@ -8,6 +8,30 @@
  */
 
 #include	"defs.h"
+#include "ctype.h"
+
+/*
+ * Externs used by this file.  They used to live in defs.h;
+ * keeping them here leaves pass0's fixed header cost out of the
+ * files that do not need them.
+ */
+extern UFD		output;
+extern MSG		colon;
+extern STRING		cmdadr;
+extern INT		flags;
+extern CHAR		numbuf[];
+extern MSG		badnum;
+
+/*
+ * Functions and memory externs used by this file.  The
+ * headers now carry only macros and constants.
+ */
+extern char	_ctype2[];
+int failed(STRING, STRING);
+int prl(L_INT);
+int prn(INT);
+VOID		prs(STRING);
+VOID		prc(CHAR);
 
 /* the library header costs c0 heap in a 64K process; name what this file calls */
 extern int write(int, char *, int);

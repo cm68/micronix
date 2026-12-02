@@ -9,6 +9,13 @@
 
 #include	"defs.h"
 
+/*
+ * Functions and memory externs used by this file.  The
+ * headers now carry only macros and constants.
+ */
+STRING		movstr(REG STRING, REG STRING);
+INT		any(CHAR, STRING);	/* string.c: c in s */
+
 
 /* ========	general purpose string handling ======== */
 

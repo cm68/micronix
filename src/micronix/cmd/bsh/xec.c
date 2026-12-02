@@ -8,8 +8,88 @@
  */
 
 #include	"defs.h"
+/*
+ * The ctype test this file uses.  The full ctype.h defines the whole
+ * two-table interface; this file references only digit().
+ */
+#define T_DIG	010
+#define digit(c)	(((c)&QUOTE)==0 ANDF _ctype2[c]&(T_DIG))
+#include "name.h"
+
+/*
+ * Externs used by this file.  They used to live in defs.h;
+ * keeping them here leaves pass0's fixed header cost out of the
+ * files that do not need them.
+ */
+extern UFD		output;
+extern INT		ioset;
+extern IOPTR		iotemp;		/* files to be deleted sometime */
+extern INT		dolc;
+extern STRING		*dolv;
+extern DOLPTR		argfor;
+extern ARGPTR		gchain;
+extern MSG		colon;
+extern NAMNOD		homenod;
+extern STRING		dolladr;
+extern STRING		pcsadr;
+extern MSG		devnull;
+extern INT		flags;
+extern STRING		trapcom[];
+extern VOID		joblist(void);
+extern VOID		jobfg(INT);
+extern VOID		jobbg(INT);
+extern INT		exitval;
+extern BOOL		execbrk;
+extern INT		loopcnt;
+extern INT		breakcnt;
+extern MSG		notfound;
+extern MSG		badtrap;
+extern MSG		baddir;
+extern MSG		badshift;
+extern MSG		illegal;
+extern MSG		execpmsg;
 #include	"sym.h"
 #include	<sys/times.h>
+
+/*
+ * Functions and memory externs used by this file.  The
+ * headers now carry only macros and constants.
+ */
+VOID		printnam(NAMPTR);
+int prl(L_INT);
+int prn(INT);
+VOID		prs(STRING);
+VOID		setargs(STRING []);
+int namscan(VOID (*)());
+STRING		*scan(INT);
+int exitsh(INT);
+VOID		setname(STRING, INT);
+STKPTR		savstak(void);
+extern char	_ctype2[];
+INT		umask(INT);
+VOID		await(INT);
+STRING		getpath(STRING);
+int clrsig(INT);
+int setlist(REG ARGPTR, INT);
+DOLPTR		useargs(void);
+int rename(REG INT, REG INT);
+VOID		post(INT);
+int assign(NAMPTR, STRING);
+int getsig(int);
+STRING		macro(STRING);
+NAMPTR		lookup(REG STRING);
+int failed(STRING, STRING);
+STRING		mactrim(STRING);
+int assnum(STRING *, INT);
+TREPTR		cmd(REG INT, INT);
+int ignsig(int);
+INT		any(CHAR, STRING);	/* string.c: c in s */
+int initf(UFD);
+int error(STRING);
+int estabf(REG STRING);
+VOID		printflg(REG NAMPTR);
+VOID		prc(CHAR);
+int execexp(STRING, UFD);
 
 /* the library header costs c0 heap in a 64K process; name what this file calls */
 extern unsigned int alarm(unsigned int);

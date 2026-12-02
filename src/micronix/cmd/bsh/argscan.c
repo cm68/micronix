@@ -12,6 +12,30 @@
  */
 
 #include	"defs.h"
+#include "stak.h"
+#include "name.h"
+
+/*
+ * Externs used by this file.  They used to live in defs.h;
+ * keeping them here leaves pass0's fixed header cost out of the
+ * files that do not need them.
+ */
+extern ARGPTR		gchain;
+extern NAMNOD		fngnod;
+extern NAMNOD		ifsnod;
+
+/*
+ * Functions and memory externs used by this file.  The
+ * headers now carry only macros and constants.
+ */
+STKPTR		locstak(void);
+extern STKPTR		staktop;
+void *endstak(REG STRING);
+STRING		macro(STRING);
+void *getstak(INT);
+INT		any(CHAR, STRING);	/* string.c: c in s */
+STRING		*scan(INT);
+STRING		mactrim(STRING);
 
 PROC VOID	gsort(STRING [], STRING []);
 

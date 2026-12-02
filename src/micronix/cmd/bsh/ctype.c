@@ -8,6 +8,14 @@
  */
 
 #include	"defs.h"
+#include "ctype.h"
+
+/*
+ * Functions and memory externs used by this file.  The
+ * headers now carry only macros and constants.
+ */
+extern char	_ctype1[];
+extern char	_ctype2[];
 
 /*
  * Names for the table entries, kept here rather than in ctype.h:

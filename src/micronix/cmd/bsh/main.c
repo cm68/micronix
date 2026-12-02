@@ -7,12 +7,80 @@
  *
  */
 
-#include	"defs.h"
+#include	"mac.h"
+#include	"minmode.h"
+#include	"defsmac.h"
+#include	"name.h"
+#include "brkincr.h"
+#include <setjmp.h>
+
+/*
+ * Externs used by this file.  They used to live in defs.h;
+ * keeping them here leaves pass0's fixed header cost out of the
+ * files that do not need them.
+ */
+extern UFD		output;
+extern IOPTR		iopend;		/* documents waiting to be read at NL */
+extern INT		dolc;
+extern STRING		*dolv;
+extern MSG		readmsg;
+extern MSG		nullstr;
+extern MSG		sptbnl;
+extern MSG		stdprompt;
+extern MSG		supprompt;
+extern MSG		profile;
+extern MSG		loginprof;
+extern NAMNOD		ifsnod;
+extern NAMNOD		mailnod;
+extern NAMNOD		pathnod;
+extern NAMNOD		ps1nod;
+extern NAMNOD		ps2nod;
+extern STRING		cmdadr;
+extern STRING		dolladr;
+extern STRING		pidadr;
+extern MSG		defpath;
+extern CHAR		tmpout[];
+extern STRING		tmpnam;
+extern INT		serial;
+extern FILE		standin;
+extern INT		peekc;
+extern STRING		comdiv;
+extern INT		flags;
+extern jmp_buf		subshell;
+extern jmp_buf		errshell;
+extern BLKPTR		bloktop;
+extern BOOL		trapnote;
+extern BOOL		backnote;
+extern CHAR		jobline[JOBNM];
+extern INT		joblinep;
+extern BOOL		jobsnap;
+extern CHAR		numbuf[];
+extern INT		loopcnt;
+extern INT		breakcnt;
+extern MSG		mailmsg;
+extern BYTPTR	end;
 #include	"dup.h"
 #include	"sym.h"
 #include	"timeout.h"
 #include	<sys/fs.h>
 #include	<sys/stat.h>
+
+/*
+ * Functions and memory externs used by this file.  The
+ * headers now carry only macros and constants.
+ */
+VOID		prs(STRING);
+STRING		movstr(REG STRING, REG STRING);
+char		*sbrk();
+VOID		getenv();
+VOID		addblok(POS);
+int assnum(STRING *, INT);
+TREPTR		cmd(REG INT, INT);
+int ignsig(int);
+int initf(UFD);
+int estabf(REG STRING);
+INT		dup2(REG INT, REG INT);
+VOID		chkpr(char);		/* main.c: the character is byte-wide */
 
 /* the library header costs c0 heap in a 64K process; name what this file calls */
 extern unsigned int alarm(unsigned int);
