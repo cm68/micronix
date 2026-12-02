@@ -1340,6 +1340,64 @@ vi_ex_p_all(void)
 }
 
 static void
+vi_del_range(long a1, long a2)
+{
+	MRK *s, *e;
+
+	vi_goto_line(a1);
+	s = vi_mark();
+	vi_goto_line(a2);
+	vi_line_end();
+	if (!BIsEnd())
+		BMove(1);
+	e = vi_mark();
+	BPntToMrk((void *)s);
+	if (BIsAtMrk((void *)e)) {
+		vi_unkill(s);
+		vi_unkill(e);
+		return;
+	}
+	BDelToMrk((void *)e);
+	vi_unkill(s);
+	vi_unkill(e);
+	vi_modified = 1;
+	vi_recenter = 1;
+}
+
+static void
+vi_ex_d(long a1, long a2, int isearch)
+{
+	long l, last;
+	int saved = 0;
+	MRK *orig;
+
+	if (BLength((void *)filebuf) == 0)
+		return;
+	if (!isearch) {
+		vi_saveundo();
+		vi_del_range(a1, a2);
+		return;
+	}
+	orig = vi_mark();
+	last = vi_lastline();
+	l = 1;
+	while (l <= last) {
+		if (vi_line_has(l)) {
+			if (!saved) {
+				vi_saveundo();
+				saved = 1;
+			}
+			vi_del_range(l, l);
+			last--;
+		} else
+			l++;
+	}
+	if (!saved)
+		BPntToMrk((void *)orig);
+	vi_unkill(orig);
+}
+
+static void
 vi_exec(char *s)
 {
 	char *p = s, *arg;
@@ -1382,6 +1440,10 @@ vi_exec(char *s)
 				vi_ex_p(a1, a2);
 			return;
 		}
+		if (*p == 'd') {
+			vi_ex_d(a1, a2, isearch);
+			return;
+		}
 		if (*p == '=') {
 			char b[40];
 
@@ -1413,6 +1475,12 @@ vi_exec(char *s)
 		long l = vi_curline();
 
 		vi_ex_p(l, l);
+		return;
+	}
+	if (cmpstr(arg, "d")) {
+		long l = vi_curline();
+
+		vi_ex_d(l, l, 0);
 		return;
 	}
 	if (cmpstr(arg, "q")) {
