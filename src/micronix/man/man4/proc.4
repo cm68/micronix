@@ -1,0 +1,283 @@
+.in 5
+.rm 65
+.he "proc (4)                     12/02/26                    proc (4)"
+.fo "                              -#-"
+.bd
+DEVICE
+.in +5
+.br
+.bd
+proc
+- process-handle device for tracing
+.sp 2
+.in -5
+.bd
+DESCRIPTION
+.in +5
+.br
+There is no ptrace system call.  Process tracing is a character
+device,
+.bd
+/dev/proc.
+An open file is one process handle: PIOCATTACH binds it to a
+process, lseek and read and write move that process's memory, and
+ioctl requests read and write its registers and control its
+execution.
+.sp
+The device major is PROC_MAJOR (7).  Minor 0 is the node; an open
+file is given its own handle minor, as a clone device is, and the
+handle is what later read, write and ioctl calls carry.  The table
+holds 32 handles; open fails with ENFILE when all are in use.
+.sp
+A handle belongs to the process that opened it.  Another process
+using the descriptor gets EPERM.  Closing the handle detaches from
+the target, if it is attached, and lets the target continue.
+.sp
+.nf
+.in +5
+fd = open("/dev/proc", O_RDWR);
+ioctl(fd, PIOCATTACH, &pid);
+lseek(fd, addr, 0);
+read(fd, buf, n);		/* or write */
+ioctl(fd, PIOCGETREGS, &regs);
+ioctl(fd, PIOCSTEP, 0);
+ioctl(fd, PIOCDETACH, 0);
+close(fd);
+.in -5
+.fi
+.sp 2
+.in -5
+.bd
+ATTACHING
+.in +5
+.br
+PIOCATTACH takes a pointer to the target's pid.  The target must
+exist, must not be the caller, must be ALIVE and LOADED, must not
+already be traced, and must have the caller's user id unless the
+caller is the super-user.  Attaching stops the target with SIGTRAP
+and makes the caller its tracer.
+.sp
+A loaded process with no hardware task yet - a fork child held for
+its parent, or a child attached before its first run - may be
+attached; the first PIOCRUN gives it a task.
+.sp
+Only one tracer may be attached to a process.  A second attach
+fails with EBUSY.
+.sp 2
+.in -5
+.bd
+MEMORY ACCESS
+.in +5
+.br
+lseek sets the target address.  read and write copy between the
+caller's buffer and the target's first 64K of user memory.  The u
+page and kernel memory are not exposed.
+.sp
+A transfer requires the handle to be attached and the target to be
+stopped; otherwise the call fails with ESRCH.  The address must lie
+in 0 through 0xffff and the whole range must be mapped in the
+target.  A range that runs past 64K, or crosses a page that is not
+mapped, fails with EIO and transfers nothing.
+.sp 2
+.in -5
+.bd
+IOCTLS
+.in +5
+.br
+The requests are declared in
+.bd
+<sys/ptrace.h>.
+The PT_* numbers in that header are internal request codes between
+the resident trace core and the ptrace service module; programs use
+the PIOC* requests.
+.sp
+.in +10
+.ti -10
+PIOCATTACH (0x5001)
+	The argument points to an int holding the target pid.  The
+	target is stopped and this process becomes its tracer.  A
+	handle can be attached once; a second attach fails EBUSY.
+.sp
+.ti -10
+PIOCDETACH (0x5002)
+	Detach from the target and let it continue.  The target must
+	be attached; otherwise the request fails EINVAL.
+.sp
+.ti -10
+PIOCGETREGS (0x5003)
+	The argument points to a struct regs filled with the
+	target's registers.
+.sp
+.ti -10
+PIOCSETREGS (0x5004)
+	The argument points to a struct regs whose contents replace
+	the target's registers.
+.sp
+.ti -10
+PIOCSTEP (0x5005)
+	Execute one instruction and wait for the next stop or the
+	target's exit.  The target must be stopped; otherwise the
+	request fails EINVAL.
+.sp
+.ti -10
+PIOCCONT (0x5006)
+	Continue the target and wait for the next stop or its exit.
+	The target must be stopped; otherwise the request fails
+	EINVAL.
+.sp
+.ti -10
+PIOCKILL (0x5007)
+	Send SIGKILL to the target.  The call does not wait for the
+	target to die.
+.sp
+.ti -10
+PIOCEXEC (0x5008)
+	Stop the target after its next exec has installed the new
+	image, before the runtime startup calls main.  The stop is
+	reported with the pc at the new image's entry.
+.sp
+.ti -10
+PIOCSYSCALL (0x5009)
+	The argument points to an int.  A non-zero value stops the
+	target at the entry of every system call, before the call
+	runs; zero turns the stops off.
+.sp
+.ti -10
+PIOCSYSSTOP (0x500a)
+	The argument points to an int.  It is set to PSYS_ENTRY if
+	the current stop is a system-call entry, and PSYS_NONE
+	otherwise.
+.sp
+.ti -10
+PIOCFORK (0x500b)
+	The argument points to an int.  A non-zero value holds a fork
+	child at birth so that the tracer can bind a handle to it
+	before it runs; zero turns the hold off.  The tracer learns
+	the child's pid from the fork return.
+.sp
+.ti -10
+PIOCRUN (0x500c)
+	Continue this handle's target without waiting.  The target
+	must be stopped; otherwise the request fails ESRCH.
+.sp
+.ti -10
+PIOCWAIT (0x500d)
+	Wait for any process this tracer owns.  The argument points
+	to four bytes: the pid is stored in the first word and the
+	reason in the second.  The reason is PSYS_EXIT when the
+	process has left, or the stop reason otherwise.  When no
+	tracees are left the request fails ESRCH.
+.sp
+.in -10
+.sp 2
+.in -5
+.bd
+STOPS
+.in +5
+.br
+An attached target stops when it is attached, when it reaches a
+breakpoint, at a system-call entry if PIOCSYSCALL is enabled, at
+the entry of a new image if PIOCEXEC is set, and at birth if it is
+a fork child held by PIOCFORK.
+.sp
+A breakpoint is a HALT instruction in the target.  The kernel
+distinguishes a system-call entry from a breakpoint by the saved
+pc, not by the stack: SYS n is a one-byte RST 1, which pushes the
+address after the call and jumps to 0x0008, and the kernel saves
+pc 9 there.  A HALT anywhere else is a breakpoint.  A tracing
+program must use the same rule; the word on the stack is a system
+call descriptor only when the kernel has called the stop an entry.
+.sp
+A program that reaches the kernel by CALL rather than RST 1 - the
+CP/M stubs in upm are the case - cannot be traced through its
+system calls.  Its HALT is not at pc 9, so the kernel calls it a
+breakpoint, and continuing from that stop does not run the call.
+Both Intro(2) and strace(1) say so.
+.sp
+A call that does not return, such as exec or exit, has no
+instruction after it to break on, so its result cannot be read
+from a return stop.
+.sp 2
+.in -5
+.bd
+REGISTERS
+.in +5
+.br
+struct regs holds the MPZ80 task frame:
+.sp
+.in +10
+.ti -10
+af, bc, de, hl		the primary register bank
+.br
+.ti -10
+ix, iy			the index registers
+.br
+.ti -10
+sp, pc			the stack pointer and program counter
+.br
+.ti -10
+af2, bc2, de2, hl2	the alternate register bank
+.br
+.ti -10
+ir			the interrupt register
+.in -10
+.sp 2
+.in -5
+.bd
+ERRORS
+.in +5
+.br
+.in +10
+.ti -10
+EBADF	The handle is not open, or is not attached.
+.br
+.ti -10
+EPERM	The caller does not own the handle, or the target has a
+	different user id and the caller is not the super-user.
+.br
+.ti -10
+ESRCH	The target is gone, is not stopped, or no tracees remain.
+.br
+.ti -10
+EBUSY	The target is already traced, or is not in core.
+.br
+.ti -10
+EINVAL	An unknown request, or an operation that needs a stopped
+	target.
+.br
+.ti -10
+EIO	The address range is invalid or a copy to or from the
+	target failed.
+.br
+.ti -10
+ENFILE	The handle table is full.
+.in -10
+.sp 2
+.in -5
+.bd
+FILES
+.in +5
+.br
+/dev/proc - the process-handle device
+.br
+/usr/include/sys/ptrace.h - the PIOC* requests and struct regs
+.sp 2
+.in -5
+.bd
+SEE ALSO
+.in +5
+.br
+debug (1), strace (1), ps (1), Intro (2), mem (4)
+.sp 2
+.in -5
+.bd
+NOTES
+.in +5
+.br
+The old ptrace system call is gone; syscall 26 is unimplemented.
+There is no read-only bind: memory access needs an attached,
+stopped target.
+.sp
+A handle whose target has exited should be closed.  Operations on
+it fail ESRCH, and the handle cannot be attached to another
+process.
