@@ -187,6 +187,14 @@ struct slicemap
 };
 
 /*
+ * The buffer dlreload reads the label through.  The guest has the whole
+ * structure from sys/buf.h; a host tool that includes only this header
+ * needs the name, and without the forward declaration gcc warns that the
+ * struct in the prototype below is a new type visible nowhere else.
+ */
+struct buf;
+
+/*
  * Read the disk label from block 0 of cdev and set *g to the geometry of
  * slice sl.  table, when given, is the cached slice map; tm, when given,
  * is filled with the drive's timing.
