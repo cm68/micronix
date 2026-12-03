@@ -4,7 +4,7 @@ The S100Computers **FPGA Board V1.1a** (the 4-layer general FPGA board,
 not the FPGA Z80 SBC) plus an Adafruit CP2102N Friend, the 1 MB memory and
 the VI ribbon is a complete Micronix machine on one board.  The FPGA
 runs the MPZ80, the CompuPro SS1 support devices (two 8259s, the 8253,
-the MSM5832 and the 2651), the HDCA controller on the microSD, and the
+the MSM5832 and the 2651), the HD-DMA controller on the microSD, and the
 mon5.0 level 0 monitor and its level 1 boot selector from block ROM.
 The S-100 bus stays available for the other disk controllers.
 
@@ -166,12 +166,12 @@ made there.
   even row pins 2/4/6/8 (R12–R16).  The module is 5 V; MOT is
   grounded for Intel mode, /RST is tied high, and INT/SQW are unused.
   The bridge holds the CPU and gates the SRAM off while it owns P19.
-- **The HDCA** at 0x50–0x53, port-mapped and non-DMA, backed by the
-  microSD on the onboard P20 adaptor.  The adaptor's four nets are on
+- **The HD-DMA** at 0x54–0x55, command-block and DMA based, backed by
+  the microSD on the onboard P20 adaptor.  The adaptor's four nets are on
   P6-2/4/6/8; they are jumped to P6-7 (CLK, T11), P6-1 (DO/MISO, N12),
   P6-9 (DI/MOSI, T10) and P11-10 (CS, P16) so the LED bar is free for
   debug.  Do not fit the P63 F_V0/F_V1 straps.
-  mon5.0 boots the HDCA with its 0x80 boot bit (`BOOT_DIP` bit 7).
+  mon5.0 boots the HD-DMA with its 0x10 boot bit (`BOOT_DIP` bit 4).
 - **The monitor** mon5.0: the 2 KB level 0 monitor in `rom2k_v11`
   (a MIF from `mon500.bin`) and the 4 KB level 1 boot selector in
   `rom4k_sel` (a MIF from `l1boot.bin`), decoded at the 0xFF0000 bank.
@@ -185,16 +185,16 @@ diagnostic selector is the whole machine:
 - MPZ80 CPU, MMU, trap and task engine (`mpz80_seq.v`);
 - 1 MB main memory (the two SRAMs);
 - the SS1 PIC pair, 8253, MSM5832 and 2651;
-- the HDCA disk on the SD;
+- the HD-DMA disk on the SD;
 - the mon5.0 level 0 monitor and level 1 selector in block ROM;
-- the S-100 bus master for the other controllers (HD-DMA, DJ-DMA,
-  NCR, IDE), with the V1.1's bidirectional buffers, so DMA to the
-  onboard memory works as it does on the V2.
+- the S-100 bus master for the other controllers (DJ-DMA, NCR, IDE),
+  with the V1.1's bidirectional buffers, so DMA to the onboard memory
+  works as it does on the V2.
 
 The kernel is loaded by mon5.0 (level 0, then the level 1 selector)
-from the HDCA; once running, its SS1 probe attaches the set.  The disk
-driver is the existing `sys/hdca.c`; no new kernel driver is needed.  The hwsim's
-SS1 and HDCA models (`d1/ss1.c`, `d1/hdca.c`) already exist; add the
+from the HD-DMA; once running, its SS1 probe attaches the set.  The disk
+driver is the existing `sys/mw.c`; no new kernel driver is needed.  The hwsim's
+SS1 and HD-DMA models (`d1/ss1.c`, `d1/hddma.c`) already exist; add the
 board profile that maps the SD image and the USB-UART stream, as
 `fpga-sbc-v2.md` section 10.6 describes.
 
@@ -211,9 +211,9 @@ board profile that maps the SD image and the USB-UART stream, as
 3. Fit the Adafruit CP2102N Friend at the top edge (USB-C over the
    board edge); GND from P33-1, TXD/RXD to P6-12/10; it is USB-powered.
    Implement the 2651 and the UART engine; prove the monitor's console.
-4. Implement the HDCA and the SD block engine on the SD pins (they
+4. Implement the HD-DMA and the SD block engine on the SD pins (they
    are already wired to the P20 adaptor); boot the mon5.0 selector and
-   the HDCA from the SD.
+   the HD-DMA from the SD.
 5. Fit the nwX287 in its 24-pin socket (AD0-7 on the SRAM data nets,
    controls on P11-2/4/6/8, 5 V); prove the MSM5832 mirror with
    `ss1_rtcinit`/`ss1_rtcwrite` and the year digits.
@@ -309,9 +309,8 @@ given PCB.
   the CPU WAIT and SRAM chip-select gating never collide with a
   half-finished CPU memory cycle.
 - The switch-register strap's values and the mon5.0 selector policy:
-  only bit 7 set (0x80) boots the HDCA, and no bits enters the
-  monitor.  The 0x80 class probes Disk 2 before the HDCA, and no
-  Disk 2 is fitted.
+  only bit 4 set (0x10) boots the HD-DMA, and no bits enters the
+  monitor.  The 0x10 class probes the HD-DMA first.
 - The FPGA pin plan must hold **U22's /FPGA_P17_OE* high** whenever
   the P5 pins 16/27/29/31 are outputs: those four pins are also U22's
   A side, and enabling that buffer would contend with the memory

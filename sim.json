@@ -53,7 +53,7 @@
       "boot": {
         "monitor": "src/micronix/stand/roms/mon500.bin",
         "level1": "src/micronix/stand/roms/l1boot.bin",
-        "device": "hdca",
+        "device": "hdcdma",
         "j2": "ab"
       },
       "config": {
@@ -61,11 +61,11 @@
         "console": "ss1",
         "clock": "normal"
       },
-      "wiring": "ss1,vi0=hdca",
-      "root": "hdca:0a",
-      "swap": "hdca:0b",
+      "wiring": "ss1,vi0=hddma",
+      "root": "hdcdma:0a",
+      "swap": "hdcdma:0b",
       "volumes": [
-        { "controller": "hdca", "unit": 0, "geometry": "m26",
+        { "controller": "hdcdma", "unit": 0, "geometry": "m40",
           "image": "disks/fpga-v11/root.img", "tree": "filesystem",
           "files": [
             { "path": "/.login", "source": "src/micronix/rootfiles/login-single" }

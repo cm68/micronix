@@ -13,7 +13,7 @@ set_global_assignment -name VHDL_INPUT_VERSION VHDL_2008
 # --- local RTL ---
 set_global_assignment -name VERILOG_FILE rtl/v11_top.v
 set_global_assignment -name VERILOG_FILE rtl/v11_mem.v
-set_global_assignment -name VERILOG_FILE rtl/hdca.v
+set_global_assignment -name VERILOG_FILE rtl/hddma.v
 set_global_assignment -name VERILOG_FILE rtl/sd_spi.v
 set_global_assignment -name VERILOG_FILE rtl/spi_share.v
 set_global_assignment -name VERILOG_FILE rtl/i8253.v

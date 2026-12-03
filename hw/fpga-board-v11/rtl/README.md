@@ -3,7 +3,7 @@
 The Quartus Prime project that makes the V1.1a a Micronix MPZ80: the
 T80 CPU with the MPZ80 sequencer, 1 MB of local SRAM in the prototype
 area, the 2 KB monitor ROM, the interrupt controllers and console, the
-HDCA on the microSD, and the S-100 bus master.
+HD-DMA on the microSD, and the S-100 bus master.
 
     make                # quartus_sh --flow compile v11 -> output_files/v11.sof
     make program        # USB Blaster
@@ -28,7 +28,7 @@ The selector's boot policy uses the software-defined switch bits:
 0x04 multiuser, 0x08 floppy, 0x10 hdcdma/disk3, 0x20 ide, 0x40 scsi,
 0x80 hdca/disk2.  They are the six bits of the 0x402 switch register,
 which the FPGA straps with `BOOT_DIP`; the default is no boot (the
-monitor).  The HDCA boot is the one this machine uses.
+monitor).  The HD-DMA boot (0x10) is the one this machine uses.
 
 The machine is the **System Support 1**: a properly CAS-cascaded pair
 of 8259s at 0x70-0x73 (master IR0-6 = VI0-6 and IR7 = the slave;
@@ -37,7 +37,7 @@ slave IR0 = VI7, IR1 = the 8253, IR6/IR7 = the 2651), the 8253 at
 DS1287/BQ3285 module on the shared SRAM data bus), and the 2651 console
 at 0x7c-0x7f.  The 2651 is wired straight to the CP2102N Friend; there is no
 second front end.  The MultIO/Wunderbus set is not emulated: no 8250,
-no group select, no uPD1990.  The HDCA at 0x50-0x53 is the one disk
+no group select, no uPD1990.  The HD-DMA at 0x54-0x55 is the one disk
 controller.
 
 The sequencer is built with `EXT_PTE_BANK = 0`, the exact MPZ80: A20-A23
@@ -55,7 +55,7 @@ through JP4 and is not driven by the FPGA.
 |---|---|
 | `rtl/v11_top.v` | top level: clocks, CPU, sequencer, buses, device wiring |
 | `rtl/v11_mem.v` | the 1 MB SRAM interface (P15/P16/P19/P11/P5/P8) |
-| `rtl/hdca.v` | HDCA controller at 0x50-0x53, 1 KB buffer, seeks |
+| `rtl/hddma.v` | HD-DMA controller at 0x54-0x55, command block and DMA |
 | `rtl/sd_spi.v` | microSD SPI block engine (CMD0/8/55/41/58, 17/24) |
 | `rtl/spi_share.v` | SD SPI byte engine and clock divider (RTC side idle) |
 | `rtl/i8253.v` | SS1 8253 timer (32 Hz heartbeat) |
@@ -63,7 +63,7 @@ through JP4 and is not driven by the FPGA.
 | `rtl/msm5832.v` | SS1 MSM5832 RTC digit mirror, 13 BCD digits |
 | `rtl/ds1287.v` | nwX287 (DS1287) bus master and calendar cache |
 | `rtl/ss1_pic.v` | SS1 cascaded 8259 pair |
-| `rtl/dpram1k.vhd` | HDCA buffer, two clocks |
+| `rtl/dpram1k.vhd` | HD-DMA/SD staging buffer, two clocks |
 | `rtl/rom2k_v11.vhd` | 2 KB level 0 monitor ROM (mon500.mif) |
 | `rtl/rom4k_sel.vhd` | 4 KB level 1 boot selector (l1boot.mif), the 0xFF0000 bank |
 
@@ -115,7 +115,7 @@ the buffer DIPs (U33/U34/U15/U13/U22), then the 2 mm headers
   A16–A18//OE on P65-1..4 (DIP alternate U13 18–15).  The module is 5 V; the FPGA reaches it
   through U15 and holds the CPU while the bridge owns the bus.
 - VI0-VI7: P12 pins 1-8 (the U32 group).  The SS1 pair uses all eight;
-  the HDCA interrupt is ORed onto VI0 internally.
+  the HD-DMA interrupt is ORed onto VI0 internally.
 
 ## Switch register and diagnostic selector
 
@@ -177,11 +177,11 @@ remove JP15 to silence it.
 
 ## The disk image
 
-The HDCA is a raw image on the SD, M26-like geometry: 8 heads, 32
-sectors/track, 244 tracks, 512-byte sectors.  Sector header
-(head, track, sector, key) -> LBA = ((track*8) + head)*32 +
-(sector - 1).  The controller's two-byte ring rotation on read is
-reproduced (the boot address is the last two bytes of sector 0).
+The HD-DMA is a raw image on the SD with the m40 geometry: 8 heads,
+17 sectors/track, 512-byte sectors.  LBA = (track*8 + head)*17 +
+sector.  The command block carries the 24-bit DMA address and the
+controller moves the sector to or from the local SRAM without the Z80
+copying it.  There is no HDCA ring rotation.
 SDHC/SDXC cards use block addressing (CCS from CMD58), SDSC cards byte
 addressing.  Format/mkfs on the card in the guest is not supported yet;
 write a prepared image to the card.
@@ -193,10 +193,10 @@ write a prepared image to the card.
    no disk).  If not, check the module's 50 MHz oscillator, the board
    reset polarity and the console wiring.
 3. The board's reset must be released (`F_BOARD_RESET_n`).
-4. The selector's HDCA boot needs the SD jumpers, a card that
-   initialises, `BOOT_DIP = 6'b100000` in `v11_top`, and JP15 removed
-   if the task-switch clicks are not wanted; the SD engine starts at
-   390 kHz and switches to 2 MHz.
+4. The selector's HD-DMA boot needs the SD jumpers, a card that
+   initialises, the 0x10 boot strap, and JP15 removed if the
+   task-switch clicks are not wanted; the SD engine starts at 390 kHz
+   and switches to 2 MHz.
 5. LED bar: 0xA5 at reset (the FPGA is configured).  The monitor then
    walks the status codes 01-09 as it runs; all four SW2 positions on
    leaves it on F, the console mirror, so the signon appears.  From
@@ -214,9 +214,10 @@ mode (`EXT_PTE_BANK = 0`), the block-ROM selector, the SS1-only device
 set and the nwX287 calendar are the current build; it leaves 1,570
 logic elements free.
 
-- Quartus reports "inferred latch" notes for `hdca.v`'s `psr`/`ssr`;
-  the fitter places no latch cells and the registers are explicit in
-  the clocked block.  Treat as a tool note, verify in simulation.
+- The previous HDCA build fitted at 8,750 / 10,320 LEs (85%), leaving
+  1,570 LEs.  The HD-DMA controller reuses the SD engine and 1 KB
+  buffer and replaces the HDCA register/pointer logic, so the fit
+  should stay inside that headroom; run a fit to confirm.
 - S-100 DMA-in is implemented but not hardware-verified: the FPGA
   tri-states the master drivers on BUSAK, drives pHLDA (active high)
   from **T15 (P7-10)** through the lifted U11-3 pad and **U17's spare

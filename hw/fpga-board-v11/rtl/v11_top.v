@@ -3,9 +3,8 @@
 // One board: the T80 + MPZ80 sequencer, 1 MB of local SRAM in the
 // prototype area, the mon5.0 level 0 monitor and level 1 selector, the
 // CompuPro SS1 device set (the cascaded 8259 pair, the 8253, the
-// MSM5832 backed by the nwX287, and the 2651 console), the HDCA backed
-// by the microSD, and
-// the S-100 bus master.
+// MSM5832 backed by the nwX287, and the 2651 console), the HD-DMA
+// backed by the microSD, and the S-100 bus master.
 //
 // Pin names are the V1.1a board nets; the ball for each is in v11.qsf.
 // Clocks: PLL c0 = 4 MHz CPU (the S-100 PHI via F_FPGA_PHI), c1 = 2 MHz
@@ -156,21 +155,27 @@ module v11_top (
     wire        wr_stb;
     wire        rtc_busy, rtc_d_dir, sram_p19_dir;
 
-    // HDCA / SD
-    wire        hdca_cs, hdca_int, hdca_int_op, hdca_int_seek;
-    wire [7:0]  hdca_dout;
-    wire        hdca_sd_start;
-    wire [5:0]  hdca_sd_cmd;
-    wire [31:0] hdca_sd_lba;
-    wire [9:0]  hdca_buf_addr, sd_rot;
-    wire [7:0]  hdca_buf_din;
-    wire        hdca_buf_we;
-    wire [7:0]  hdca_buf_dout;
+    // HD-DMA / SD
+    wire        hddma_cs, hddma_int;
+    wire        hddma_mem_sel, hddma_mem_rd, hddma_mem_wr;
+    wire [19:0] hddma_mem_addr;
+    wire [7:0]  hddma_mem_din;
+    wire        hddma_sd_start;
+    wire [5:0]  hddma_sd_cmd;
+    wire [31:0] hddma_sd_lba;
+    wire [9:0]  hddma_buf_addr, sd_rot;
+    wire [7:0]  hddma_buf_din;
+    wire        hddma_buf_we;
+    wire [7:0]  hddma_buf_dout;
     wire [9:0]  sd_buf_addr;
     wire [7:0]  sd_buf_din, sd_buf_dout;
     wire        sd_buf_we;
     wire        sd_done50, sd_err50, sd_busy50;
-    wire        hdca_sd_done_s;
+    wire        hddma_sd_done_s;
+    wire        idma_sel;
+    wire        mem_dma_sel, mem_dma_rd, mem_dma_wr;
+    wire [19:0] mem_dma_addr;
+    wire [7:0]  mem_dma_din;
 
     reg         sd_start_l;
     reg  [5:0]  sd_cmd_l;
@@ -279,9 +284,9 @@ module v11_top (
     //   bit 4  0x10  hdcdma/disk3
     //   bit 3  0x08  floppy
     //   bit 2  0x04  multiuser
-    // Default 6'b000000: no boot, the monitor.  Set 6'b100000 for the
-    // HDCA boot, 6'b001000 floppy, 6'b010000 hdcdma, 6'b000001
-    // multiuser.
+    // Default 6'b000000: no boot, the monitor.  Set 6'b010000 (bit 4,
+    // 0x10) for the HD-DMA boot, 6'b001000 (0x08) floppy, or 6'b000100
+    // (0x04) multiuser.
     // The physical 8-position boot DIP sits on the P19 data bus through
     // a 74LS245 (BUF0).  The FPGA drives BUF0's /OE on K15, waits for the
     // RTC bridge to be idle, and samples the bus through U15 before the
@@ -322,8 +327,9 @@ module v11_top (
         .mem_sel(mem_sram), .addr(phys_addr[19:0]),
         .read(bus_read), .write(bus_write),
         .din(cpu_do), .dout(sram_q),
-        .dma_sel(dma_sel), .dma_addr(F_A[19:0]), .dma_read(dma_rd),
-        .dma_write(dma_wr), .dma_din(F_DO), .dma_dout(sram_dma_q),
+        .dma_sel(mem_dma_sel), .dma_addr(mem_dma_addr),
+        .dma_read(mem_dma_rd), .dma_write(mem_dma_wr),
+        .dma_din(mem_dma_din), .dma_dout(sram_dma_q),
         .sram_a({P11_HA, P16, P15}),
         .sram_oe_n(P11_OE_n), .sram_we_n(P5_WE_n),
         .sram_ce0_n(P5_CE0_n), .sram_ce1_n(P5_CE1_n),
@@ -359,6 +365,7 @@ module v11_top (
 
     // The RTC bridge holds the CPU for its shared-bus cycle.
     assign cpu_wait_n = rtc_busy ? 1'b0 :
+                        hddma_mem_sel ? 1'b0 :
                         (!dip_done ? 1'b0 :
                          ((local_sel || trap_win || mem_sel || ext_sel ||
                            !bus_enable) ? 1'b1 : (ready || timeout)));
@@ -392,6 +399,16 @@ module v11_top (
     assign dma_rd = dma_mode && dir_ok && dma_rd_i && (F_A[23:20] == 4'h0);
     assign dma_wr = dma_mode && dir_ok && dma_wr_i && (F_A[23:20] == 4'h0);
     assign dma_sel = dma_rd || dma_wr;
+
+    // The HD-DMA's memory port shares the local SRAM with the S-100 DMA
+    // slave.  It never runs while the RTC bridge or an external master
+    // owns the bus; the CPU is held while it does.
+    assign idma_sel = hddma_mem_sel && !rtc_busy && !dma_mode;
+    assign mem_dma_sel  = idma_sel | dma_sel;
+    assign mem_dma_addr = idma_sel ? hddma_mem_addr : F_A[19:0];
+    assign mem_dma_rd   = idma_sel ? hddma_mem_rd : dma_rd;
+    assign mem_dma_wr   = idma_sel ? hddma_mem_wr : dma_wr;
+    assign mem_dma_din  = idma_sel ? hddma_mem_din : F_DO;
 
     // Master outputs: driven except while the DMA master owns the bus.
     assign F_pSYNC    = dma_mode ? 1'bz : (s100_cycle && !psync_done);
@@ -442,7 +459,7 @@ module v11_top (
         .cs(ss1_pic_cs), .addr(cpu_a[1:0]),
         .rd_n(rd_n), .wr_n(wr_n), .din(cpu_do), .dout(ss1_pic_dout),
         .vi({VI[7], VI[6], VI[5], VI[4], VI[3], VI[2], VI[1],
-             VI[0] | hdca_int}),
+             VI[0] | hddma_int}),
         .timer_irq(ss1_timer),
         .uart_tx_irq(ss1_uart_tx_irq), .uart_rx_irq(ss1_uart_rx_irq),
         .inta(mio_inta | im0_extra),
@@ -491,34 +508,35 @@ module v11_top (
         .irq_tx(ss1_uart_tx_irq), .irq_rx(ss1_uart_rx_irq));
 
     // ---------------------------------------------------------------
-    // HDCA
+    // HD-DMA
     // ---------------------------------------------------------------
-    assign hdca_cs = (iorq_n == 1'b0) && (rfsh_n == 1'b1) &&
-                     (cpu_a[7:2] == 6'h14);
-    assign hdca_int = hdca_int_op | hdca_int_seek;
+    assign hddma_cs = (iorq_n == 1'b0) && (rfsh_n == 1'b1) &&
+                      (cpu_a[7:1] == 7'h2A);       // 0x54 / 0x55
 
-    hdca u_hdca (
+    hddma u_hddma (
         .clk(clk4), .reset_n(reset_n),
-        .cs(hdca_cs), .addr(cpu_a[1:0]),
-        .rd_n(rd_n), .wr_n(wr_n), .din(cpu_do), .dout(hdca_dout),
-        .sd_start(hdca_sd_start), .sd_cmd(hdca_sd_cmd),
-        .sd_lba(hdca_sd_lba), .sd_rot(sd_rot),
-        .sd_busy(sd_busy50), .sd_done(hdca_sd_done_s),
-        .sd_err(sd_err50),
-        .buf_addr(hdca_buf_addr), .buf_din(hdca_buf_din),
-        .buf_we(hdca_buf_we), .buf_dout(hdca_buf_dout),
-        .int_opdone(hdca_int_op), .int_seekdone(hdca_int_seek));
+        .cs(hddma_cs), .addr(cpu_a[0]), .wr_n(wr_n), .din(cpu_do),
+        .mem_busy(rtc_busy || dma_mode), .mem_dout(sram_dma_q),
+        .mem_sel(hddma_mem_sel), .mem_addr(hddma_mem_addr),
+        .mem_rd(hddma_mem_rd), .mem_wr(hddma_mem_wr),
+        .mem_din(hddma_mem_din),
+        .sd_start(hddma_sd_start), .sd_cmd(hddma_sd_cmd),
+        .sd_lba(hddma_sd_lba), .sd_rot(sd_rot),
+        .sd_done(hddma_sd_done_s), .sd_err(sd_err50),
+        .buf_addr(hddma_buf_addr), .buf_din(hddma_buf_din),
+        .buf_we(hddma_buf_we), .buf_dout(hddma_buf_dout),
+        .int_req(hddma_int));
 
     always @(posedge clk4) begin
         if (!reset_n) begin
             sd_start_l <= 1'b0;
             sd_cmd_l <= 6'd0;
             sd_lba_l <= 32'd0;
-        end else if (hdca_sd_start && !sd_start_l) begin
+        end else if (hddma_sd_start && !sd_start_l) begin
             sd_start_l <= 1'b1;
-            sd_cmd_l <= hdca_sd_cmd;
-            sd_lba_l <= hdca_sd_lba;
-        end else if (hdca_sd_done_s)
+            sd_cmd_l <= hddma_sd_cmd;
+            sd_lba_l <= hddma_sd_lba;
+        end else if (hddma_sd_done_s)
             sd_start_l <= 1'b0;
     end
 
@@ -540,7 +558,7 @@ module v11_top (
             sd_done_s3 <= sd_done_s2;
         end
     end
-    assign hdca_sd_done_s = sd_done_s2 ^ sd_done_s3;
+    assign hddma_sd_done_s = sd_done_s2 ^ sd_done_s3;
 
     // ---------------------------------------------------------------
     // SPI, SD engine, console
@@ -570,8 +588,8 @@ module v11_top (
         .buf_dout(sd_buf_dout));
 
     dpram1k u_buf (
-        .clk_a(clk4), .addr_a(hdca_buf_addr), .din_a(hdca_buf_din),
-        .we_a(hdca_buf_we), .dout_a(hdca_buf_dout),
+        .clk_a(clk4), .addr_a(hddma_buf_addr), .din_a(hddma_buf_din),
+        .we_a(hddma_buf_we), .dout_a(hddma_buf_dout),
         .clk_b(CLK_50), .addr_b(sd_buf_addr), .din_b(sd_buf_din),
         .we_b(sd_buf_we), .dout_b(sd_buf_dout));
 
@@ -639,7 +657,7 @@ module v11_top (
     wire [7:0] dbg_bus  = {~m1_n, ~mreq_n, ~iorq_n, ~rd_n,
                            ~wr_n, ~rfsh_n, ~halt_n, ~busak_n};
     wire [7:0] dbg_int  = {ss1_int_req, ss1_timer, ss1_uart_tx_irq,
-                           ss1_uart_rx_irq, hdca_int_op, hdca_int_seek,
+                           ss1_uart_rx_irq, hddma_int, 1'b0,
                            trap_win, 1'b1};
     wire [7:0] dbg_sd   = {sd_busy50, sd_err50, spi_sd_cs, 5'b0};
 
@@ -654,7 +672,7 @@ module v11_top (
             4'hA: dbg_src = dbg_bus;       // CPU bus state
             4'h9: dbg_src = phys_addr[23:16];
             4'h8: dbg_src = 8'hAA;         // lamp test
-            4'h7: dbg_src = dbg_auto;      // hdca boot pattern
+            4'h7: dbg_src = dbg_auto;      // HD-DMA boot pattern
             4'h6: dbg_src = dbg_trapreg;   // trap address
             4'h5: dbg_src = ss1_rx_data;   // last console receive byte
             4'h4: dbg_src = dbg_int;       // interrupt state
@@ -755,10 +773,10 @@ module v11_top (
     // I/O decode
     // ---------------------------------------------------------------
     assign io_sel = ss1_pic_cs || ss1_tmr_cs || ss1_rtc_cs || ss1_uart_cs ||
-                    hdca_cs || mio_inta;
+                    hddma_cs || mio_inta;
 
     assign io_q = mio_inta    ? int_byte :
-                  hdca_cs     ? hdca_dout :
+                  hddma_cs    ? 8'hFF :
                   ss1_pic_cs  ? ss1_pic_dout :
                   ss1_tmr_cs  ? ss1_tmr_dout :
                   ss1_rtc_cs  ? ss1_rtc_dout :

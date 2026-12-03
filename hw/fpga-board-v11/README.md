@@ -250,6 +250,8 @@ mode** (six defined bits, 7–2):
 | 4 | 0x10 | hdcdma/disk3 |
 | 3 | 0x08 | floppy (DJ-DMA/Disk 1) |
 | 2 | 0x04 | multiuser after the idle timeout |
+
+This build uses the **HD-DMA** disk, so set bit 4 (0x10) to boot it.
 | 1–0 | — | unused |
 
 The eight-position boot DIP (**SW3**) is on the P19 data bus through

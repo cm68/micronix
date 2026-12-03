@@ -311,7 +311,7 @@ so `create_sim_images` builds `unix.small` for it instead of carrying the
 whole driver set into 256K.  A clean run builds the toolchain and the
 command set under swap pressure; the rest of the full build is assumed to
 work from there.  `fpga-v11` is the FPGA Board V1.1a equivalent: 1 MB,
-SS1 console and clock, mon5.0, and the HDCA on VI0 with its M26 volume.
+SS1 console and clock, mon5.0, and the HD-DMA on VI0 with its m40 volume.
 `hwsim` composes `-b`/`-M`/`-j`/`-c`/`-w`/`-e` from the file and does
 not build disk images itself.  Build the ones `sim.json` names with:
 
