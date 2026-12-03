@@ -6,6 +6,9 @@
 #include "diffreg.h"
 #include <stdio.h>
 
+extern char *ctime(long *);
+extern int stat(char *, char *);
+
 output()
 {
 	int m;
