@@ -73,6 +73,33 @@
       ]
     },
 
+    "fpga-v11-hdca": {
+      "emulator": "src/hwsim/d1",
+      "kernel": "src/micronix/sys/unix",
+      "memory": "1m",
+      "boot": {
+        "monitor": "src/micronix/stand/roms/mon500.bin",
+        "level1": "src/micronix/stand/roms/l1boot.bin",
+        "device": "hdca",
+        "j2": "ab"
+      },
+      "config": {
+        "xterm": ["uart0"],
+        "console": "ss1",
+        "clock": "normal"
+      },
+      "wiring": "ss1,vi0=hdca",
+      "root": "hdca:0a",
+      "swap": "hdca:0b",
+      "volumes": [
+        { "controller": "hdca", "unit": 0, "geometry": "m26",
+          "image": "disks/fpga-v11-hdca/root.img", "tree": "filesystem",
+          "files": [
+            { "path": "/.login", "source": "src/micronix/rootfiles/login-single" }
+          ] }
+      ]
+    },
+
     "wren": {
       "emulator": "src/hwsim/d1",
       "kernel": "src/micronix/sys/unix",
