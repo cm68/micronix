@@ -18,6 +18,7 @@
  * Special characters
  */
 #define BACKGRND 02             /* obsolete ^B; job control is JOBSTOP/JOBTTYOUT */
+#define INTR	003             /* Interrupt (cntrl C) */
 #define EOT	004             /* End Of Transmission (cntrl D) */
 #define XON	021             /* sent to input devices to restart input */
 #define XOFF	023             /* sent by printers to hold up output */

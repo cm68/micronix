@@ -426,6 +426,11 @@ ttyin(c, tty)
             ustart(tty);
             return;
 
+        case INTR:
+            killfg(tty, SIGINT);
+            ustart(tty);
+            return;
+
         case QUIT:
             killfg(tty, SIGQUIT);
             ustart(tty);
