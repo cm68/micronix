@@ -86,34 +86,393 @@ J r ~	Join lines, replace one character, toggle case.
 
 .in -10
 .sp
-The colon commands are :w, :w file, :q, :q!, :wq, :x, :e file,
-:r file, :f, :=, :$=, :set, :p, :d and :s.
+A colon command is an ex command.  It is typed after : in normal
+mode and ends with Return; ESC cancels it.  Backspace and Delete
+erase, and Ctrl-V quotes the next character, so a control character
+can be put in a pattern (Ctrl-V Ctrl-M is a carriage return).  Leading
+blanks are ignored.  The command line holds at most 79 characters.
+.sp 2
+.in -5
+.bd
+COLON COMMANDS
+.in +5
+.br
+The general form is
 .sp
-A colon command may carry an ex address or a range of addresses: a
-line number, . for the current line, $ for the last line, % for the
-whole file, or /re/ and ?re? to search forward and back.  Two
-addresses are separated by a comma, as in :2,5p, :.,$p or :1,.p; an
-omitted first address is ., an omitted second is $.  In an address
-the pattern is a basic regular expression, so ^, $, ., *, a bracket
-class, \e(...\e) groups and \e1 back references work; a backslash
-quotes the delimiter.
+.in +10
+.ti -10
+:[address[,address]]command[!] [argument]
+.in -10
 .sp
-For now p, d and s take an address.  p prints the lines, and a range
-that does not fit pages with "-- More --".  d deletes the addressed
-lines; with no address it deletes the current line.  A lone /re/ or
-?re? address with p prints, or with d deletes, every line in the
-file that matches, in file order.  An address alone moves to that
-line; the other colon commands take no address.
+An address by itself moves to a line and needs no command.  A !
+form is recognized only when the command name ends the line; it
+cannot be combined with a file argument.  Only p, d, s, = and a bare
+address take an address; the other commands report "Address not
+allowed" if one is given.
 .sp
-The substitute command is :[range]s/pattern/replacement/[gp].  It
-works on the addressed lines, or the current line, and the pattern
-is a basic regular expression.  The replacement may use & for the
-whole match and \e1 .. \e9 for groups, with \e& and \e\e for
-literals.  g replaces every occurrence on a line, and p prints each
-changed line.  The delimiter may be any character, not only /.
-A control character is typed with Ctrl-V in front of it and shows as
-^X, so a DOS carriage return is Ctrl-V Ctrl-M and :%s/^M// removes
-every one.
+.bd
+Addresses
+.in +5
+.br
+An address is one of:
+.sp
+.in +10
+.ti -10
+n	A line number, counted from 1.  A number below 1 is clamped to
+	the first line and one past the end to the last line.
+.br
+.ti -10
+...	The current line.
+.br
+.ti -10
+$	The last line.
+.br
+.ti -10
+%	The whole file; shorthand for 1,$, recognized only as the
+	first address.
+.br
+.ti -10
+/re/	Search forward for the basic regular expression re.
+.br
+.ti -10
+?re?	Search backward for re.
+.br
+.in -10
+.sp
+A / search starts with the current line (or with the first address
+of a range); a ? search starts with the line before it.  Both wrap
+around the file.  An empty pattern, // or ??, reuses the last ex
+pattern, or the last / or ? pattern if no ex pattern has been used.
+A search that finds nothing reports "Pattern not found".
+.sp
+The pattern is a basic regular expression: ^, $, ., * and [...]
+work, \(...\) groups, and \1 through \9 refer back to them.  A
+backslash quotes the delimiter, so /a\/b/ searches for a/b.
+.sp
+A range is two addresses separated by , or ;.  Both separators are
+accepted and behave alike: a search in the second address starts at
+the first address.  An omitted first address is ., an omitted second
+is $.  Thus :5, is 5,$, :,5 is .,5, and :, is .,$.  If the first
+address is larger than the second they are exchanged.
+.sp
+A lone /re/ or ?re? address has a special meaning for p and d: it
+selects every line in the file that matches, in file order.  With
+any other command it selects the first matching line.
+.in -5
+.sp 2
+.bd
+Commands
+.in +5
+.br
+.sp
+.in +10
+.ti -10
+:[range]p	Print lines.
+.br
+.ti -10
+:[range]d	Delete lines.
+.br
+.ti -10
+:[range]s/pat/rep/[gp]	Substitute.
+.br
+.ti -10
+:[range]=	Print the last line number.
+.br
+.ti -10
+:[address]	Move to the line.
+.br
+.ti -10
+:w [file]	Write the whole buffer.
+.br
+.ti -10
+:w!	Write, the same as w.
+.br
+.ti -10
+:wq [file]	Write and quit.
+.br
+.ti -10
+:wq!	Write and quit, the same as wq.
+.br
+.ti -10
+:x [file]	Write and quit.
+.br
+.ti -10
+:x!	Write and quit, the same as x.
+.br
+.ti -10
+:q	Quit if unmodified.
+.br
+.ti -10
+:q!	Quit and discard changes.
+.br
+.ti -10
+:e [file]	Edit a file.
+.br
+.ti -10
+:e!	Re-read the current file, discarding changes.
+.br
+.ti -10
+:r file	Read a file at the cursor.
+.br
+.ti -10
+:f	Print the filename.
+.br
+.ti -10
+:set	Report the fixed options.
+.br
+.in -10
+.sp
+.bd
+p
+.in +5
+.br
+With no address, p shows the current line in the status line and
+recenters the screen on it.  With a range it prints the lines in
+order, expanding tabs and showing control characters as ^X; a range
+that does not fit the screen pages with "-- More --".  A lone search
+address prints every matching line in file order.  After a range the
+cursor is left on the last line printed.
+.in -5
+.sp
+.bd
+d
+.in +5
+.br
+With no address, d deletes the current line.  With a range it deletes
+the inclusive range.  A lone search address deletes every matching
+line, in file order.  The deletion is one undo step, so a single u
+brings back everything d removed.
+.in -5
+.sp
+.bd
+s
+.in +5
+.br
+The substitute command is
+.sp
+.in +10
+.ti -10
+:[range]s/pattern/replacement/[gp]
+.in -10
+.sp
+The character after s is the delimiter; it may be any punctuation
+character, not only /.  The pattern and replacement run to the next
+occurrence of that delimiter, and a backslash quotes the delimiter
+inside them.  An empty pattern reuses the last substitute pattern, or
+the last / or ? pattern if no substitute has been used.  An empty
+replacement deletes the match.
+.sp
+The replacement may use & for the whole match and \1 through \9 for
+the groups of \(...\) in the pattern, with \& and \\ for literal
+& and backslash.  A backslash before any other character quotes that
+character.
+.sp
+With no address, s works on the current line.  With a range, every
+line in the range is tried and lines that do not match are left alone.
+With a lone search address, only the matching line is changed, and an
+empty pattern reuses the search pattern, so :/foo/s//bar/ works.
+.sp
+g replaces every match on each addressed line instead of only the
+first; an anchored match is still replaced once.  p prints each
+changed line, paging a long printout with "-- More --".  The flags may
+be given in either order, and blanks between them are ignored.  If no
+line matches, the cursor is restored and "No match" is reported.
+.in -5
+.sp
+.bd
+=
+.in +5
+.br
+With no address, = prints the current line number.  With a range it
+prints the number of the last address, so := is the current line,
+:$= is the last line, :5= prints 5, and :2,5= prints 5.  A lone
+search address prints the number of the matching line.
+.in -5
+.sp
+.bd
+An address alone
+.in +5
+.br
+A command that is only an address moves to that line and recenters
+the screen.  :5, :$, :/re/ and :?re? are the common forms.  A range
+with no command moves to its last address.
+.in -5
+.sp
+.bd
+w
+.in +5
+.br
+w writes the entire buffer, not a range.  With no file it writes the
+current filename.  With a file it writes that file and leaves the
+remembered filename unchanged.  A successful write clears the
+modified flag and reports "written"; a failure reports "Write error".
+A write with no filename and no current file reports "No file name".
+A lone w! is the same as w; it takes no file argument, so w! file is
+not recognized.  There is no read-only or overwrite protection.
+.in -5
+.sp
+.bd
+wq and x
+.in +5
+.br
+wq and x write the buffer exactly as w does, then quit.  Both write
+whether or not the buffer is modified.  Each accepts a file argument,
+or a lone ! with no file argument; the ! changes nothing and the two
+cannot be combined.
+.in -5
+.sp
+.bd
+q
+.in +5
+.br
+q quits if the buffer has not been modified.  If it has, q reports
+"No write since last change" and stays.  q! quits anyway and
+discards the change.
+.in -5
+.sp
+.bd
+e
+.in +5
+.br
+e with no file re-reads the current file.  e with a file reads that
+file and makes it the current filename.  Either form refuses if the
+buffer is modified and reports "No write since last change".  e!
+discards the modification and re-reads the current file; the ! must
+be the last character of the command, so e! file is not recognized.
+A file that does not exist is a new file and reports "[New File]".
+.in -5
+.sp
+.bd
+r
+.in +5
+.br
+r file inserts the contents of file at the cursor, not after the
+current line, and marks the buffer modified.  The bytes are inserted
+exactly as they are read; no newline is added, so a file without a
+final newline joins the line at the cursor.  A missing file argument
+reports "No file name"; a file that cannot be read reports "Cannot
+read file".  An address is not allowed; move first, then use r.
+.in -5
+.sp
+.bd
+f
+.in +5
+.br
+f prints the remembered filename in the status line.  There is no
+rename form; an argument is ignored.
+.in -5
+.sp
+.bd
+set
+.in +5
+.br
+There are no settable options.  set always reports "options are
+fixed".
+.in -5
+.sp 2
+.bd
+Examples
+.in +5
+.br
+.sp
+.in +10
+.ti -10
+:5	Move to line 5.
+.br
+.ti -10
+:2,7d	Delete lines 2 through 7.
+.br
+.ti -10
+:.,$p	Print from here to the end.
+.br
+.ti -10
+:/begin/,/end/p	Print the region between the two lines.
+.br
+.ti -10
+:%s/old/new/g	Change every old to new in the file.
+.br
+.ti -10
+:/pat/s//new/	Change pat on the first matching line.
+.br
+.ti -10
+:2,5s/x/y/gp	Change and print the changed lines.
+.br
+.ti -10
+:r other	Insert other at the cursor.
+.br
+.ti -10
+:w newname	Write a copy to newname.
+.br
+.ti -10
+:2,5=	Print 5, the last line of the range.
+.br
+.in -10
+.sp
+A carriage return is typed as Ctrl-V Ctrl-M and displays as ^M, so
+:%s/^M//g removes every carriage return from the file.
+.in -5
+.sp 2
+.bd
+Diagnostics
+.in +5
+.br
+.in +10
+.ti -10
+Bad address	The address is malformed or a search found nothing.
+.br
+.ti -10
+Pattern not found	A /re/ or ?re? address did not match.
+.br
+.ti -10
+Bad pattern	The regular expression did not compile.
+.br
+.ti -10
+Bad substitute	The s command has bad delimiters or flags.
+.br
+.ti -10
+No previous pattern	An empty pattern was used before any pattern.
+.br
+.ti -10
+No match	The substitute pattern matched no addressed line.
+.br
+.ti -10
+Address not allowed	The command does not take an address.
+.br
+.ti -10
+No write since last change	q or e refused to discard changes.
+.br
+.ti -10
+No file name	w or r needs a filename.
+.br
+.ti -10
+Write error	The write failed.
+.br
+.ti -10
+Cannot read file	r could not read the file.
+.br
+.ti -10
+No buffer free	r could not get a temporary buffer.
+.br
+.ti -10
+Not a vi command	The command name is not one of those above.
+.br
+.ti -10
+options are fixed	The answer to set.
+.br
+.in -10
+.in -5
+.sp 2
+.bd
+Limits
+.in +5
+.br
+The command line is 79 characters.  An address pattern and the
+pattern and replacement of s are each limited to 79 characters, and a
+line being substituted is limited to 20000 characters.  Only p, d, s,
+= and a bare address take addresses.  There is no write of a range,
+no :! shell escape, and no :g, :v, :m, :t, :co, :k, :n, :rew, :& or
+:set option.  A write always writes the whole buffer.
+.in -5
 .sp 2
 .in -5
 .bd
