@@ -249,9 +249,9 @@ about the card is in `sim.json`.
     rebuild <sim>      format, partition, mkfs, populate, files; boot is
                        deliberately a separate command
     boot <sim>         launch the volumes; d1p headless by default, d1 with
-                       -g/--debug, logging to /tmp/hwsim-<sim>.log.  Both
-                       pass -H, so a task-0 halt reaches the monitor trap
-                       instead of ending the simulation.
+                       -g/--debug, logging to /tmp/hwsim-<sim>.log.  A
+                       task-0 halt exits the simulation rather than
+                       dropping to the monitor.
     volumes <sim>      each volume: controller unit geometry image
     modules <sim>      the modules its kernel carries, one per line
     add <sim> <controller> <unit> <geometry> <image>
@@ -268,7 +268,9 @@ volume without checking that its controller or geometry is known, and
 JSON, then `# root`, `# swap` and the `-b`, `-M`, `-j`, `-m`, `-c` and
 `-w` values the boot would use.
 
-`mkfs` writes the volume's controller level 2 into the boot area, by
+`format` starts each volume from a blank image and refuses while a sim
+holds its lock.  `mkfs` writes the volume's controller level 2 into the
+boot area, by
 the table above.  A volume whose controller has no level 2 - `djdma` is
 the only one - is reported and the verb stops rather than making an
 unbootable image.

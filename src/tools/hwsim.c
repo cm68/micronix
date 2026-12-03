@@ -707,6 +707,55 @@ v_show(const char *name)
 		printf("# -w %s\n", json_str(sim, "wiring"));
 }
 
+/*
+ * A format starts from a blank medium.  Removing an old image is what
+ * makes that true when the geometry changes: imd_load opens an existing
+ * in-place image and keeps its old tracks, so initialize would write a
+ * new label into a disk whose old block 0 was laid out for another
+ * geometry.  Refuse while a sim holds the lock rather than unlink a
+ * volume out from under it.
+ */
+/*
+ * Make the directories up to the image, so a sim whose image lives in a
+ * directory that has not been made yet can be rebuilt from nothing.
+ */
+static void
+ensure_parents(const char *path)
+{
+	char *p = strdup(path);
+	char *s;
+
+	for (s = p + 1; *s; s++) {
+		if (*s != '/')
+			continue;
+		*s = '\0';
+		(void)mkdir(p, 0777);
+		*s = '/';
+	}
+	free(p);
+}
+
+static void
+reset_image(const char *path)
+{
+	char *lock = malloc(strlen(path) + 16);
+	char *delta = malloc(strlen(path) + 16);
+
+	sprintf(lock, "%s.lock", path);
+	sprintf(delta, "%s-delta", path);
+	if (access(lock, F_OK) == 0) {
+		fprintf(stderr,
+		    "hwsim: %s: in use - stop the sim before formatting it\n",
+		    path);
+		exit(1);
+	}
+	unlink(path);
+	unlink(lock);
+	unlink(delta);
+	free(lock);
+	free(delta);
+}
+
 static void
 v_format(const char *root, const char *name)
 {
@@ -719,16 +768,20 @@ v_format(const char *root, const char *name)
 		jv *v = vols->v[i];
 		const char *geom = json_str(v, "geometry");
 		const char *img = json_str(v, "image");
+		char *path;
 		char *av[8];
 
 		if (!geom || !img) {
 			fprintf(stderr, "hwsim: volume %d missing geometry/image\n", i);
 			exit(1);
 		}
+		path = resolve_path(root, img);
+		ensure_parents(path);
+		reset_image(path);
 		av[0] = mnix;
 		av[1] = "initialize";
 		av[2] = (char *)geom;
-		av[3] = resolve_path(root, img);
+		av[3] = path;
 		av[4] = NULL;
 		runv(av);
 	}
@@ -1074,7 +1127,6 @@ v_boot(const char *root, const char *name, int debug)
 		exit(1);
 	}
 	av[n++] = simbin;
-	av[n++] = "-H";			/* keep the machine alive on a task-0 halt */
 	av[n++] = "-b";
 	av[n++] = resolve_path(root, mon);
 	if (level1) {
