@@ -39,6 +39,10 @@ MANSRCS	= lex.1
 
 CSRCS	= main.c header.c sub1.c sub2.c y.tab.c
 
+# install and clean carry liblc.a and ncform as well.
+OWN_INSTALL = 1
+OWN_CLEAN   = 1
+
 include $(DEPTH)/GNUmakefile.inc
 
 CCFLAGS += -Dunix

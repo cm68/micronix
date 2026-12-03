@@ -24,6 +24,10 @@ MANSRCS	= diff.1
 
 CSRCS	= diff.c diffdir.c diffreg.c diffreg2.c diffreg3.c diffreg4.c diffh.c
 
+# install and clean carry diffh as well, so this directory owns them.
+OWN_INSTALL = 1
+OWN_CLEAN   = 1
+
 include $(DEPTH)/GNUmakefile.inc
 
 diffh: diffh.o

@@ -73,6 +73,9 @@ CCCOWNED = cpm.h errno.h hitech.h setjmp.h stdio.h time.h
 SYSHDRS	 = 8080.h alloc.h bios.h crypt.h dirent.h dtab.h dump.h fio.h \
 	 fslib.h grp.h mtab.h obj.h pascal.h pwd.h std.h types.h utmp.h
 
+# The top level's update ships src.tar as well, so it owns the target.
+OWN_UPDATE = 1
+
 include $(DEPTH)/GNUmakefile.inc
 
 .PHONY: hostcc hostrt toolchain bootstrap sysinstall sysrt install-man-host install-host footprint

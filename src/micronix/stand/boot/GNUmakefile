@@ -53,6 +53,10 @@ TREELIBS =
 MXLD	 = $(BIN)/mxld
 CCCLIB	 = $(HOSTROOT)/ccc/lib
 
+# The loader links manually against ccc's own libc, not through the
+# generic ccc link rule.
+OWN_TARGET = 1
+
 include $(DEPTH)/GNUmakefile.inc
 
 #

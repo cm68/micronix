@@ -192,7 +192,7 @@ FOLDED_C_OBJ = pic.o probe.o pic_init.o probe_init.o \
 # .c the way a wildcard "%.o : %.s" would.  These two rules are the whole
 # of it; every other object has a rule of its own below.
 $(KERNEL_C) $(WIN_C) $(HIGHMEM_C_OBJ) $(MODINIT_C_OBJ) user.o \
-	$(filter-out mem.o io.o,$(MODS:%=%.o)) $(MODS:%=%hdr.o) \
+	$(filter-out mem.o io.o net.o,$(MODS:%=%.o)) $(MODS:%=%hdr.o) \
 	ttysys.o multio.o ss1_uartleaf.o: %.o: %.c
 	$(CCC) $(CCFLAGS) $(INC) -c $<
 
@@ -228,6 +228,10 @@ ASSRCS	= csv.s idiv.s imul.s inits.s inout.s intrpt.s mem.s mio.s oarg.s \
 	 ovlslot.s qadd.s qand.s qcmp.s qinc.s qldst.s qmul.s qor.s qsar.s \
 	 qshl.s qshr.s qsub.s slavevec.s sub8.s swdisp.s swdispw.s textpad.s \
 	 tramp.s uhdr.s unbcd.s unixtobcd.s
+
+# unix is linked through unix.link and the module pages, not by the
+# generic ccc link rule.
+OWN_TARGET = 1
 
 include $(DEPTH)/GNUmakefile.inc
 

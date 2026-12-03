@@ -8,10 +8,10 @@
 # A tree is a directory whose contents are copied into the root of the
 # volume.  With -r the volume is a sim's root: the tree named by -t (or
 # filesystem) is installed as the userland, then the tree's /etc, the
-# root scripts, /dev from dev/devlist, the kernel (setdev'd to -R/-S) and
-# /usr/src are laid over it.  Without -r each -t tree is copied raw and
-# nothing else is touched.  Files named by hwsim's per-volume "files"
-# list go in after this.
+# root scripts, /dev from dev/devlist, the kernel (setdev'd to -R/-S),
+# /usr/src and the manual on /usr/src/man are laid over it.  Without -r
+# each -t tree is copied raw and nothing else is touched.  Files named
+# by hwsim's per-volume "files" list go in after this.
 #
 # -R and -S are device tokens as setdev takes them: major/minor, e.g.
 # 3/0 and 3/32.  The image must already carry a filesystem; this does
@@ -111,7 +111,22 @@ if [ "$isroot" -eq 1 ]; then
 fi
 
 tmp=$(mktemp) || exit 1
-trap 'rm -f "$tmp" "$tmp.k"' 0
+trap 'rm -f "$tmp" "$tmp.k" "$tmp.make"' 0
+
+#
+# The tree's makefiles deliberately override a few recipes and name the
+# same objects on more than one rule; GNU make warns about all of it on
+# every parse, and populate is not the place to read that again.  Keep
+# the log to ourselves on success and print all of it when make fails,
+# where the warnings matter.
+#
+runmake()
+{
+	if ! make "$@" >"$tmp.make" 2>&1; then
+		cat "$tmp.make" >&2
+		exit 1
+	fi
+}
 
 copyraw()
 {
@@ -188,7 +203,25 @@ cp "$kernel" "$tmp.k" || exit 1
 # /usr/src, sources only.  "make tarfile" stages exactly the sources -
 # no .o or built binaries - into one tar.
 #
-make -C "$srcdir" tarfile >/dev/null || exit 1
+runmake -C "$srcdir" tarfile
 "$mnix" -f "$vol" tar x -C /usr/src "$srcdir/srctar.tar" || exit 1
+
+#
+# The manual under /usr/src/man.  The source tar does not carry it:
+# man/ is not in the top-level DIRS because the pages a command owns
+# install beside the command, and only install-man-host reads the
+# archive under man/.  Build the host mirror - it is the whole set,
+# command pages and archive pages together - and put it on the volume
+# as the source manual.
+#
+runmake -C "$srcdir" install-man-host
+if [ -d "$root/man" ]; then
+	tar -C "$root/man" -c -f "$tmp" . || exit 1
+	"$mnix" -f "$vol" tar x -C /usr/src/man "$tmp" || exit 1
+	if [ -f "$srcdir/man/makefile" ]; then
+		"$mnix" -f "$vol" write "$srcdir/man/makefile" \
+		    /usr/src/man/makefile || exit 1
+	fi
+fi
 
 exit 0

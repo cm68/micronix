@@ -94,8 +94,9 @@ the file is relative to the top of the tree unless it is absolute.
   A volume may also carry **tree**: a directory in the tree whose
   contents `populate` copies into the volume's filesystem root.  The
   volume on the sim's `root` device is completed as a root filesystem
-  (the kernel setdev'd to `root`/`swap`, `/dev`, `/etc` and `/usr/src`),
-  so a root volume normally names `"tree": "filesystem"`.  A volume may
+  (the kernel setdev'd to `root`/`swap`, `/dev`, `/etc`, `/usr/src` and
+  the manual on `/usr/src/man`), so a root volume normally names
+  `"tree": "filesystem"`.  A volume may
   also carry **files**: a list of `path`/`source` pairs placed in the
   image after the tree, each `path` absolute in the image and each
   `source` a file in the tree.  They are how a machine gets a
@@ -242,8 +243,8 @@ about the card is in `sim.json`.
                        install a userland, so a tree-bearing volume needs
                        populate before it can boot
     populate <sim>     copy each volume's "tree" into its filesystem; a
-                       root volume also gets the kernel, /dev, /etc and
-                       /usr/src, then the volume's file overrides
+                       root volume also gets the kernel, /dev, /etc,
+                       /usr/src and /usr/src/man, then the file overrides
     files <sim>        write each volume's file overrides into its image
     rebuild <sim>      format, partition, mkfs, populate, files; boot is
                        deliberately a separate command
@@ -277,7 +278,8 @@ alone.  A volume on the sim's `root` device is populated as a root: the
 tree's built userland (`bin`, `lib`, `libexec`, `usr`, without
 `usr/src` and `usr/man`), the source tree's `/etc` and root scripts,
 `/dev` from `dev/devlist`, the `kernel` setdev'd to the resolved `root`
-and `swap` devices, and the sources on `/usr/src`.  Any other tree is
+and `swap` devices, the sources on `/usr/src`, and the host manual mirror
+on `/usr/src/man`.  Any other tree is
 copied into the volume root as it stands.  The volume's `files`
 overrides go on last.  The image must already exist with a filesystem;
 `populate` does not format or make one.  `disks/hdinstall/hdinstall`

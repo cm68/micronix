@@ -373,10 +373,23 @@ INSTALLMODE = @if [ -n "$(strip $(MODE))" ] ; then \
 # .s files are ASSRCS and are already there; they are not targets here.
 #
 ifneq ($(strip $(CSRCS)),)
-$(CSRCS:.c=.s): %.s : %.c
+$(sort $(CSRCS:.c=.s)): %.s : %.c
 	$(CCC) $(CCFLAGS) $(INC) -s $<
 endif
 
+#
+# A directory that owns one of the generic rules names it here and sets
+# the matching OWN_ variable before including this file.  The rule is
+# then not defined at all, so there is no second recipe for make to
+# override - and none of the "overriding recipe" warnings that made a
+# manual make look like it had gone wrong.
+#
+#	OWN_TARGET	the target link rule ($(TARGET))
+#	OWN_INSTALL	the install rule
+#	OWN_CLEAN	the clean rule
+#	OWN_UPDATE	the update rule
+#
+ifndef OWN_TARGET
 ifneq ($(strip $(TARGET)),)
 ifeq ($(suffix $(TARGET)),.a)
 $(TARGET): $(OBJS)
@@ -400,6 +413,7 @@ else
 #
 $(TARGET): $(OBJS) $(LIBS) $(TREELIBS)
 	$(CCC) $(CCFLAGS) -o $(TARGET) $(OBJS) $(LIBS) $(TREELIBS)
+endif
 endif
 endif
 
@@ -447,6 +461,7 @@ $(OBJS): $(HSRCS) $(SYSHDRS)
 # meant nothing on that machine could link.  /lib is where a person
 # looks for things to link against and this is what puts them there.
 #
+ifndef OWN_INSTALL
 ifeq ($(strip $(TARGET)),)
 install:
 	$(RECURSE)
@@ -484,6 +499,7 @@ install: $(TARGET)
 	$(INSTALLALIAS)
 	$(INSTALLMODE)
 	$(INSTALLMAN)
+endif
 endif
 endif
 
@@ -588,9 +604,11 @@ install-hwsim: $(MNIX) $(SETDEV)
 	$(MNIX) -f $(HWIMAGE) mknod /dev/root b $(HWROOTMAJ) $(HWROOTMIN)
 	$(MNIX) -f $(HWIMAGE) mknod /dev/swap b $(HWROOTMAJ) $(HWROOTMIN)
 
+ifndef OWN_CLEAN
 clean:
 	$(RECURSE)
 	rm -f $(OBJS) $(DOCFILES) *.nam *.tok *.x
+endif
 
 clobber: clean
 	$(RECURSE)
@@ -601,6 +619,7 @@ clobber: clean
 # its own - one that only recurses - has nothing to ship, so the tar
 # is skipped rather than run on an empty file list.
 #
+ifndef OWN_UPDATE
 ifeq ($(strip $(SRCS)$(MKFILE)),)
 update:
 	$(RECURSE)
@@ -624,6 +643,7 @@ update: $(DIR).tar
 	$(RECURSE)
 	mkdir -p $(DEST)
 	tar -f $(DIR).tar -C $(DEST) --keep-newer-files -x $(NOWARN)
+endif
 endif
 
 doc: $(DOCFILES)

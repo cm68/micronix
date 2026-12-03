@@ -48,6 +48,10 @@ CSRCS	= upm_res.c upm_res2.c upm_ccp.c
 ASSRCS	= upmhead.s upmsys.s
 OBJS	= $(ASSRCS:.s=.o) $(CSRCS:.c=.o)
 
+# upm links with ld directly at a fixed text base, not with the generic
+# ccc link rule.
+OWN_TARGET = 1
+
 include $(DEPTH)/GNUmakefile.inc
 
 LIBC	= $(DEPTH)/lib/libc/libc.a

@@ -30,6 +30,10 @@ MANSRCS	= yacc.1
 
 CSRCS	= y0.c y1.c y2.c y3.c y4.c y5.c
 
+# install and clean carry liby.a and the parser templates as well.
+OWN_INSTALL = 1
+OWN_CLEAN   = 1
+
 include $(DEPTH)/GNUmakefile.inc
 
 SRCS += libmai.c libpar.c libzac.c libzer.c libzin.c \
