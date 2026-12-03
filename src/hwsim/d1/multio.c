@@ -1471,38 +1471,20 @@ multio_init()
     }
 
     /*
-     * The group select is the board's door: a write to it is what makes
-     * the next eight ports at 0x48 an ACE's registers.  Register it in
-     * both cases, so the first ACE can still be a console window when the
-     * SS1 owns the interrupts.
+     * When the SS1 is the interrupt controller this board is not in the
+     * machine at all, so it must not answer a single port.  Registering
+     * even the group select made the monitor's Wunderbus probe find an
+     * ACE on a machine that has none, and the kernel's pr() then kept
+     * sending its console there instead of to the SS1's 2651.
      */
-    register_output(MULTIO_MASTER+7, &multio_select);
+    if (!wiring_active("multio"))
+        return 0;
 
     /*
-     * When the SS1 is the interrupt controller this board is not the
-     * console: its PIC, its clock and the claim on the shared input all
-     * stay with the SS1, and it does not borrow the invoking terminal.
-     * Its terminals are its own, though, and the mask may still ask for
-     * the first ACE, so open them and leave the rest dormant.
+     * The group select is the board's door: a write to it is what makes
+     * the next eight ports at 0x48 an ACE's registers.
      */
-    if (!wiring_active("multio")) {
-        /*
-         * The monitor programs this board's PIC when it finds the
-         * Wunderbus console, before the kernel's probe picks the SS1.  A
-         * real 8259 takes that sequence beside the SS1's pair, so model
-         * it: the line callback is the board's, and it stays quiet when
-         * the board is not the wired controller.
-         */
-        pic_init(&pics[0]);
-        pic_init(&pics[1]);
-        pics[0].name = "multio";
-        pics[1].name = "multio slave";
-        pics[0].line_changed = multio_set_int_line;
-        pics[1].line_changed = multio_set_int_line;
-
-        multio_open_xterms(termmask);
-        return 0;
-    }
+    register_output(MULTIO_MASTER+7, &multio_select);
 
     // if terminal 0 is not an xterm, use mytty - this requires poll child to get SIGIO
     if (!(termmask & 0x1)) {

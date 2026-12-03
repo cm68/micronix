@@ -129,6 +129,7 @@ char *drive_getdir(void);       // where that is, or NULL
 int drive_setunit(char *unit, char *path); // name one unit's file outright
 void *drive_open(char *name);
 char *drive_resolve(char *name); // the file a unit name opens
+int drive_present(char *name);   // does the unit have a drive behind it?
 int drive_sectorsize(void *dhandle, int secsize);
 int drive_write(void *dhandle, int cyl, int head, int sec, char *buf);
 int drive_read(void *dhandle, int cyl, int head, int sec, char *buf);

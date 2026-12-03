@@ -164,6 +164,29 @@ drive_resolve(char *name)
 }
 
 /*
+ * Is a drive there?  A unit named on the command line is present even
+ * when its file has not been made yet - that is a blank disk to format.
+ * Otherwise the unit file has to exist and carry more than the five-byte
+ * empty IMD header, which is all a probe leaves behind when it opens a
+ * unit that was never provisioned.  A missing drive has no index pulse;
+ * the controllers use this to keep their index bit still.
+ */
+int
+drive_present(char *name)
+{
+    char *path;
+    struct stat sb;
+    int there;
+
+    if (drive_override(name))
+        return 1;
+    path = drive_resolve(name);
+    there = (stat(path, &sb) == 0 && sb.st_size > 5);
+    free(path);
+    return there;
+}
+
+/*
  * when we format the drive, we write the label if it is not present, and whenever we
  * increase they cylinder or head count, we update the label.
  * note that this only will work if we format all the heads on a cylinder, before we

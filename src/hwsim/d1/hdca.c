@@ -180,11 +180,26 @@ check_interrupt()
 
 int indextoggle = 1;
 
+/*
+ * A drive that is not there has no index pulse.  The index bit belongs
+ * to the drive the controller is pointing at, not to the controller, so
+ * it stays still for an unprovisioned unit instead of making the unit
+ * look present to a probe.
+ */
+static int
+drive_there(int id)
+{
+    char drivename[20];
+
+    sprintf(drivename, "hdca-%d", id);
+    return drive_present(drivename);
+}
+
 char *psr_b[] = { "ntrk0", "opdone", "complt", "timout", "nfault", "nready", "ilevel", "halt" };
 static byte
 rd_hdca_psr(portaddr p)
 {
-    if (indextoggle) {
+    if (indextoggle && drive_there(func & FUNC_DRIVE)) {
         // toggle index
         psr ^= PSR_ILEVEL;
     }
@@ -297,6 +312,13 @@ wr_hdca_cmd(portaddr p, byte v)
         if (ret != SECLEN) {
         	l("read fail drv: %d c: %d h: %d s: %d ret: %d\n",
                 drv, htrk, head, sector, ret);
+                /*
+                 * A failed read must not hand back the last sector this
+                 * buffer carried.  An unprovisioned unit that was opened
+                 * as a blank image would otherwise answer unit 0's label,
+                 * and the kernel would report a drive that is not there.
+                 */
+                bzero(iobuf, SECLEN);
         }
         bcopy(&iobuf[0], &buffer[2], 510);
         bcopy(&iobuf[510], &buffer[0], 2);
