@@ -20,13 +20,35 @@
 #define YANK_CHAR	0
 #define YANK_LINE	1
 
+/* viex.c: the ex command loop, called from the normal-mode key. */
+void vi_cmdline(int first);
+
+/* Helpers vi.c owns and viex.c uses. */
+MRK *vi_mark(void);
+void vi_unkill(MRK *m);
+void vi_line_start(void);
+void vi_line_end(void);
+int vi_next_line(void);
+int vi_prev_line(void);
+int vi_search(int dir, char *pat);
+void vi_jbegin(void);
+void vi_jend(void);
+void vi_str(char *d, char *s);
+void vi_message(char *s);
+void vi_num(char *d, long n);
+void vi_load(char *name);
+void vi_quit(void);
+void vi_scr_reset(void);
+extern long vi_jstart;
+extern COUNT tabincr;
+
 extern BUFF *filebuf, *yankbuf, *undobuf;
 
-extern char vi_file[];
-extern char vi_msg[];
-extern char vi_lastpat[];
-extern char vi_cmd[];
-extern char vi_lastcmd[];
+extern char vi_file[64];
+extern char vi_msg[80];
+extern char vi_lastpat[80];
+extern char vi_cmd[80];
+extern char vi_lastcmd[80];
 
 extern int vi_modified;
 extern int vi_state;

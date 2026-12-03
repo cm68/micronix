@@ -5,7 +5,9 @@
 #
 # The vi command set over MINCE's virtual buffer.  The buffer is
 # paged; /tmp/vi.<pid>.swp holds the pages that are not in memory, so
-# the file is not limited to the 64K address space.
+# the file is not limited to the 64K address space.  vi.c is the
+# command set and viex.c the ex layer; the split keeps each source
+# inside what pass0 can hold on the 64K machine.
 #
 # vim: tabstop=4 shiftwidth=4 noexpandtab:
 
@@ -18,7 +20,7 @@ PROG	= vi
 
 HDRS	= vi.h std.h flags.h trace.h proto.h mince.h vbuff.h
 
-OBJS	= vi.o vbuff.o vbuff1.o vbuff2.o term.o sysdep.o support.o regex.o
+OBJS	= vi.o viex.o vbuff.o vbuff1.o vbuff2.o term.o sysdep.o support.o regex.o
 
 all: $(PROG)
 
