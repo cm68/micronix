@@ -21,6 +21,31 @@
         { "controller": "hdcdma", "unit": 1, "geometry": "m40", "image": "disks/q540-dual/usr.img" }
       ]
     },
+    "small": {
+      "emulator": "src/hwsim/d1",
+      "kernel": "src/micronix/sys/unix.small",
+      "memory": "256k",
+      "modules": ["dj", "mw", "tty", "execscript"],
+      "boot": {
+        "monitor": "src/micronix/stand/roms/mon500.bin",
+        "level1": "src/micronix/stand/roms/l1boot.bin",
+        "device": "hdcdma",
+        "j2": "ab"
+      },
+      "config": {
+        "xterm": ["uart0"],
+        "console": "ss1",
+        "clock": "normal"
+      },
+      "wiring": "ss1,vi0=djdma,vi1=hddma",
+      "root": "hdcdma:0a",
+      "swap": "hdcdma:0b",
+      "volumes": [
+        { "controller": "hdcdma", "unit": 0, "geometry": "m40",
+          "image": "disks/small/root.img" }
+      ]
+    },
+
     "wren": {
       "emulator": "src/hwsim/d1",
       "kernel": "src/micronix/sys/unix",

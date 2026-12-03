@@ -21,7 +21,10 @@
 # ncr_create_vol) name a controller and keep their old command lines.
 #
 # <volume> is the drive file to make, given without its suffix: the file
-# is made as <volume>.vol.  It is built from scratch: initialize lays
+# is made as <volume>.vol.  KERNEL names a different kernel image to
+# install in place of sys/unix, which is how a sim with a restricted
+# module set gets its unix.small onto the volume.  It is built from
+# scratch: initialize lays
 # down the blank drive with its geometry label, label carves the slice
 # table, mkfs -i writes the filesystem and the controller's 4k boot, and
 # then the userland is copied across - the built binaries from the
@@ -62,7 +65,7 @@ mnix="$root/src/tools/mnix"
 setdev="$root/src/tools/setdev"
 bootimg="$root/src/micronix/stand/boot/$bootimg"
 devlist="$root/src/micronix/dev/devlist"
-kernel="$root/src/micronix/sys/unix"
+kernel="${KERNEL:-$root/src/micronix/sys/unix}"
 srcdir="$root/src/micronix"
 srctar="$srcdir/srctar.tar"
 rootfiles="$srcdir/rootfiles"

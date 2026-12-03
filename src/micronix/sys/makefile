@@ -73,14 +73,18 @@ LD = ld
 # OVLBASE is OVLSEG * 0x1000 and the module links below are told the same
 # address by -Tdata, so the two have to agree.  The interrupt topology is
 # discovered at boot - one kernel handles every board.
-CFLAGS = -m micronix -O -DOVLSEG=13 -i$(INC)/
-
+#
 # PROC_ACCT charges CPU time to each process.  It is on by default; a
 # kernel built without it leaves the four counters in struct proc at
-# zero and times(2) answers zero.  Comment out the line to get that
-# smaller kernel.
+# zero and times(2) answers zero.  Remove -DPROC_ACCT from the line to
+# get that smaller kernel.
 #
-CFLAGS += -DPROC_ACCT
+# One assignment, not "CFLAGS =" followed by "CFLAGS +=": the seed make
+# this file has to run under does not apply += to a variable already set,
+# so the second line replaced the first and every compile lost -i and the
+# kernel's headers.  makedate.c then reported "bad op" on every struct
+# time field, because it had found the compiler's own <time.h> instead.
+CFLAGS = -m micronix -O -DOVLSEG=13 -i$(INC)/ -DPROC_ACCT
 
 #
 # The overlay frame.  OVLBASE is the one segment a driver module is
@@ -406,6 +410,7 @@ unix: unix.link dj.page mw.page ide.page ncr.page hdca.page nd.page net.page \
 	cat dj.page mw.page ide.page ncr.page hdca.page nd.page net.page \
 		disk1.page disk2.page disk3.page execscript.page >> unix
 	setdev -i unix
+	sync
 
 # makedate is a micronix program like everything else here, and it
 # compiles against the kernel's headers for the same reason: with no -i

@@ -66,6 +66,13 @@ the file is relative to the top of the tree unless it is absolute.
   in this tree is `src/hwsim/d1`, so a file should name that.
 - **kernel** — the symbol file handed to `d1` as `-S` under
   `-g`/`--debug`.  A normal boot does not use it.
+- **memory** — the machine's RAM, passed to `d1` as `-m` (`"256k"`,
+  `"0x40000"`, `"1m"`).  Omitted, the simulator's 16 MB default stands.
+- **modules** — the driver modules its kernel carries, as a list
+  (`["dj", "mw", "tty", "execscript"]`).  Omitted, the sim boots the full
+  `unix`; present, `create_sim_images` builds `unix.small` with that set
+  and writes it to the root volume.  A small machine has no room for the
+  whole driver set, and every placed module costs a 4K segment.
 - **boot** — the two roms the tool passes (`monitor` as `-b`, required;
   `level1` as `-M`, optional), the boot device for the `-c` bits, and
   the DJ-DMA `j2` strap (`ab` or `bc`).  The old schema kept `monitor`
@@ -233,6 +240,7 @@ about the card is in `sim.json`.
                        pass -H, so a task-0 halt reaches the monitor trap
                        instead of ending the simulation.
     volumes <sim>      each volume: controller unit geometry image
+    modules <sim>      the modules its kernel carries, one per line
     add <sim> <controller> <unit> <geometry> <image>
     del <sim> <controller>:<unit>
     list               the sims in the file
@@ -243,8 +251,8 @@ The options go before the verb: `-f` names the platform file, and
 `-S <kernel>` when `kernel` is set.  `add` and `del` rewrite `sim.json` in place; `add` appends the
 volume without checking that its controller or geometry is known, and
 `del` needs only the `controller:unit` token.  `show` prints the sim as
-JSON, then `# root`, `# swap` and the `-b`, `-M`, `-j`, `-c` and `-w`
-values the boot would use.
+JSON, then `# root`, `# swap` and the `-b`, `-M`, `-j`, `-m`, `-c` and
+`-w` values the boot would use.
 
 `mkfs` writes the volume's controller level 2 into the boot area, by
 the table above.  A volume whose controller has no level 2 - `djdma` is

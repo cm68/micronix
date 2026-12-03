@@ -303,7 +303,13 @@ src/tools/hwsim boot wunderbus        # d1p headless; log /tmp/hwsim-wunderbus.l
 src/tools/hwsim -g boot wunderbus     # d1 with -g and the kernel symbols
 ```
 
-The presets are `wunderbus`, `wunderbus-mio`, `mio-cascade` and `ss1`.
+The presets are `wunderbus`, `wunderbus-mio`, `mio-cascade`, `ss1` and
+`small`.  `small` is the 256K machine with a DJ-DMA and an HD-DMA and swap
+on the hard disk; it names only `dj mw tty execscript`, so
+`create_sim_images` builds `unix.small` for it instead of carrying the
+whole driver set into 256K.  A clean run builds the toolchain and the
+command set under swap pressure; the rest of the full build is assumed to
+work from there.
 `hwsim` composes `-b`/`-M`/`-j`/`-c`/`-w`/`-e` from the file and does
 not build disk images itself.  Build the ones `sim.json` names with:
 

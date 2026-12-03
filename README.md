@@ -361,6 +361,7 @@ a sim is a collection of volumes, and a volume is a disk on a controller
 	hwsim partition <sim>		mnix label (default slice table)
 	hwsim mkfs <sim>		mnix mkfs (filesystem + boot)
 	hwsim boot <sim>		launch d1/d1p from config + volumes
+	hwsim modules <sim>		the modules its kernel carries
 	hwsim add <sim> <controller> <unit> <geometry> <image>
 	hwsim del <sim> <controller>:<unit>
 	hwsim list			the sims defined in the file

@@ -215,6 +215,7 @@ disks/bootdisks/*.manifest
 # the tree and locked by the drive model while a sim runs, never sources.
 #
 disks/q540-dual/
+disks/small/
 disks/wunderbus/
 disks/wunderbus-mio/
 disks/mio-cascade/
@@ -524,6 +525,7 @@ src/micronix/lib/fslib/libfs.a
 src/micronix/sys/build.h
 src/micronix/sys/unix
 src/micronix/sys/unix.link
+src/micronix/sys/unix.small
 
 #
 # The overlay driver modules.  mxld links one .mod per driver against the

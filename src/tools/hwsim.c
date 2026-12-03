@@ -605,6 +605,8 @@ v_show(const char *name)
 		printf("# -M %s\n", l1);
 	if (j2)
 		printf("# -j %s\n", j2);
+	if (json_str(sim, "memory"))
+		printf("# -m %s\n", json_str(sim, "memory"));
 	printf("# -c 0x%x\n", pack_config(sim));
 	if (json_str(sim, "wiring"))
 		printf("# -w %s\n", json_str(sim, "wiring"));
@@ -659,6 +661,31 @@ v_volumes(const char *name)
 		    ctl ? ctl : "-", json_num(v, "unit"),
 		    geom ? geom : "-", img ? img : "-");
 	}
+}
+
+/*
+ * The modules a sim's kernel should carry, one per line, for the host
+ * script that builds its image.  A sim with no "modules" wants the full
+ * unix; a sim that names any wants unix.small built with that set.
+ */
+static void
+v_modules(const char *name)
+{
+	jv *sim = sim_get(name);
+	jv *mods = json_get(sim, "modules");
+	int i;
+
+	if (!mods)
+		return;
+	if (mods->type == J_STR) {
+		printf("%s\n", mods->str);
+		return;
+	}
+	if (mods->type != J_ARR)
+		return;
+	for (i = 0; i < mods->n; i++)
+		if (mods->v[i]->type == J_STR)
+			printf("%s\n", mods->v[i]->str);
 }
 
 static void
@@ -808,6 +835,7 @@ v_boot(const char *root, const char *name, int debug)
 	const char *j2 = boot_field(sim, "j2");
 	const char *kernel = json_str(sim, "kernel");
 	const char *wiring = json_str(sim, "wiring");
+	const char *memory = json_str(sim, "memory");
 	char *simbin;
 	char *manifest;
 	char *logpath;
@@ -855,6 +883,10 @@ v_boot(const char *root, const char *name, int debug)
 		}
 		av[n++] = "-j";
 		av[n++] = (char *)j2;
+	}
+	if (memory) {
+		av[n++] = "-m";
+		av[n++] = (char *)memory;
 	}
 	av[n++] = "-c";
 	av[n++] = itoh(pack_config(sim));
@@ -986,6 +1018,7 @@ usage(void)
 	    "  files <sim>        place each volume's file overrides\n"
 	    "  boot <sim>         launch d1/d1p from config + volumes\n"
 	    "  volumes <sim>      each volume: controller unit geometry image\n"
+	    "  modules <sim>      the kernel modules it carries, one per line\n"
 	    "  add / del <sim>    a volume in or out\n"
 	    "  list / show <sim>  manage sim.json\n");
 	exit(1);
@@ -1040,6 +1073,12 @@ main(int argc, char **argv)
 		if (!name)
 			usage();
 		v_volumes(name);
+		return 0;
+	}
+	if (strcmp(verb, "modules") == 0) {
+		if (!name)
+			usage();
+		v_modules(name);
 		return 0;
 	}
 	if (strcmp(verb, "format") == 0) {

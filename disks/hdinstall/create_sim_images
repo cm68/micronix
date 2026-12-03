@@ -7,7 +7,8 @@
 # hwsim provisions and boots images but does not build them.  This does,
 # from the tree's own build: a bootable root volume through create_vol
 # (the install-built system, the kernel, and /usr/src), and a blank
-# mkfs'd filesystem for the other volumes.
+# mkfs'd filesystem for the other volumes.  A sim that names "modules"
+# gets unix.small built with that set instead of the full unix.
 #
 # Each controller has a builder and its own 4k level 2 boot: hdcdma
 # (create_vol, bootimg, m40), hdca (hdca_create_vol, hdcabootimg, m26),
@@ -54,6 +55,27 @@ for sim in $sims; do
 		echo "$0: $sim: cannot read its volumes" >&2
 		failed=1
 		continue
+	fi
+
+	#
+	# A sim may name the modules its kernel carries, for a machine with
+	# no room for the full driver set.  That is a kernel built here, in
+	# the source tree beside unix, and handed to the builder below; a
+	# sim with no "modules" gets the ordinary unix.
+	#
+	mods=$("$hwsim" modules "$sim")
+	mods=$(echo $mods)
+	smallkernel=
+	if [ -n "$mods" ]; then
+		smallkernel="$root/src/micronix/sys/unix.small"
+		rm -f "$smallkernel"
+		if ! make -C "$root/src/micronix/sys" SMALLMODS="$mods" \
+		    unix.small >/dev/null; then
+			echo "$sim: cannot build unix.small ($mods)" >&2
+			failed=1
+			continue
+		fi
+		echo "$sim: built unix.small ($mods)"
 	fi
 
 	while read -r ctl unit geom image; do
@@ -107,7 +129,7 @@ for sim in $sims; do
 			#
 			bld="$here/.simimage.$$.vol"
 			rm -f "$bld" "$bld.lock"
-			if "$builder" "$bld" >/dev/null; then
+			if KERNEL="$smallkernel" "$builder" "$bld" >/dev/null; then
 				if mv "$bld" "$img"; then
 					echo "$sim: built $image (bootable root)"
 				else

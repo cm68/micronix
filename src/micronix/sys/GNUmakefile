@@ -64,7 +64,7 @@ MODS	= dj mw ide ncr hdca nd net disk1 disk2 disk3 pty tty mem io execscript
 # the page at OVLBASE is mapped only for the module that is running - so
 # the only price of carrying one is its 4K in the image, and a card that
 # is not in the machine spends nothing.
-GENERATED = build.h unix.link $(MODS:%=%.mod) $(MODS:%=%.page) \
+GENERATED = build.h unix.link unix.small $(MODS:%=%.mod) $(MODS:%=%.page) \
 	$(MODS:%=%.o) $(MODS:%=%hdr.o) \
 	pic.o pic_init.o picdata.o probe.o probe_init.o \
 	ss1_clock.o ss1clk_init.o upd1990_init.o
@@ -608,6 +608,32 @@ unix: unix.link $(MODS:%=%.page)
 	@sz=`wc -c < $@`; \
 	 truncate -s $$(( (sz + $(PAGESZ) - 1) / $(PAGESZ) * $(PAGESZ) )) $@
 	cat $(MODS:%=%.page) >> $@
+	$(SETDEV) -i $@
+
+#
+# A kernel for a machine that cannot afford the whole driver set.
+#
+# Every driver appended to unix costs a 4K segment when it is placed, and
+# a 256K machine has only 48 segments above the kernel's own sixteen.
+# The set is a build decision, not a run-time one: this image carries only
+# the drivers the machine has - the two Morrow controllers and the console
+# - and the service page exec needs.  The default is the small machine's
+# set; SMALLMODS names another, and a module not in MODS builds from its
+# own rules as usual.  The root driver must be in the list, because setdev
+# stamps its page into the slot.
+#
+# This is a separate image on purpose: unix still carries every driver and
+# still boots every board, and only a machine that cannot hold them gets
+# this one.  create_sim_images asks sim.json which modules a sim wants and
+# passes them here.
+#
+SMALLMODS ?= dj mw tty execscript
+
+unix.small: unix.link $(SMALLMODS:%=%.page)
+	cp unix.link $@
+	@sz=`wc -c < $@`; \
+	 truncate -s $$(( (sz + $(PAGESZ) - 1) / $(PAGESZ) * $(PAGESZ) )) $@
+	cat $(SMALLMODS:%=%.page) >> $@
 	$(SETDEV) -i $@
 
 

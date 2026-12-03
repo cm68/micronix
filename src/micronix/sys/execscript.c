@@ -57,6 +57,9 @@ extern void segfree(UINT16);
 extern void newmap(struct proc *), taskload(struct proc *);
 extern UINT16 nsegs;
 extern void zero(char *, int);
+extern UINT8 memwant;
+extern void sleep(INT16, UINT8);
+extern void mfree(struct proc *);
 
 extern UINT8 *xs_name;              /* pathname being exec'd, user */
 extern UINT8 **xs_args;             /* the argv handed to exec */
@@ -388,10 +391,10 @@ argcopy(s, dp, roomp)
 
 /*
  * Reserve the segments for the block's pages.  This happens before
- * mrelse(), while the old image still owns its pages, so it can fail:
- * the old path allocated the stack only after the old pages were free.
- * Check the free count first and answer ENOMEM rather than panicking in
- * segalloc().
+ * mrelse(), while the old image still owns its pages, so a full machine
+ * may have to make room first.  The old path allocated the stack only
+ * after the old pages were free and never met this shortage; this one
+ * waits for the swapper rather than failing the exec.
  */
 UINT8
 argalloc()
@@ -400,9 +403,23 @@ argalloc()
 
     argfirst = (0xFFFF - argsize + 1) >> 12;
     n = 16 - argfirst;
-    if (nsegs < n) {
-        u.error = ENOMEM;
-        return 0;
+    /*
+     * The block is reserved before mrelse() frees the old image, so on a
+     * small machine there may be no page to reserve yet.  That is not an
+     * error: it is a shortage the swapper can fix by taking another
+     * process out.  Asking for one here (memwant and a sleep on mfree,
+     * the way grow() asks) is what makes exec work when the machine is
+     * full instead of answering ENOMEM and leaving the command unrun.
+     *
+     * Sleeping inside the service page is safe.  doexec() holds the
+     * system-wide execing lock, so no other process can enter this page
+     * and change its staging state, and ovlcall1() has already put this
+     * process's entry in u.drv, so a switch away and back maps the page
+     * again.
+     */
+    while (nsegs < n) {
+        memwant = 1;
+        sleep(&mfree, PRIMEM);
     }
     for (p = 0; p < 16; p++)
         argseg[p] = 0;
