@@ -309,15 +309,22 @@ setup.
 the short boot, from a standing start:
 
 	make
-	cd src/micronix && make bootstrap
-	make -C src/micronix/stand/boot bootimgs
+	bin/hwsim rebuild fpga-v11
+	bin/hwsim boot fpga-v11
 
-	disks/hdinstall/create_vol myvol	# a bootable volume
-	disks/hdinstall/boot_vol myvol		# boot it, console in an xterm
+make builds the toolchain, the z80 kernel and userland, the level 2 boot
+images, the monitor and level 1 roms, and installs the userland under
+filesystem/.  rebuild makes the sim's volumes from sim.json and fills
+them from that tree.  boot runs d1p with the packed -c and -w values and
+puts the SS1 console in an xterm; fpga-v11-hdca is the same machine with
+the older HDCA controller.  the monitor roms are normally built by the
+d1 target, but a tree that already has bin/d1 and has lost them can
+build them with:
 
-boot_vol passes -c 0x70c: boot the hdcdma straight, skip the monitor,
-and put the console in an xterm of its own.  the boot block mkfs left on
-cylinder 0 loads /micronix.
+	make -C src/micronix/stand/roms
+
+boot passes -c 0x114: the hdcdma boot bit, the xterm mask and multiuser.
+the boot block mkfs left on cylinder 0 loads /micronix.
 
 the performance build is the same simulator with the debug machinery
 compiled out - d1p, or d1 -F - and it runs at roughly a 30 mhz z80,

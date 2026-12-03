@@ -8,7 +8,7 @@
 # to build this, we have some prerequsites:
 # bison, lib32ncurses-dev
 
-all: sim d1 hwsim filesystem toolchain man bootimgs bootstrap
+all: sim d1 hwsim filesystem toolchain man bootimgs roms bootstrap
 	cd src ; make
 
 #
@@ -153,6 +153,15 @@ bootimgs: toolchain
 	    idebootimgs ncrbootimgs
 
 #
+# The monitor and level 1 ROM images hwsim hands to d1 as -b and -M.
+# They are also reached from the d1 build, but name them here so a
+# clean make does not depend on that accident.
+#
+.PHONY: roms
+roms: src/tools/readall
+	$(MAKE) -C src/micronix/stand/roms
+
+#
 # The hard disk images sim.json names, so "hwsim boot <sim>" has
 # something to boot.  A root image is a full install-built system (the
 # userland, the kernel, /usr/src), so this is deliberately not part of
@@ -165,6 +174,7 @@ images: bin/hwsim
 	$(MAKE) -C src/micronix bootstrap
 	$(MAKE) -C src/micronix/stand/boot bootimgs hdcabootimgs \
 	    idebootimgs ncrbootimgs
+	$(MAKE) roms
 	sh disks/hdinstall/create_sim_images $(if $(FORCE),-f)
 
 DISKS = $(shell cat disks/dist/MICRONIX | grep -v ^# | cut -f 1)
