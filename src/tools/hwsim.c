@@ -26,6 +26,7 @@
 #include <sys/stat.h>
 
 #include <json.h>
+#include <lockfile.h>
 
 /* ------------------------------------------------------------------ */
 /* sim.json location and the repo root                                 */
@@ -708,14 +709,6 @@ v_show(const char *name)
 }
 
 /*
- * A format starts from a blank medium.  Removing an old image is what
- * makes that true when the geometry changes: imd_load opens an existing
- * in-place image and keeps its old tracks, so initialize would write a
- * new label into a disk whose old block 0 was laid out for another
- * geometry.  Refuse while a sim holds the lock rather than unlink a
- * volume out from under it.
- */
-/*
  * Make the directories up to the image, so a sim whose image lives in a
  * directory that has not been made yet can be rebuilt from nothing.
  */
@@ -735,24 +728,31 @@ ensure_parents(const char *path)
 	free(p);
 }
 
+/*
+ * A format starts from a blank medium.  Removing an old image is what
+ * makes that true when the geometry changes: imd_load opens an existing
+ * in-place image and keeps its old tracks, so initialize would write a
+ * new label into a disk whose old block 0 was laid out for another
+ * geometry.
+ *
+ * The sidecar file is not the lock: the lock is an flock on it, so a
+ * stale file left by a killed sim does not block a new one.  Take the
+ * lock for the moment it takes to unlink the image, then release it and
+ * let mnix take its own.  A live sim still refuses the format.
+ */
 static void
 reset_image(const char *path)
 {
-	char *lock = malloc(strlen(path) + 16);
 	char *delta = malloc(strlen(path) + 16);
+	int fd;
 
-	sprintf(lock, "%s.lock", path);
 	sprintf(delta, "%s-delta", path);
-	if (access(lock, F_OK) == 0) {
-		fprintf(stderr,
-		    "hwsim: %s: in use - stop the sim before formatting it\n",
-		    path);
+	fd = acquire_lock(path);
+	if (fd < 0)
 		exit(1);
-	}
 	unlink(path);
-	unlink(lock);
 	unlink(delta);
-	free(lock);
+	close(fd);
 	free(delta);
 }
 
@@ -910,6 +910,12 @@ v_mkfs(const char *root, const char *name, int hint)
 		}
 		snprintf(bootpath, sizeof bootpath,
 		    "%s/src/micronix/stand/boot/%s", root, bimg);
+		if (access(bootpath, F_OK) != 0) {
+			fprintf(stderr,
+			    "hwsim: %s: not found - build the boot images first\n",
+			    bootpath);
+			exit(1);
+		}
 		av[0] = mnix;
 		av[1] = "mkfs";
 		av[2] = resolve_path(root, img);

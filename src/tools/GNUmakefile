@@ -129,8 +129,8 @@ imdd: imdd.c
 strip: strip.c
 	$(CC) $(CFLAGS) -o strip strip.c
 
-hwsim:	hwsim.c ../lib/json.o
-	$(CC) $(CFLAGS) -I../include -o hwsim hwsim.c ../lib/json.o
+hwsim:	hwsim.c ../lib/json.o ../lib/lockfile.o
+	$(CC) $(CFLAGS) -I../include -o hwsim hwsim.c ../lib/json.o ../lib/lockfile.o
 
 setdev:	setdev.o
 	$(CC) $(CFLAGS) -o setdev setdev.o $(LDFLAGS)

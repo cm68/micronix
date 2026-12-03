@@ -93,8 +93,8 @@ if [ ! -f "$bootimg" ]; then
 	echo "$0:   make -C $root/src/micronix/stand/boot bootimgs idebootimgs ncrbootimgs hdcabootimgs" >&2
 	exit 1
 fi
-if [ ! -f "$filesystem/etc/init" ]; then
-	echo "$0: $filesystem/etc/init not found - make install has not built init" >&2
+if [ ! -r "$filesystem/etc/init" ] && [ ! -r "$root/src/micronix/cmd/init/init" ]; then
+	echo "$0: no readable init - build cmd/init or run make install" >&2
 	exit 1
 fi
 

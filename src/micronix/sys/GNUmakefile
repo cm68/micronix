@@ -33,6 +33,11 @@ TARGET	= unix
 # there are no per-board kernels.
 TARGETS	=
 
+# The generic target rule in GNUmakefile.inc is suppressed here
+# (OWN_TARGET below), so the first explicit target would otherwise
+# become the default and a bare make would build only that object.
+.DEFAULT_GOAL := all
+
 # the kernel includes its own headers, not the C library's.  -i, as
 # the native makefile beside this has always done.
 INC	= -i$(DEPTH)/include

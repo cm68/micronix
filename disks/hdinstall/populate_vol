@@ -29,6 +29,16 @@ srcdir="$root/src/micronix"
 rootfiles="$srcdir/rootfiles"
 filesystem="$root/filesystem"
 
+#
+# The init to put at /etc/init.  The tree's built init is the one that
+# matters; filesystem/etc/init comes from the distribution disk with
+# mode ---x------ until make install replaces it, and a plain make does
+# not install.  Prefer the built file, and fall back to the installed
+# one for a tree whose command directories were not built here.
+#
+initfile="$srcdir/cmd/init/init"
+[ -r "$initfile" ] || initfile="$filesystem/etc/init"
+
 usage()
 {
 	echo "usage: $0 [-r] [-k kernel] [-R rootdev] [-S swapdev] [-t tree]... <image>" >&2
@@ -95,8 +105,8 @@ if [ "$isroot" -eq 1 ]; then
 		echo "$0: -r needs -R <rootdev> and -S <swapdev>" >&2
 		exit 1
 	}
-	[ -f "$filesystem/etc/init" ] || {
-		echo "$0: $filesystem/etc/init not found - make install has not built init" >&2
+	[ -r "$initfile" ] || {
+		echo "$0: no readable init - build cmd/init or run make install" >&2
 		exit 1
 	}
 	[ -f "$devlist" ] || {
@@ -174,7 +184,7 @@ tar -C "$rootfiles" -c -f "$tmp" finstall hdinit .login || exit 1
 
 tar -C "$srcdir" -c -f "$tmp" etc || exit 1
 "$mnix" -f "$vol" tar x "$tmp" || exit 1
-"$mnix" -f "$vol" write "$filesystem/etc/init" /etc/init || exit 1
+"$mnix" -f "$vol" write "$initfile" /etc/init || exit 1
 
 #
 # /dev and /tmp.  tar carries files, not device nodes or empty

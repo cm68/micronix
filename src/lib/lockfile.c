@@ -18,6 +18,7 @@
 #include <sys/file.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,9 +62,23 @@ acquire_lock(const char *image)
              * writers corrupt it, and a simulator that carries on
              * without its root volume boots a broken machine and looks
              * like a kernel bug.  Stop here, now, whoever we are.
+             *
+             * The pid is a report, not the lock: flock is what says
+             * the holder is alive.  Say when the recorded pid is gone
+             * so a stale file is distinguishable from a live process.
              */
-            fprintf(stderr, "%s: in use by pid %d - aborting\n",
-                image, holder);
+            if (holder <= 0) {
+                fprintf(stderr,
+                    "%s: in use (holder recorded no pid) - aborting\n",
+                    image);
+            } else if (kill(holder, 0) < 0 && errno == ESRCH) {
+                fprintf(stderr,
+                    "%s: in use by pid %d (not running) - aborting\n",
+                    image, holder);
+            } else {
+                fprintf(stderr, "%s: in use by pid %d - aborting\n",
+                    image, holder);
+            }
             exit(1);
         } else {
             fprintf(stderr, "lock: can't lock %s: %s\n",
@@ -72,10 +87,27 @@ acquire_lock(const char *image)
         close(fd);
         return -1;
     }
-    /* we hold it: leave our pid for whoever comes asking */
+    /*
+     * We hold it: leave our pid for whoever comes asking, make it
+     * durable, and read it back.  An empty or wrong lock file is a
+     * failure, not something to leave for the next person to puzzle
+     * over.
+     */
     n = snprintf(pidbuf, sizeof(pidbuf), "%d\n", getpid());
-    if (ftruncate(fd, 0) < 0 || write(fd, pidbuf, n) != n)
+    if (lseek(fd, 0, SEEK_SET) < 0 ||
+        ftruncate(fd, 0) < 0 ||
+        write(fd, pidbuf, n) != n ||
+        fsync(fd) < 0) {
         fprintf(stderr, "lock: can't record holder pid in %s: %s\n",
             lockpath, strerror(errno));
+        close(fd);
+        return -1;
+    }
+    if (pread(fd, pidbuf, sizeof(pidbuf) - 1, 0) <= 0 ||
+        atoi(pidbuf) != getpid()) {
+        fprintf(stderr, "lock: %s does not hold our pid\n", lockpath);
+        close(fd);
+        return -1;
+    }
     return fd;
 }

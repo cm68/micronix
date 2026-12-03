@@ -8,7 +8,7 @@
 # to build this, we have some prerequsites:
 # bison, lib32ncurses-dev
 
-all: sim d1 hwsim filesystem toolchain man
+all: sim d1 hwsim filesystem toolchain man bootimgs bootstrap
 	cd src ; make
 
 #
@@ -35,6 +35,16 @@ hwsim: bin/hwsim
 .PHONY: toolchain
 toolchain:
 	$(MAKE) -C src/micronix toolchain
+
+#
+# Build the Z80 tree with that toolchain and install the result into
+# filesystem/.  hwsim provisions from filesystem and needs the built
+# kernel, so a plain make has to leave both ready; "make images" then
+# only adds the volumes.
+#
+.PHONY: bootstrap
+bootstrap: toolchain filesystem
+	$(MAKE) -C src/micronix bootstrap
 
 bin/sim: src/usersim/sim
 	mkdir -p bin
@@ -133,6 +143,16 @@ selfcompile: filesystem src/usersim/sim
 	exit $$rc
 
 #
+# The level 2 boot images every hwsim volume needs.  They are small and
+# part of the ordinary build, so a clean tree can be provisioned without
+# going through "make images".
+#
+.PHONY: bootimgs
+bootimgs: toolchain
+	$(MAKE) -C src/micronix/stand/boot bootimgs hdcabootimgs \
+	    idebootimgs ncrbootimgs
+
+#
 # The hard disk images sim.json names, so "hwsim boot <sim>" has
 # something to boot.  A root image is a full install-built system (the
 # userland, the kernel, /usr/src), so this is deliberately not part of
@@ -143,12 +163,13 @@ selfcompile: filesystem src/usersim/sim
 images: bin/hwsim
 	$(MAKE) filesystem
 	$(MAKE) -C src/micronix bootstrap
-	$(MAKE) -C src/micronix/stand/boot bootimgs
+	$(MAKE) -C src/micronix/stand/boot bootimgs hdcabootimgs \
+	    idebootimgs ncrbootimgs
 	sh disks/hdinstall/create_sim_images $(if $(FORCE),-f)
 
 DISKS = $(shell cat disks/dist/MICRONIX | grep -v ^# | cut -f 1)
 DISKS1 = $(shell cat disks/dist/NEWER | grep -v ^# | cut -f 1)
-filesystem: src/tools/readall
+filesystem: filesystem-skel src/tools/readall
 	for i in $(DISKS) ; do \
 		src/tools/readall -d filesystem disks/dist/$$i ; \
 	done
