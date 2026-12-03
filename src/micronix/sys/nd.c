@@ -26,6 +26,7 @@
 #include <errno.h>
 extern void iodone(struct buf *);
 extern void sleep(INT16, UINT8);
+extern void wakeup(INT16);
 extern UINT8 inton(UINT16);
 static INT8 exclude();
 
@@ -42,7 +43,7 @@ static struct nd *ndresumearg;	/* its argument */
 static UINT8 nddead;		/* seconds the request has been in flight */
 static UINT8 ndstat;		/* the status that raised the interrupt */
 
-static void phase00(), phase04(), phase09(), phase11(), phase12(), release();
+static void release(struct nd *);
 
 /*
  * One byte in and out of the card's data area at the current pointer.
@@ -52,6 +53,8 @@ static void phase00(), phase04(), phase09(), phase11(), phase12(), release();
 int in(int);
 int out(int, int);
 static void phase00(struct nd *);
+static void phase04(struct nd *);
+static void phase09(struct nd *);
 static void phase11(struct nd *, INT16);
 static void phase12(struct nd *);
 static UINT8

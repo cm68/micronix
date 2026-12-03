@@ -30,9 +30,12 @@
 #include <types.h>
 #include <sys/signal.h>
 #include <sys/times.h>
+#include <string.h>
+#include <unistd.h>
 
-long	time();
-int	times();
+extern short signal(int, short);
+extern int times(struct tms *);
+extern int execvp(char *, char **);
 
 main(argc, argv)
 char *argv[];

@@ -294,7 +294,7 @@ main(argc, argv)
 			if (opname[0] != ')' || opname[1] != '\0') {
 				if ((op = lookup_op(opname, binary_op)) < 0)
 					syntax();
-				op += FIRST_BINARY_OP;
+				op += FIRST_BINOP;
 				pri = op_priority[op] + nest;
 				break;
 			}
@@ -335,7 +335,7 @@ main(argc, argv)
                                                     (char *)&fs.stat);
 					}
 				}
-				if (binary < FIRST_BINARY_OP)
+				if (binary < FIRST_BINOP)
 					break;
 				binary = 0;
 			}
@@ -599,7 +599,7 @@ pos_binary(argv)
 	opname = argv[1];
 	if ((op = lookup_op(opname, binary_op)) < 0)
 		return (-1);
-	op += FIRST_BINARY_OP;
+	op += FIRST_BINOP;
 	c = op_argflag[op];
 
 	if (c == OP_INT) {

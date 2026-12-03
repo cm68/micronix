@@ -53,7 +53,7 @@
 #define	ISEXEC		16
 #define	NULSTR		17
 
-#define	FIRST_BINARY_OP	18
+#define	FIRST_BINOP	18
 #define	OR1		18
 #define	OR2		19
 #define	AND1		20
