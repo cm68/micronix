@@ -1,0 +1,7 @@
+#
+# Single-user login: leave the shell at the prompt, without running the
+# source build the default /.login does.  /bin/sh is the Bourne shell,
+# so the path is PATH and has to be exported.
+#
+PATH=/bin:/usr/bin
+export PATH

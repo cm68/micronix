@@ -17,7 +17,7 @@
       "root": "hdcdma:0a",
       "swap": "hdcdma:0b",
       "volumes": [
-        { "controller": "hdcdma", "unit": 0, "geometry": "m40", "image": "disks/q540-dual/root.img" },
+        { "controller": "hdcdma", "unit": 0, "geometry": "m40", "image": "disks/q540-dual/root.img", "tree": "filesystem" },
         { "controller": "hdcdma", "unit": 1, "geometry": "m40", "image": "disks/q540-dual/usr.img" }
       ]
     },
@@ -42,7 +42,34 @@
       "swap": "hdcdma:0b",
       "volumes": [
         { "controller": "hdcdma", "unit": 0, "geometry": "m40",
-          "image": "disks/small/root.img" }
+          "image": "disks/small/root.img", "tree": "filesystem" }
+      ]
+    },
+
+    "fpga-v11": {
+      "emulator": "src/hwsim/d1",
+      "kernel": "src/micronix/sys/unix",
+      "memory": "1m",
+      "boot": {
+        "monitor": "src/micronix/stand/roms/mon500.bin",
+        "level1": "src/micronix/stand/roms/l1boot.bin",
+        "device": "hdca",
+        "j2": "ab"
+      },
+      "config": {
+        "xterm": ["uart0"],
+        "console": "ss1",
+        "clock": "normal"
+      },
+      "wiring": "ss1,vi0=hdca",
+      "root": "hdca:0a",
+      "swap": "hdca:0b",
+      "volumes": [
+        { "controller": "hdca", "unit": 0, "geometry": "m26",
+          "image": "disks/fpga-v11/root.img", "tree": "filesystem",
+          "files": [
+            { "path": "/.login", "source": "src/micronix/rootfiles/login-single" }
+          ] }
       ]
     },
 
@@ -64,7 +91,7 @@
       "root": "hdcdma:0a",
       "swap": "hdcdma:0b",
       "volumes": [
-        { "controller": "hdcdma", "unit": 0, "geometry": "wren86", "image": "disks/wren.img" }
+        { "controller": "hdcdma", "unit": 0, "geometry": "wren86", "image": "disks/wren.img", "tree": "filesystem" }
       ]
     },
     "net": {
@@ -86,6 +113,7 @@
       "volumes": [
         { "controller": "hdcdma", "unit": 0, "geometry": "m16",
           "image": "disks/net/root.vol",
+          "tree": "filesystem",
           "files": [
             { "path": "/.login", "source": "src/micronix/rootfiles/login-net" },
             { "path": "/.rhosts", "source": "src/micronix/rootfiles/rhosts-net" }
@@ -109,7 +137,7 @@
       "root": "hdcdma:0a",
       "swap": "hdcdma:0b",
       "volumes": [
-        { "controller": "hdcdma", "unit": 0, "geometry": "m40", "image": "/tmp/wsc/hdcdma/root.img" },
+        { "controller": "hdcdma", "unit": 0, "geometry": "m40", "image": "/tmp/wsc/hdcdma/root.img", "tree": "filesystem" },
         { "controller": "hdcdma", "unit": 1, "geometry": "m40", "image": "/tmp/wsc/hdcdma/usr.img" }
       ]
     },
@@ -133,7 +161,7 @@
       "swap": "hdcdma:0b",
       "volumes": [
         { "controller": "hdcdma", "unit": 0, "geometry": "m40",
-          "image": "disks/wunderbus/root.img" },
+          "image": "disks/wunderbus/root.img", "tree": "filesystem" },
         { "controller": "hdcdma", "unit": 1, "geometry": "m40",
           "image": "disks/wunderbus/usr.img" }
       ]
@@ -158,7 +186,7 @@
       "swap": "hdcdma:0b",
       "volumes": [
         { "controller": "hdcdma", "unit": 0, "geometry": "m40",
-          "image": "disks/wunderbus-mio/root.img" },
+          "image": "disks/wunderbus-mio/root.img", "tree": "filesystem" },
         { "controller": "hdcdma", "unit": 1, "geometry": "m40",
           "image": "disks/wunderbus-mio/usr.img" }
       ]
@@ -183,7 +211,7 @@
       "swap": "hdcdma:0b",
       "volumes": [
         { "controller": "hdcdma", "unit": 0, "geometry": "m40",
-          "image": "disks/mio-cascade/root.img" },
+          "image": "disks/mio-cascade/root.img", "tree": "filesystem" },
         { "controller": "hdcdma", "unit": 1, "geometry": "m40",
           "image": "disks/mio-cascade/usr.img" }
       ]
@@ -209,7 +237,7 @@
       "swap": "hdcdma:0b",
       "volumes": [
         { "controller": "hdcdma", "unit": 0, "geometry": "m40",
-          "image": "disks/ss1/root.img" },
+          "image": "disks/ss1/root.img", "tree": "filesystem" },
         { "controller": "hdcdma", "unit": 1, "geometry": "m40",
           "image": "disks/ss1/usr.img" }
       ]

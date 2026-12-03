@@ -91,8 +91,13 @@ the file is relative to the top of the tree unless it is absolute.
   tokens, not raw major/minor.  `show` resolves and prints them; `boot`
   does not pass them to anything, and no kernel is patched.
 - **volumes** — the disks, each a controller + unit + geometry + image.
-  A volume may also carry **files**: a list of `path`/`source` pairs
-  placed in the image, each `path` absolute in the image and each
+  A volume may also carry **tree**: a directory in the tree whose
+  contents `populate` copies into the volume's filesystem root.  The
+  volume on the sim's `root` device is completed as a root filesystem
+  (the kernel setdev'd to `root`/`swap`, `/dev`, `/etc` and `/usr/src`),
+  so a root volume normally names `"tree": "filesystem"`.  A volume may
+  also carry **files**: a list of `path`/`source` pairs placed in the
+  image after the tree, each `path` absolute in the image and each
   `source` a file in the tree.  They are how a machine gets a
   particular `.login` or `/etc/rc` without editing the tree's defaults.
 - **mediasets** — the removable-media sets (MEDIACHG.md).  The tool
@@ -233,8 +238,15 @@ about the card is in `sim.json`.
     format <sim>       mnix initialize <geometry> <image>    geometry label
     partition <sim>    mnix label <image> -s ...             slice table
     mkfs <sim>         mnix mkfs <image> -i <bootimg> -f     filesystem + boot,
-                       then the volume's file overrides
+                       then the volume's file overrides; this does not
+                       install a userland, so a tree-bearing volume needs
+                       populate before it can boot
+    populate <sim>     copy each volume's "tree" into its filesystem; a
+                       root volume also gets the kernel, /dev, /etc and
+                       /usr/src, then the volume's file overrides
     files <sim>        write each volume's file overrides into its image
+    rebuild <sim>      format, partition, mkfs, populate, files; boot is
+                       deliberately a separate command
     boot <sim>         launch the volumes; d1p headless by default, d1 with
                        -g/--debug, logging to /tmp/hwsim-<sim>.log.  Both
                        pass -H, so a task-0 halt reaches the monitor trap
@@ -243,7 +255,8 @@ about the card is in `sim.json`.
     modules <sim>      the modules its kernel carries, one per line
     add <sim> <controller> <unit> <geometry> <image>
     del <sim> <controller>:<unit>
-    list               the sims in the file
+    list [-v]          the sims in the file; -v adds the drivers its
+                       wiring selects and its volumes, marked built or not
     show <sim>         one sim, then the switches it would pack
 
 The options go before the verb: `-f` names the platform file, and
@@ -258,6 +271,18 @@ JSON, then `# root`, `# swap` and the `-b`, `-M`, `-j`, `-m`, `-c` and
 the table above.  A volume whose controller has no level 2 - `djdma` is
 the only one - is reported and the verb stops rather than making an
 unbootable image.
+
+`populate` fills the volumes that name a `tree`, and leaves the others
+alone.  A volume on the sim's `root` device is populated as a root: the
+tree's built userland (`bin`, `lib`, `libexec`, `usr`, without
+`usr/src` and `usr/man`), the source tree's `/etc` and root scripts,
+`/dev` from `dev/devlist`, the `kernel` setdev'd to the resolved `root`
+and `swap` devices, and the sources on `/usr/src`.  Any other tree is
+copied into the volume root as it stands.  The volume's `files`
+overrides go on last.  The image must already exist with a filesystem;
+`populate` does not format or make one.  `disks/hdinstall/hdinstall`
+uses the same `disks/hdinstall/populate_vol` for the root volume it
+makes.
 
 `volumes` is the machine-readable form of the volume list, one line per
 volume, for host scripts.  `disks/hdinstall/create_sim_images` uses it
@@ -291,6 +316,7 @@ else is input it expects the tree to have built:
     disks/hdinstall/build_dist, dist_boot
                                the worked example, done by hand today
 
-setdev is not called: `show` resolves the `root` and `swap` tokens and
-prints the major/minor, and nothing patches a kernel.  The media changer
-(MEDIACHG.md) is how a boot's floppies get loaded.
+`populate` calls `src/tools/setdev` to patch a copy of the sim's
+`kernel` for its `root` and `swap` devices; `show` resolves the same
+tokens and prints the major/minor.  The media changer (MEDIACHG.md) is
+how a boot's floppies get loaded.

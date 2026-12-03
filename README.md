@@ -350,9 +350,9 @@ hand.  the simulated platforms are defined in sim.json at the top of the
 tree: each entry under "sims" names the emulator and kernel, the monitor
 and level-1 boot roms, the boot device, the console and clock
 configuration, the wiring profile, the root and swap device tokens, and
-the volumes - controller, unit, geometry and image for each.  the
-"mediasets" in the same file name the floppy IMD sets, and -f names a
-different platform file.
+the volumes - controller, unit, geometry, image and optional source
+"tree" for each.  the "mediasets" in the same file name the floppy IMD
+sets, and -f names a different platform file.
 
 a sim is a collection of volumes, and a volume is a disk on a controller
 - its geometry and its card, not a role.  the verbs:
@@ -360,11 +360,15 @@ a sim is a collection of volumes, and a volume is a disk on a controller
 	hwsim format <sim>		mnix initialize (geometry label)
 	hwsim partition <sim>		mnix label (default slice table)
 	hwsim mkfs <sim>		mnix mkfs (filesystem + boot)
+	hwsim populate <sim>		copy each volume's tree into its image
+	hwsim files <sim>		write the volume file overrides
+	hwsim rebuild <sim>		format, partition, mkfs, populate, files
 	hwsim boot <sim>		launch d1/d1p from config + volumes
 	hwsim modules <sim>		the modules its kernel carries
 	hwsim add <sim> <controller> <unit> <geometry> <image>
 	hwsim del <sim> <controller>:<unit>
-	hwsim list			the sims defined in the file
+	hwsim list [-v]			the sims defined in the file; -v adds
+					each one's wired drivers and volumes
 	hwsim show <sim>		one sim's definition
 
 root and swap are the kernel's setdev arguments, named as device tokens
@@ -375,7 +379,14 @@ sample two-disk sim (q540-dual):
 	src/tools/hwsim format q540-dual	# initialize both m40 volumes
 	src/tools/hwsim partition q540-dual	# the default slice table
 	src/tools/hwsim mkfs q540-dual		# filesystem + boot on slice a
+	src/tools/hwsim populate q540-dual	# userland, kernel, /usr/src
 	src/tools/hwsim boot q540-dual		# d1p, packed -c, both disks wired
+
+the first four are one command when the volumes are being made from
+scratch:
+
+	src/tools/hwsim rebuild q540-dual	# format through files
+	src/tools/hwsim boot q540-dual
 
 the full design - the json schema and the bit tables - is
 src/tools/PROVISION.md.  build_dist and dist_boot are the same thing done

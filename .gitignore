@@ -215,6 +215,7 @@ disks/bootdisks/*.manifest
 # the tree and locked by the drive model while a sim runs, never sources.
 #
 disks/q540-dual/
+disks/fpga-v11/
 disks/small/
 disks/wunderbus/
 disks/wunderbus-mio/

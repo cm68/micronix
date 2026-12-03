@@ -242,6 +242,18 @@ parse_dev(const char *tok, int *major, int *minor)
 	return 0;
 }
 
+/* does this volume - controller and unit - hold the named device? */
+static int
+dev_on_volume(const char *tok, const char *ctl, long unit)
+{
+	char t[32];
+	int u;
+
+	if (!tok || !ctl || sscanf(tok, "%31[^:]:%d", t, &u) != 2)
+		return 0;
+	return strcmp(t, ctl) == 0 && u == unit;
+}
+
 /*
  * The boot chain's roms.  They live under "boot" in the current schema;
  * the first schema kept the monitor at the top level, so fall back to
@@ -557,8 +569,63 @@ write_manifest(const char *root)
 /* ------------------------------------------------------------------ */
 /* verbs                                                               */
 
+/*
+ * The drivers a sim will load, on one line: the boards between the
+ * interrupt controllers and the bus, then the cards the wiring gives a
+ * VI line, which is what the simulator's machine actually carries.  A
+ * sim with no "wiring" gets the simulator's default Wunderbus + MultIO
+ * machine.
+ */
 static void
-v_list(void)
+print_drivers(jv *sim)
+{
+	const char *wiring = json_str(sim, "wiring");
+	const char *names[16];
+	char *copy, *p, *comma;
+	int i, n = 0;
+
+	if (!wiring) {
+		printf("wb mio djdma hddma ncr nic ide\n");
+		return;
+	}
+	copy = strdup(wiring);
+	for (p = copy; p && *p; p = comma ? comma + 1 : NULL) {
+		const char *name;
+		char *eq;
+
+		comma = strchr(p, ',');
+		if (comma)
+			*comma = '\0';
+		eq = strchr(p, '=');
+		if (eq) {
+			*eq = '\0';
+			/* viN=card wires a card; int= names a board */
+			if (!(p[0] == 'v' && p[1] == 'i' &&
+			    p[2] >= '0' && p[2] <= '7' && p[3] == '\0'))
+				continue;
+			name = eq + 1;
+		} else {
+			name = p;
+		}
+		for (i = 0; i < n; i++)
+			if (strcmp(names[i], name) == 0)
+				break;
+		if (i == n && n < (int)(sizeof names / sizeof names[0]))
+			names[n++] = name;
+	}
+	for (i = 0; i < n; i++)
+		printf("%s%s", i ? " " : "", names[i]);
+	printf("%s\n", n ? "" : "(none)");
+	free(copy);
+}
+
+/*
+ * The sims, one per line.  -v follows each name with the drivers its
+ * wiring selects and its volumes, marked with whether the image has
+ * been built yet - the two things needed to know what a sim will be.
+ */
+static void
+v_list(const char *root, int verbose)
 {
 	jv *sims = json_get(db, "sims");
 	int i;
@@ -567,8 +634,36 @@ v_list(void)
 		fprintf(stderr, "hwsim: sim.json has no \"sims\" object\n");
 		exit(1);
 	}
-	for (i = 0; i < sims->n; i++)
+	for (i = 0; i < sims->n; i++) {
+		jv *sim, *vols;
+		int k;
+
 		printf("%s\n", sims->key[i]);
+		if (!verbose)
+			continue;
+		sim = sims->v[i];
+		printf("  drivers: ");
+		print_drivers(sim);
+		vols = json_get(sim, "volumes");
+		printf("  volumes:\n");
+		for (k = 0; vols && k < vols->n; k++) {
+			jv *v = vols->v[k];
+			const char *ctl = json_str(v, "controller");
+			const char *geom = json_str(v, "geometry");
+			const char *img = json_str(v, "image");
+			const char *tree = json_str(v, "tree");
+			const char *path = img ? resolve_path(root, img) : NULL;
+
+			printf("    %s%ld %s %s", ctl ? ctl : "-",
+			    json_num(v, "unit"), geom ? geom : "-",
+			    img ? img : "-");
+			if (tree)
+				printf(" tree %s", tree);
+			printf(" (%s)\n",
+			    path && access(path, F_OK) == 0 ?
+			    "provisioned" : "not built");
+		}
+	}
 }
 
 static void
@@ -735,12 +830,12 @@ static void
 apply_files(const char *root, jv *v);
 
 static void
-v_mkfs(const char *root, const char *name)
+v_mkfs(const char *root, const char *name, int hint)
 {
 	jv *sim = sim_get(name);
 	jv *vols = json_get(sim, "volumes");
 	char *mnix = resolve_path(root, "src/tools/mnix");
-	int i;
+	int i, hastree = 0;
 
 	for (i = 0; vols && i < vols->n; i++) {
 		jv *v = vols->v[i];
@@ -771,7 +866,18 @@ v_mkfs(const char *root, const char *name)
 		av[6] = NULL;
 		runv(av);
 		apply_files(root, v);
+		if (json_str(v, "tree"))
+			hastree = 1;
 	}
+	/*
+	 * mkfs makes a filesystem and writes the level 2 boot; it does not
+	 * install a userland, so a tree-bearing volume is not bootable until
+	 * populate has run.  Say so rather than leave "Function complete."
+	 * looking like the end of the job.
+	 */
+	if (hastree && hint)
+		printf("hwsim: %s: run \"hwsim populate %s\" to install its tree\n",
+		    name, name);
 }
 
 /*
@@ -822,6 +928,105 @@ v_files(const char *root, const char *name)
 
 	for (i = 0; vols && i < vols->n; i++)
 		apply_files(root, vols->v[i]);
+}
+
+/*
+ * Fill each volume that names a "tree" from that tree.  A volume on the
+ * sim's root device is populated as a root filesystem - userland, /etc,
+ * /dev, the kernel setdev'd to the sim's root and swap, and /usr/src -
+ * by disks/hdinstall/populate_vol; any other volume gets the tree's
+ * contents at its root.  The volume's "files" overrides go on last.
+ */
+static void
+v_populate(const char *root, const char *name)
+{
+	jv *sim = sim_get(name);
+	jv *vols = json_get(sim, "volumes");
+	const char *roottok = json_str(sim, "root");
+	const char *swaptok = json_str(sim, "swap");
+	const char *kernel = json_str(sim, "kernel");
+	char *script = resolve_path(root, "disks/hdinstall/populate_vol");
+	char rootdev[32], swapdev[32];
+	int i, major, minor;
+
+	if (roottok && parse_dev(roottok, &major, &minor) < 0)
+		roottok = NULL;
+	if (swaptok && parse_dev(swaptok, &major, &minor) < 0)
+		swaptok = NULL;
+	for (i = 0; vols && i < vols->n; i++) {
+		jv *v = vols->v[i];
+		const char *ctl = json_str(v, "controller");
+		const char *img = json_str(v, "image");
+		const char *tree = json_str(v, "tree");
+		char *av[16];
+		int n = 0;
+
+		if (!tree)
+			continue;
+		if (!img) {
+			fprintf(stderr, "hwsim: volume %d missing image\n", i);
+			exit(1);
+		}
+		if (access(resolve_path(root, img), F_OK) != 0) {
+			fprintf(stderr, "hwsim: %s: not found - build it first\n",
+			    resolve_path(root, img));
+			exit(1);
+		}
+		av[n++] = script;
+		if (dev_on_volume(roottok, ctl, json_num(v, "unit"))) {
+			int rmajor, rminor, smajor, sminor;
+
+			if (!swaptok ||
+			    parse_dev(roottok, &rmajor, &rminor) < 0 ||
+			    parse_dev(swaptok, &smajor, &sminor) < 0) {
+				fprintf(stderr,
+				    "hwsim: %s: root volume needs root and swap devices\n",
+				    name);
+				exit(1);
+			}
+			snprintf(rootdev, sizeof rootdev, "%d/%d",
+			    rmajor, rminor);
+			snprintf(swapdev, sizeof swapdev, "%d/%d",
+			    smajor, sminor);
+			if (!kernel)
+				kernel = "src/micronix/sys/unix";
+			av[n++] = "-r";
+			av[n++] = "-k";
+			av[n++] = resolve_path(root, kernel);
+			av[n++] = "-R";
+			av[n++] = rootdev;
+			av[n++] = "-S";
+			av[n++] = swapdev;
+		}
+		av[n++] = "-t";
+		av[n++] = resolve_path(root, tree);
+		av[n++] = resolve_path(root, img);
+		av[n] = NULL;
+		runv(av);
+	}
+	/*
+	 * The file overrides are the last word, after the tree, so a
+	 * volume with a particular .login wins over the one the tree
+	 * carried in.
+	 */
+	v_files(root, name);
+}
+
+/*
+ * Rebuild a sim's volumes from scratch, short of booting them: initialize
+ * every image, carve the default slice table, make the filesystem and
+ * level 2 boot, fill the tree-bearing volumes, then put the file
+ * overrides on top.  `hwsim boot` is deliberately left to a second
+ * command, so the rebuild can be inspected before the machine runs.
+ */
+static void
+v_rebuild(const char *root, const char *name)
+{
+	v_format(root, name);
+	v_partition(root, name);
+	v_mkfs(root, name, 0);		/* rebuild fills the tree itself */
+	v_populate(root, name);
+	v_files(root, name);
 }
 
 static void
@@ -1015,12 +1220,15 @@ usage(void)
 	    "  format <sim>       mnix initialize (geometry label)\n"
 	    "  partition <sim>    mnix label (default slice table)\n"
 	    "  mkfs <sim>         mnix mkfs (filesystem + boot)\n"
+	    "  populate <sim>     fill each tree-bearing volume from the tree\n"
 	    "  files <sim>        place each volume's file overrides\n"
+	    "  rebuild <sim>      format, partition, mkfs, populate, files\n"
 	    "  boot <sim>         launch d1/d1p from config + volumes\n"
 	    "  volumes <sim>      each volume: controller unit geometry image\n"
 	    "  modules <sim>      the kernel modules it carries, one per line\n"
 	    "  add / del <sim>    a volume in or out\n"
-	    "  list / show <sim>  manage sim.json\n");
+	    "  list [-v]          the sims; -v adds drivers and volumes\n"
+	    "  show <sim>         one sim's definition\n");
 	exit(1);
 }
 
@@ -1060,7 +1268,9 @@ main(int argc, char **argv)
 	db = load_sim(g_json);
 
 	if (strcmp(verb, "list") == 0) {
-		v_list();
+		int verbose = (name && strcmp(name, "-v") == 0);
+
+		v_list(root, verbose);
 		return 0;
 	}
 	if (strcmp(verb, "show") == 0) {
@@ -1096,13 +1306,25 @@ main(int argc, char **argv)
 	if (strcmp(verb, "mkfs") == 0) {
 		if (!name)
 			usage();
-		v_mkfs(root, name);
+		v_mkfs(root, name, 1);
+		return 0;
+	}
+	if (strcmp(verb, "populate") == 0) {
+		if (!name)
+			usage();
+		v_populate(root, name);
 		return 0;
 	}
 	if (strcmp(verb, "files") == 0) {
 		if (!name)
 			usage();
 		v_files(root, name);
+		return 0;
+	}
+	if (strcmp(verb, "rebuild") == 0) {
+		if (!name)
+			usage();
+		v_rebuild(root, name);
 		return 0;
 	}
 	if (strcmp(verb, "boot") == 0) {

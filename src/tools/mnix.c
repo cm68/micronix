@@ -2178,7 +2178,7 @@ labdump(image, lp)
             continue;
         }
         if (!lp->d_slice[i].d_len) {
-            printf("\t  %c\t(0, 0)\tnot carved", 'a' + i);
+            printf("\t  %c\t(0, 0)\tnot carved\n", 'a' + i);
             continue;
         }
         off = lp->d_slice[i].d_off;

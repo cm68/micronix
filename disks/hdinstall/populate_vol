@@ -1,0 +1,194 @@
+#!/bin/sh
+#
+# Populate an existing volume filesystem from the tree.
+#
+#	populate_vol [-r] [-k kernel] [-R rootdev] [-S swapdev] \
+#	    [-t tree]... <image>
+#
+# A tree is a directory whose contents are copied into the root of the
+# volume.  With -r the volume is a sim's root: the tree named by -t (or
+# filesystem) is installed as the userland, then the tree's /etc, the
+# root scripts, /dev from dev/devlist, the kernel (setdev'd to -R/-S) and
+# /usr/src are laid over it.  Without -r each -t tree is copied raw and
+# nothing else is touched.  Files named by hwsim's per-volume "files"
+# list go in after this.
+#
+# -R and -S are device tokens as setdev takes them: major/minor, e.g.
+# 3/0 and 3/32.  The image must already carry a filesystem; this does
+# not format, label or mkfs.
+#
+set -u
+
+here=$(cd "$(dirname "$0")" && pwd) || exit 1
+root=$(cd "$here/../.." && pwd) || exit 1
+
+mnix="$root/src/tools/mnix"
+setdev="$root/src/tools/setdev"
+devlist="$root/src/micronix/dev/devlist"
+srcdir="$root/src/micronix"
+rootfiles="$srcdir/rootfiles"
+filesystem="$root/filesystem"
+
+usage()
+{
+	echo "usage: $0 [-r] [-k kernel] [-R rootdev] [-S swapdev] [-t tree]... <image>" >&2
+	exit 1
+}
+
+isroot=0
+kernel="$srcdir/sys/unix"
+rootdev=
+swapdev=
+trees=
+
+while [ $# -gt 0 ]; do
+	case "$1" in
+	-r)
+		isroot=1
+		shift
+		;;
+	-k)
+		[ $# -ge 2 ] || usage
+		kernel=$2
+		shift 2
+		;;
+	-R)
+		[ $# -ge 2 ] || usage
+		rootdev=$2
+		shift 2
+		;;
+	-S)
+		[ $# -ge 2 ] || usage
+		swapdev=$2
+		shift 2
+		;;
+	-t)
+		[ $# -ge 2 ] || usage
+		trees="$trees $2"
+		shift 2
+		;;
+	-h|--help)
+		usage
+		;;
+	--)
+		shift
+		break
+		;;
+	-*)
+		usage
+		;;
+	*)
+		break
+		;;
+	esac
+done
+
+vol=${1:-}
+[ -n "$vol" ] || usage
+[ -f "$vol" ] || {
+	echo "$0: $vol: no such volume - build it first" >&2
+	exit 1
+}
+
+if [ "$isroot" -eq 1 ]; then
+	[ -n "$rootdev" ] && [ -n "$swapdev" ] || {
+		echo "$0: -r needs -R <rootdev> and -S <swapdev>" >&2
+		exit 1
+	}
+	[ -f "$filesystem/etc/init" ] || {
+		echo "$0: $filesystem/etc/init not found - make install has not built init" >&2
+		exit 1
+	}
+	[ -f "$devlist" ] || {
+		echo "$0: $devlist not found - nothing to populate /dev from" >&2
+		exit 1
+	}
+	[ -f "$kernel" ] || {
+		echo "$0: $kernel not found - build the kernel first" >&2
+		exit 1
+	}
+	[ -n "$trees" ] || trees=" $filesystem"
+fi
+
+tmp=$(mktemp) || exit 1
+trap 'rm -f "$tmp" "$tmp.k"' 0
+
+copyraw()
+{
+	src=$1
+
+	[ -d "$src" ] || {
+		echo "$0: $src: not a directory" >&2
+		exit 1
+	}
+	tar -C "$src" -c -f "$tmp" . || exit 1
+	"$mnix" -f "$vol" tar x "$tmp" || exit 1
+}
+
+if [ "$isroot" -eq 0 ]; then
+	for tree in $trees; do
+		copyraw "$tree"
+	done
+	exit 0
+fi
+
+for tree in $trees; do
+	if [ ! -d "$tree" ]; then
+		echo "$0: $tree: not a directory" >&2
+		exit 1
+	fi
+
+	#
+	# The built userland.  /usr/src and /usr/man are not carried:
+	# the source tree goes on separately, as its sources only, and
+	# the root filesystem has to fit the volume.
+	#
+	tar -C "$tree" -c -f "$tmp" \
+		--exclude='usr/src' --exclude='usr/man' \
+		bin lib libexec usr || exit 1
+	"$mnix" -f "$vol" tar x "$tmp" || exit 1
+done
+
+#
+# The root-level scripts and the source config, then the init that make
+# install built.  These are not part of a userland tree, so they come
+# from the source tree.
+#
+tar -C "$rootfiles" -c -f "$tmp" finstall hdinit .login || exit 1
+"$mnix" -f "$vol" tar x "$tmp" || exit 1
+
+tar -C "$srcdir" -c -f "$tmp" etc || exit 1
+"$mnix" -f "$vol" tar x "$tmp" || exit 1
+"$mnix" -f "$vol" write "$filesystem/etc/init" /etc/init || exit 1
+
+#
+# /dev and /tmp.  tar carries files, not device nodes or empty
+# directories, so /dev is recreated from the source tree's devlist.
+#
+"$mnix" -f "$vol" mkdir /dev || exit 1
+"$mnix" -f "$vol" mkdir /tmp || exit 1
+while read type maj min name; do
+	case "$type" in
+	''|\#*)	continue ;;
+	esac
+	"$mnix" -f "$vol" mknod "/dev/$name" "$type" "$maj" "$min" || exit 1
+done < "$devlist"
+
+#
+# The kernel, setdev'd to the sim's root and swap.  setdev patches a
+# copy, and the kernel's root driver comes along with the numbers.
+#
+cp "$kernel" "$tmp.k" || exit 1
+"$setdev" "$tmp.k" "$rootdev" "$swapdev" || exit 1
+"$mnix" -f "$vol" write "$tmp.k" /micronix || exit 1
+"$mnix" -f "$vol" mknod /dev/root b "${rootdev%/*}" "${rootdev#*/}" || exit 1
+"$mnix" -f "$vol" mknod /dev/swap b "${swapdev%/*}" "${swapdev#*/}" || exit 1
+
+#
+# /usr/src, sources only.  "make tarfile" stages exactly the sources -
+# no .o or built binaries - into one tar.
+#
+make -C "$srcdir" tarfile >/dev/null || exit 1
+"$mnix" -f "$vol" tar x -C /usr/src "$srcdir/srctar.tar" || exit 1
+
+exit 0

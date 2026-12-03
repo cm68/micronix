@@ -62,13 +62,9 @@ esac
 shift
 
 mnix="$root/src/tools/mnix"
-setdev="$root/src/tools/setdev"
 bootimg="$root/src/micronix/stand/boot/$bootimg"
 devlist="$root/src/micronix/dev/devlist"
 kernel="${KERNEL:-$root/src/micronix/sys/unix}"
-srcdir="$root/src/micronix"
-srctar="$srcdir/srctar.tar"
-rootfiles="$srcdir/rootfiles"
 filesystem="$root/filesystem"
 
 vol="$1"
@@ -102,9 +98,6 @@ if [ ! -f "$filesystem/etc/init" ]; then
 	exit 1
 fi
 
-tmp=`mktemp` || exit 1
-trap 'rm -f "$tmp" "$tmp.k"' 0
-
 # clear any sidecar lock file the host tools leave at "<volume>.lock"
 rm -f "$vol.lock"
 
@@ -120,55 +113,12 @@ rm -f "$vol.lock"
 # 3. the filesystem and the controller's boot below it.
 "$mnix" mkfs "$vol" -i "$bootimg" -f || exit 1
 
-# 4. the userland.  The built binaries come from the source tree's
-# filesystem (make install); the root-level scripts and /etc config are
-# source files and come straight from the tree.  The kernel is not
-# carried here - step 6 writes the freshly built one - and neither is
-# init, which make install built into filesystem/etc/init and which is
-# written below because it is a binary, not a source file.
-tar -C "$filesystem" -c -f "$tmp" \
-	--exclude='usr/src' --exclude='usr/man' \
-	bin lib libexec usr || exit 1
-"$mnix" -f "$vol" tar x "$tmp" || exit 1
-
-tar -C "$rootfiles" -c -f "$tmp" \
-	finstall hdinit .login || exit 1
-"$mnix" -f "$vol" tar x "$tmp" || exit 1
-
-tar -C "$srcdir" -c -f "$tmp" etc || exit 1
-"$mnix" -f "$vol" tar x "$tmp" || exit 1
-"$mnix" -f "$vol" write "$filesystem/etc/init" /etc/init || exit 1
-
-# 5. the device nodes, from the source tree's dev/devlist, and /tmp,
-# which the tar above does not carry - it archives files, not empty
-# directories.
-"$mnix" -f "$vol" mkdir /dev || exit 1
-"$mnix" -f "$vol" mkdir /tmp || exit 1
-while read type maj min name; do
-	case "$type" in
-	''|\#*)	continue ;;
-	esac
-	"$mnix" -f "$vol" mknod "/dev/$name" "$type" "$maj" "$min" || exit 1
-done < "$devlist"
-
-# 6. the freshly built kernel, over the one mkfs -i left.  The kernel's
-# root and swap are slice a and slice b on the controller: major $major,
-# minor 0 and 32.  setdev stamps the controller's driver module into the
-# kernel's slot as it patches the device numbers, so work on a copy.
-if [ -f "$kernel" ]; then
-	cp "$kernel" "$tmp.k" || exit 1
-	"$setdev" "$tmp.k" "$major/0" "$major/32" || exit 1
-	"$mnix" -f "$vol" write "$tmp.k" /micronix || exit 1
-	# /dev/root and /dev/swap name the devices setdev just pointed the
-	# kernel at, so init, mkmtab and df do not depend on the boot script
-	# and the name and the number cannot drift.
-	"$mnix" -f "$vol" mknod /dev/root b "$major" 0 || exit 1
-	"$mnix" -f "$vol" mknod /dev/swap b "$major" 32 || exit 1
-fi
-
-# 7. the source tree, sources only, onto /usr/src.  "make tarfile"
-# stages exactly the sources - no .o or built binaries - into one tar.
-make -C "$srcdir" tarfile || exit 1
-"$mnix" -f "$vol" tar x -C /usr/src "$srctar" || exit 1
+# 4. the contents: the built userland from the source tree's
+# filesystem (make install), the root-level scripts and /etc config
+# from the source files, /dev, the freshly built kernel setdev'd to
+# slice a and slice b, and the sources onto /usr/src.  populate_vol is
+# shared with "hwsim populate".
+"$here/populate_vol" -r -k "$kernel" -R "$major/0" -S "$major/32" \
+	-t "$filesystem" "$vol" || exit 1
 
 echo "$0: made $vol"

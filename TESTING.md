@@ -298,18 +298,20 @@ hand-built `d1` line:
 
 ```
 src/tools/hwsim list
+src/tools/hwsim list -v               # wired drivers and volumes per preset
 src/tools/hwsim show wunderbus        # the switches it would pass
 src/tools/hwsim boot wunderbus        # d1p headless; log /tmp/hwsim-wunderbus.log
 src/tools/hwsim -g boot wunderbus     # d1 with -g and the kernel symbols
 ```
 
-The presets are `wunderbus`, `wunderbus-mio`, `mio-cascade`, `ss1` and
-`small`.  `small` is the 256K machine with a DJ-DMA and an HD-DMA and swap
-on the hard disk; it names only `dj mw tty execscript`, so
-`create_sim_images` builds `unix.small` for it instead of carrying the
+The presets are `wunderbus`, `wunderbus-mio`, `mio-cascade`, `ss1`,
+`small` and `fpga-v11`.  `small` is the 256K machine with a DJ-DMA and an
+HD-DMA and swap on the hard disk; it names only `dj mw tty execscript`,
+so `create_sim_images` builds `unix.small` for it instead of carrying the
 whole driver set into 256K.  A clean run builds the toolchain and the
 command set under swap pressure; the rest of the full build is assumed to
-work from there.
+work from there.  `fpga-v11` is the FPGA Board V1.1a equivalent: 1 MB,
+SS1 console and clock, mon5.0, and the HDCA on VI0 with its M26 volume.
 `hwsim` composes `-b`/`-M`/`-j`/`-c`/`-w`/`-e` from the file and does
 not build disk images itself.  Build the ones `sim.json` names with:
 
@@ -322,7 +324,10 @@ sh disks/hdinstall/create_sim_images ss1   # one sim, after a build
 It makes hdcdma/m40 volumes (a bootable root built by `create_vol`, a
 blank filesystem for the other volumes) and reports volumes it cannot
 build — another controller or geometry, or an image outside the tree.
-`hwsim volumes <sim>` prints the list the builder walks.
+`hwsim volumes <sim>` prints the list the builder walks.  Once an image
+has a filesystem, `hwsim populate <sim>` fills each volume that names a
+`tree`; a root volume also gets the kernel, `/dev`, `/etc` and
+`/usr/src` from the tree.
 
 ## The gate before pushing
 
