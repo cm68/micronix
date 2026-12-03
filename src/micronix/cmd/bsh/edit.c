@@ -102,7 +102,12 @@ edout(s, n)
 static void
 edbeep()
 {
-	edout("\a", 1);
+	/*
+	 * Octal, not "\a".  ccc has no \a escape and compiles it as the
+	 * letter a, so an empty history's Up beep came out as an "a" in
+	 * the line.  \007 is the bell the terminal expects.
+	 */
+	edout("\007", 1);
 }
 
 /*
