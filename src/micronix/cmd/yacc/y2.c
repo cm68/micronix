@@ -334,7 +334,7 @@ setup(argc,argv) int argc; char *argv[];
 		fprintf( ftable,  "#ifndef YYMAXDEPTH\n#define YYMAXDEPTH 150\n#endif\n" );
 		if( unionbuf != 0 ){
 			fprintf( ftable, "typedef union YYSTYPE {\n%s\n} YYSTYPE;\n", unionbuf );
-			fprintf( ftable, "extern void *memcpy();\n" );
+			fprintf( ftable, "extern void *memcpy(void *, void *, unsigned);\n" );
 			fprintf( ftable, "#define YYVCOPY(x,y) memcpy((char *)&(x),(char *)&(y),sizeof(YYSTYPE))\n" );
 			fprintf( ftable, "#define YYVALINT(x) (*(int *)&(x))\n" );
 			}

@@ -120,6 +120,13 @@ char *zznextc;	/* zero if need another line; otherwise points to next char */
 int yylineno;
 extern FILE * fin;
 
+/* prototypes for functions defined below */
+int eqsign(char *);
+int fatal(char *);
+int fatal1(char *, char *);
+int yyerror(char *);
+int retsh(char *);
+
 yylex()
 {
 register char *p;
@@ -186,7 +193,6 @@ char *q;
 {
 register char *p;
 struct shblock *sp;
-char *copys();
 
 for(p=q+1 ; *p==' '||*p=='\t' ; ++p)  ;
 
