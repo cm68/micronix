@@ -202,10 +202,11 @@ extern int cfprio(unsigned char t);
 static unsigned char cfn;
 static struct token cfcur;
 static unsigned char cfbad;
-static unsigned char cflong;
+static unsigned char cflong;	/* the folded value is long */
 static unsigned char cfops;
 static unsigned char cfbin;	/* a real binary op folded */
 static unsigned char cfuns;	/* the folded type is unsigned */
+static unsigned char cflit;	/* the value came straight from a literal */
 
 static unsigned char cfdir;	/* directive mode: tokens from cur */
 
@@ -234,7 +235,7 @@ static long
 cfpm(void)
 {
 	long v;
-	unsigned char op, tuns;
+	unsigned char op, tuns, tw;
 
 	switch (cfcur.type) {
 	case NUMBER:
@@ -244,8 +245,7 @@ cfpm(void)
 		/* a literal past sixteen bits is long by magnitude,
 		 * exactly as pass1 types it.  (Spelled without a UL
 		 * suffix: this compiler's lexer knows only 'l'.) */
-		if (cfcur.type == LNUMBER || (v >> 16) != 0)
-			cflong = 1;
+		cflong = cfcur.type == LNUMBER || (v >> 16) != 0;
 		/* A bare literal gets the smallest type that holds it:
 		 * 0..255 is unsigned char and promotes to signed int,
 		 * but 256..65535 is unsigned short and promotes to
@@ -253,6 +253,7 @@ cfpm(void)
 		 * differ from signed long.  INUMBER and LNUMBER are
 		 * already int and long. */
 		cfuns = cfcur.type == NUMBER && v > 255;
+		cflit = 1;
 		if (cfstep())
 			return 0;
 		return v;
@@ -294,15 +295,12 @@ cfpm(void)
 			if (cfbad)
 				return 0;
 			/* the cast's width is the answer's, whatever came in */
-			if (size > 2)
-				cflong = 1;
-			else {
-				cflong = 0;
-				if (size == 2)
-					cfbin = 1;
-			}
+			cflong = size > 2;
+			if (size == 2)
+				cfbin = 1;
 			/* unsigned char promotes to signed int */
 			cfuns = uns && size > 1;
+			cflit = 0;
 			if (size == 1) {
 				v &= 0xff;
 				if (!uns && (v & 0x80))
@@ -334,13 +332,18 @@ cfpm(void)
 		cfops++;
 		v = cfpm();
 		tuns = cfuns;
+		tw = cflong;
 		/*
-		 * Minus and complement of an unsigned value are where
-		 * integer promotion and wrap can change the answer.
-		 * Replaying the expression to pass1 is cheaper than
-		 * modelling the promotion here.  Bang yields int.
+		 * Minus and complement of an unsigned value replay: the
+		 * token cannot carry the type.  A minus on a bare literal
+		 * is the exception, and the compiler's own "-32768" is
+		 * why: the literal is unsigned by its smallest type, but
+		 * the source wrote a negative constant and every later
+		 * comparison reads it that way.  Bang yields int, and a
+		 * unary plus keeps the operand's type.
 		 */
-		if (tuns && (op == MINUS || op == TWIDDLE)) {
+		if (tuns && (op == MINUS || op == TWIDDLE) &&
+		    !(op == MINUS && cflit)) {
 			cfbad = 1;
 			return 0;
 		}
@@ -349,8 +352,11 @@ cfpm(void)
 			cflong = 0;
 			cfbin = 1;
 			cfuns = 0;
-		} else
-			cfuns = tuns;
+		} else {
+			cfuns = (op == MINUS) ? 0 : tuns;
+			cflong = tw;
+		}
+		cflit = 0;
 		return v;
 	case SYM:
 	case SIZEOF_KW:
@@ -512,6 +518,8 @@ cfsizeof(void)
 	cfops++;
 	cfbin = 1;	/* an operation: pass1 types its answer int */
 	cfuns = 0;
+	cflong = 0;
+	cflit = 0;
 	return (long)ans;
 }
 
@@ -521,6 +529,7 @@ cfxp(int limit)
 	long v, m;
 	int p;
 	unsigned char op, luns, runs, tuns, funs;
+	unsigned char lw, rw, tw, fw;
 
 	v = cfpm();
 	for (;;) {
@@ -536,6 +545,7 @@ cfxp(int limit)
 			if (cfbad)
 				return 0;
 			tuns = cfuns;
+			tw = cflong;
 			if (cfcur.type != COLON) {
 				cfbad = 1;
 				return 0;
@@ -550,8 +560,13 @@ cfxp(int limit)
 			else
 				m = cfxp(12);
 			funs = cfuns;
+			fw = cflong;
 			v = m;
 			cfuns = tuns || funs;
+			cflong = tw || fw;
+			if (cfuns && !cflong)
+				v &= 0xffff;
+			cflit = 0;
 			cfops++;
 			continue;
 		}
@@ -559,10 +574,12 @@ cfxp(int limit)
 		if (cfstep())
 			return 0;
 		luns = cfuns;
+		lw = cflong;
 		m = cfxp(p - 1);
 		if (cfbad)
 			return 0;
 		runs = cfuns;
+		rw = cflong;
 		/*
 		 * The folder computes in signed long.  Division,
 		 * remainder, signed right shift and the relations can
@@ -592,8 +609,19 @@ cfxp(int limit)
 		    op == LE || op == GE || op == LAND || op == LOR) {
 			cflong = 0;
 			cfuns = 0;
-		} else
-			cfuns = luns || runs;
+		} else {
+			/* a shift keeps the left operand's type */
+			if (op == LSHIFT) {
+				cfuns = luns;
+				cflong = lw;
+			} else {
+				cfuns = luns || runs;
+				cflong = lw || rw;
+			}
+			if (cfuns && !cflong)
+				v &= 0xffff;
+		}
+		cflit = 0;
 	}
 }
 
@@ -602,7 +630,7 @@ parseConst(token_t stop)
 {
 	long v;
 	struct token sv;
-	unsigned char svbad, svlong, svops, svbin, svuns;
+	unsigned char svbad, svlong, svops, svbin, svuns, svlit;
 
 	tokcpy(&sv, &cfcur);
 	svbad = cfbad;
@@ -610,6 +638,7 @@ parseConst(token_t stop)
 	svops = cfops;
 	svbin = cfbin;
 	svuns = cfuns;
+	svlit = cflit;
 	cfdir = 1;
 	cfbad = 0;
 	tokcpy(&cfcur, &cur);
@@ -620,6 +649,7 @@ parseConst(token_t stop)
 	cfops = svops;
 	cfbin = svbin;
 	cfuns = svuns;
+	cflit = svlit;
 	tokcpy(&cfcur, &sv);
 	while (cur.type != stop && cur.type != E_O_F)
 		gettoken();
@@ -637,6 +667,7 @@ dofold(struct token *t)
 	cfops = 0;
 	cfbin = 0;
 	cfuns = 0;
+	cflit = 0;
 	incf = 1;
 	tokcpy(&cfcur, t);
 	v = cfxp(cflimit);
@@ -659,8 +690,8 @@ dofold(struct token *t)
 	}
 	/*
 	 * A fold with a real binary operator is typed the way
-	 * pass1's fold types an operation: int, or long when a long
-	 * operand appeared.  A fold of only unary signs and parens
+	 * pass1's fold types an operation: int, or long when the
+	 * folded value is long.  A fold of only unary signs and parens
 	 * is still a literal, and a literal is typed by magnitude -
 	 * pass1 gives "-1" a byte, and must keep doing so.
 	 */
