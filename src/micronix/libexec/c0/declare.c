@@ -6,40 +6,14 @@
 #include "p1lex.h"
 
 struct type *redeclOld;	/* the type a reused entry already had */
-
-/*
- * Parse pointer prefix and build pointer type chain
- *
- * Processes zero or more '*' tokens to construct a chain of pointer types.
- * Each '*' wraps the previous type in a pointer type, building from right
- * to left in the type hierarchy.
- *
- * Type construction:
- *   - char **      -> pointer to pointer to char
- *   - int ***      -> pointer to pointer to pointer to int
- *
- * Precedence with arrays/functions:
- *   - Pointers bind tighter than arrays: int *arr[10] is array of pointers
- *   - Function pointers need parens: int (*fptr)() is pointer to function
- *
- * Parameters:
- *   basetype - The base type to wrap with pointer(s)
- *
- * Returns:
- *   Type pointer representing the complete pointer chain, or basetype if no '*'
- *
- * Side effects:
- *   - Consumes '*' and qualifier tokens from input stream
- */
-struct type *
-parsePtrPfx(struct type *t)
-{
-    while (cur.type == STAR) {
-        gettoken();
-        t = getType(TF_POINTER, t, 0);
-    }
-    return t;
-}
+struct dnode;
+#define D_ABSTRACT 0
+#define D_DECLARE  1
+#define D_PARAM    2
+static struct dnode *dparse(int, unsigned short *, struct name **, int,
+    struct type *);
+static struct type *dapply(struct type *, struct dnode *, struct name **);
+static void dfree(struct dnode *, struct name *);
 
 /*
  * Create function parameter name entry for type signature
@@ -183,22 +157,6 @@ fnType(struct type *ret, struct name *params, unsigned char variadic)
         tail = f;
     }
     return fnAlloc(ret, fa, vf);
-}
-
-/*
- * The same signature with the return type completed after the
- * parameter list was built:
- *
- *      void (*signal(int, void (*)(int)))(int)
- *
- * The type node is interned, so it cannot have its sub plugged the
- * way it used to be; the signature is rebuilt and found in the table.
- */
-static struct type *
-fnWithReturn(struct type *t, struct type *ret)
-{
-    return fnAlloc(ret, (struct farg *)t->elem,
-        (t->flags & TF_VARIADIC) != 0);
 }
 
 /*
@@ -388,83 +346,6 @@ symDecl(struct type *prefix, unsigned char struct_elem)
     return nm;
 }
 
-/*
- * A function-pointer parameter, "(*name)(args)", its opening LPAR
- * consumed.  Returns the finished parameter type; the name, if one
- * was given, lands in *namep.
- */
-struct type *
-prmFnPtr(struct type *param_type, unsigned short *namep)
-{
-    if (cur.type == STAR) {
-        // (*) or (*name) - pointer to function
-        gettoken();
-        // Optional name inside (*)
-        if (cur.type == SYM) {
-            *namep = cur.v.id;
-            gettoken();
-        }
-        expect(RPAR, ER_D_FA);
-        // Now parse function parameter list
-        if (cur.type == LPAR) {
-            struct type *fn_type;
-            struct name *inner_arg, *inner_tail;
-            inner_arg = inner_tail = NULL;
-            gettoken();  // consume (
-            // Parse inner function's parameters
-            while (cur.type != RPAR && cur.type != E_O_F) {
-                struct type *inner_base, *inner_type;
-                struct name *arg;
-                inner_base = getbasetype();
-                if (!inner_base) {
-                    if (cur.type == COMMA) {
-                        gettoken();
-                        continue;
-                    }
-                    break;
-                }
-                inner_type = parsePtrPfx(inner_base);
-                // Skip optional inner parameter name
-                if (cur.type == SYM)
-                    gettoken();
-                arg = createPrmEnt(0, inner_type);
-                arg->next = NULL;
-                if (inner_tail)
-                    inner_tail->next = arg;
-                else
-                    inner_arg = arg;
-                inner_tail = arg;
-                if (cur.type == COMMA) {
-                    gettoken();
-                    continue;
-                }
-                break;
-            }
-            expect(RPAR, ER_D_FA);
-            // Result: pointer to function type
-            fn_type = fnType(param_type, inner_arg, 0);
-            freeNameList(inner_arg);
-            param_type = getType(TF_POINTER, fn_type, 0);
-        } else {
-            // Just (*) without function params - pointer type
-            param_type = getType(TF_POINTER, param_type, 0);
-        }
-    } else {
-        // Unexpected token after ( - try to recover
-        gripe(ER_D_FA);
-        // Skip to matching )
-        while (cur.type != RPAR && cur.type != E_O_F)
-            gettoken();
-        if (cur.type == RPAR)
-            gettoken();
-    }
-    return param_type;
-}
-
-/*
- * One parameter declaration.  Returns the entry, or NULL when the
- * list is malformed and the caller should stop.
- */
 struct name *
 prmDecl(void)
 {
@@ -472,16 +353,10 @@ prmDecl(void)
     struct type *basetype, *param_type;
     unsigned char psclass;
     struct name *arg;
+    struct dnode *ops;
 
     nameid = 0;
 
-    // ANSI style: parse full type + declarator
-    /*
-     * register is the one storage class that means something
-     * on a parameter, and it used to be consumed and thrown
-     * away right here - the keyword parsed, the allocator
-     * never heard about it.
-     */
     psclass = parseSclass();
 
     /*
@@ -514,55 +389,22 @@ prmDecl(void)
         return NULL;
     }
 
-    // Parse pointer prefix
-    param_type = parsePtrPfx(basetype);
+    ops = dparse(D_PARAM, &nameid, (struct name **)0, 0, basetype);
+    param_type = dapply(basetype, ops, (struct name **)0);
+    dfree(ops, (struct name *)0);
 
-    // Handle function pointer: type (*)(args) or type (*name)(args)
-    if (cur.type == LPAR) {
-        gettoken();
-        param_type = prmFnPtr(param_type, &nameid);
-    } else {
-        /* get param name */
-        if (cur.type == SYM) {
-            nameid = cur.v.id;
-            gettoken();
-        }
-    }
-
-    // Handle array suffix (converts to pointer)
-    if (cur.type == LBRACK) {
-        struct expr *sz;
-        gettoken();
-        if (cur.type != RBRACK) {
-            /* Array size (ignored for parameters) */
-            sz = parseExpr(0);
-            if (sz) FreeExpr(sz);
-        }
-        expect(RBRACK, ER_D_FA);
-        /*
-         * "T a[]" as a parameter is "T *a", so the decay ADDS a
-         * pointer to whatever the declarator has built.  Taking sub
-         * when there was one took a level OFF instead, so
-         *
-         *	int f(char *a[])
-         *
-         * came out as "char *a" rather than "char **a" - the same type
-         * as "char a[]", and the tree said so: *a was a DEREF of width
-         * byte, loading one byte of a two byte pointer.  Nothing here
-         * is ever an array (parsePtrPfx only builds pointers, and a
-         * parenthesised declarator went to prmFnPtr above), so there
-         * is no array level to unwrap and sub was never the element
-         * type - it was the thing the element points AT.
-         *
-         * It hid because the two widths agree for "int *a[]", which is
-         * the spelling anyone tries first: pointer-to-int and
-         * pointer-to-pointer are both two bytes, so only char and long
-         * showed it.
-         */
+    /*
+     * A parameter's array is adjusted to a pointer to its element,
+     * and a parameter's function to a pointer to that function.  The
+     * outermost one is the one adjusted; whatever is under it stays.
+     * "int a[3][4]" is a pointer to an array of 4, and "int f()" is a
+     * pointer to a function returning int.
+     */
+    if (param_type->flags & TF_ARRAY)
+        param_type = getType(TF_POINTER, param_type->sub, 0);
+    else if (param_type->flags & TF_FUNC)
         param_type = getType(TF_POINTER, param_type, 0);
-    }
 
-    // Create parameter entry for type->elem with actual name
     arg = createPrmEnt(nameid, param_type);
     if (psclass & SC_REGISTER)
         arg->sclass = SC_REGISTER;
@@ -570,36 +412,35 @@ prmDecl(void)
 }
 
 /*
- * The parameter list of a fresh declaration, cur just past the
- * opening LPAR.  Builds the canonical function type and hands back
- * the named entries, which a definition's body binds.
+ * Parse a parameter list, cur just past the opening LPAR, through the
+ * closing RPAR.  It builds the parameter entries and the variadic
+ * flag, but not the function type: the declarator engine does not know
+ * the return type until its operators have been applied.
  */
-struct type *
-fnParams(struct type *prefix, struct name **paramsp)
+static void
+dparams(struct name **paramsp, unsigned char *variadic)
 {
     struct name *arg, *param_tail;
 
     *paramsp = NULL;
+    *variadic = 0;
     param_tail = NULL;
     while (cur.type != RPAR && cur.type != E_O_F) {
-        // Check for variadic ...
         if (cur.type == ELLIPSIS) {
             gettoken();
-            expect(RPAR, ER_D_FA);
-            return fnType(prefix ? prefix : inttype, *paramsp, 1);
+            *variadic = 1;
+            break;
         }
         arg = prmDecl();
         if (!arg)
             break;
         arg->next = NULL;
-        if (param_tail) {
+        if (param_tail)
             param_tail->next = arg;
-        } else {
+        else
             *paramsp = arg;
-        }
         param_tail = arg;
 
-        // Handle comma or end of list
         if (cur.type == COMMA) {
             gettoken();
             continue;
@@ -610,303 +451,15 @@ fnParams(struct type *prefix, struct name **paramsp)
         }
     }
     expect(RPAR, ER_D_FA);
-    return fnType(prefix ? prefix : inttype, *paramsp, 0);
-}
-
-/*
- * Phase 2 never attaches the suffix (see "suffix && phase == 1" in
- * declare()): the name entry keeps its phase 1 type.  Building the
- * function type and its parameter entries again would only leak
- * them, so just consume the parameter list and move on.
- *
- * Except for a local function pointer.  "(*fp)()" in a body is
- * created afresh here - locals do not survive phase 1 - so it
- * arrives holding only the pointer that "(*fp)" made, with nothing
- * under it.  Without the function type that pointer points at
- * nothing, and every use that consults the type is wrong: the call
- * still works, because a call does not look, while "(*fp)()"
- * dereferences one time too many because it does.
- *
- * A reused entry already has its phase 1 type and is left alone -
- * that is what the pointer-with-no-target test distinguishes.  The
- * parameters are not wanted either way, which is the leak the skip
- * exists to avoid; only the type of the thing pointed at is.
- */
-/*
- * Does this name need a fresh function suffix built for it?  Split out
- * of skipParams() for the same reason as suffixApplies() below: as one
- * expression it is the second-largest AST c1 builds for this file.
- */
-static int
-needsFuncSfx(struct name *nm)
-{
-    struct type *nt;
-
-    if (!nm->type)
-        return 0;
-    nt = nm->type;
-    if ((nt->flags & TF_POINTER) && !nt->sub)
-        return 1;
-    if ((nt->flags & TF_ARRAY) && nt->sub &&
-        (nt->sub->flags & TF_POINTER) && !nt->sub->sub)
-        return 1;
-    if ((lexlevel > 1 || idOnce(nm->id)) &&
-        !(nt->flags & (TF_FUNC | TF_ARRAY)))
-        return 1;
-    return 0;
-}
-
-struct type *
-skipParams(struct name *nm, struct type *prefix)
-{
-    struct type *suffix = NULL;
-    unsigned char pdepth = 1;
-
-    /*
-     * The same is true of a function DECLARED in a body - "extern
-     * short _pnum(), _fnum();", K&R's way of saying a routine does
-     * not return int.  It is created afresh here too, so there is no
-     * phase 1 type to keep and the bare return type is all it has.  A
-     * short does not decay, so the reference came out as DEREF(SYM):
-     * the call loaded the first two bytes of the routine's own code
-     * and jumped through them.  doprnt declares _pnum this way, which
-     * is what took printf("%d") off into the weeds.
-     *
-     * A pointer counts, and the two pointer shapes are told apart by
-     * what is under it, not here: "(*fp)()" arrives as a pointer to
-     * nothing and declare() turns this suffix into pointer-to-
-     * function, while "char *malloc()" arrives as a pointer to char
-     * and becomes a function returning it.  qsort declares malloc
-     * that way, so it called whatever the first two bytes of malloc
-     * pointed at and sorted nothing.
-     *
-     * Inside a body only.  At file scope the entry a definition
-     * reuses is not always the one that carries the function type,
-     * and building a fresh one here turned "short (*gfp)()" into a
-     * function rather than a pointer to one - so assigning to it was
-     * no longer assigning to an object at all.
-     */
-    /*
-     * The exception to the file-scope rule above is a name phase 1
-     * threw away.  A declaration nothing refers to is not kept (see
-     * declaration()), so there is no phase 1 entry for phase 2 to
-     * reuse and the worry that stops us building one here - that the
-     * entry a definition reuses may not be the one carrying the
-     * function type - cannot arise: nothing refers to this name, so
-     * nothing reuses it either.  Without this the fresh entry keeps
-     * the bare return type, and "char *fopen();" in a file that never
-     * calls fopen was emitted as two bytes of bss, defining in every
-     * object what it was only declaring.
-     */
-    /*
-     * An ARRAY of them - "int (*tab[2])();" - is the same shape with a
-     * dimension in the middle: the element is the pointer to nothing.
-     * The array-ness made it fail both tests above, so phase 2 built
-     * no suffix, the local kept "array of pointer to nothing", and
-     * "(*tab[0])()" was a deref of something pfxStar could not tell
-     * was a function pointer.  It added a load, and the call went to
-     * whatever the first two bytes of the function held.  A global was
-     * fine - it keeps its phase 1 type - so this only bit locals, and
-     * it bit them silently.
-     */
-    if (needsFuncSfx(nm)) {
-        /*
-         * Build the real signature, not a bare one.  The type is
-         * interned and the parameter entries are freed immediately,
-         * so the reason this used to skip the list - building it
-         * again would only leak - no longer holds.  A local function
-         * pointer that carries no signature cannot be checked against
-         * anything, and the call through it picks its convention from
-         * a signature nobody wrote.
-         */
-        struct name *params;
-
-        suffix = fnParams(prefix ? prefix : inttype, &params);
-        freeNameList(params);
-        return suffix;
-    }
-    while (pdepth && cur.type != E_O_F) {
-        if (cur.type == LPAR)
-            pdepth++;
-        else if (cur.type == RPAR)
-            pdepth--;
-        if (pdepth)
-            gettoken();
-    }
-    expect(RPAR, ER_D_FA);
-    return suffix;
-}
-
-/*
- * Parse a complete C declarator and create symbol table entry
- *
- * This is the core declaration parser that handles all C declarator syntax:
- * pointers, arrays, functions, and their combinations with proper precedence.
- * It creates name entries in the symbol table (or struct members) with
- * complete type information.
- *
- * Declarator grammar (simplified):
- *   declarator = prefix_declarator suffix_declarator*
- *   prefix_declarator = '*'* ('(' declarator ')' | identifier)
- *   suffix_declarator = '[' const_expr? ']' | '(' params ')'
- *
- * Precedence rules (postfix binds tighter than prefix):
- *   - int *p[10]    -> array of 10 pointers to int
- *   - int (*p)[10]  -> pointer to array of 10 ints
- *   - int *f()      -> function returning pointer to int
- *   - int (*f)()    -> pointer to function returning int
- *
- * Parameter modes:
- *   btp         - Base type pointer (in/out parameter)
- *   struct_elem - If true, creates struct member (not added to names[])
- *
- * Type assembly:
- *   - Base type comes from caller (int, char, struct foo, etc.)
- *   - Prefix modifiers (pointers) wrap base type
- *   - Suffix modifiers (arrays, functions) become new outer type
- *   - Final type attached to name entry
- *
- * Function parameter handling:
- *   - ANSI style only (K&R style is converted by cpp preprocessor)
- *   - Parameters stored in type->elem as linked list
- *   - Variadic functions detected (...) and marked with TF_VARIADIC
- *
- * Array handling:
- *   - Size can be omitted: int arr[] (size -1, completed later)
- *   - Arrays get both TF_ARRAY and TF_POINTER for decay semantics
- *   - Multi-dimensional arrays supported: int m[10][20]
- *
- * Struct member mode:
- *   - struct_elem=1: Creates name but doesn't add to names[] array
- *   - Avoids polluting global namespace with member names
- *   - Members linked via next pointer in struct type's elem list
- *
- * Bitfield support:
- *   - Detected by ':' after identifier: unsigned flags : 3;
- *   - Width stored in name->w.m.width field
- *   - Kind changed to bitfield
- *
- * Redeclaration handling:
- *   - Function forward declarations: Reuses existing name entry
- *   - Other redeclarations: Creates new entry (error reported elsewhere)
- *
- * Parameters:
- *   btp         - Pointer to base type (can be NULL, updated if type seen)
- *   struct_elem - 1 for struct members, 0 for normal variables/functions
- *
- * Returns:
- *   Name entry with complete type, or NULL on error
- *
- * Side effects:
- *   - May update *btp if type keywords encountered
- *   - Consumes declarator tokens from input stream
- *   - Creates name entry (added to names[] unless struct_elem=1)
- *   - For functions: allocates parameter name entries
- */
-/*
- * Does this declarator's suffix apply to the name?
- *
- * These alternatives began as one expression inside declare(), and
- * that expression is the largest AST c1 ever builds for this file -
- * 181 live nodes at the peak, rather than one clause.  Evaluated a
- * clause at a time the high-water is the widest clause, and the
- * special cases below keep the explanation they were written with.
- *
- * Order matters: the clauses are evaluated left to right, as the
- * short-circuiting || was.
- */
-static int
-suffixApplies(struct type *suffix, struct name *nm)
-{
-    struct type *nt;
-
-    if (!suffix)
-        return 0;
-    /* phase 1 always applies the suffix */
-    if (phase == 1)
-        return 1;
-
-    nt = nm->type;
-
-    /* an array suffix where the name does not already carry one */
-    if ((suffix->flags & TF_ARRAY) &&
-        !(nt && (nt->flags & TF_ARRAY)))
-        return 1;
-
-    /* a function suffix onto a bare pointer: int (*p)() */
-    if ((suffix->flags & TF_FUNC) && nt &&
-        (nt->flags & TF_POINTER) && !nt->sub)
-        return 1;
-
-    /* and the same behind a dimension: int (*tab[2])() */
-    if ((suffix->flags & TF_FUNC) && nt &&
-        (nt->flags & TF_ARRAY) && nt->sub &&
-        (nt->sub->flags & TF_POINTER) && !nt->sub->sub)
-        return 1;
-
-    /*
-     * A function DECLARED inside a body - "extern short _pnum(),
-     * _fnum();", K&R's way of saying a routine does not return
-     * int.  Locals are freed after phase 1 and re-created in
-     * phase 2 from the base type alone, so the "()" was dropped
-     * and the name came back as a plain short.  A short does not
-     * decay, so the reference became DEREF(SYM) and the call
-     * loaded the first two bytes of the routine's own code and
-     * jumped through them.  Same shape as the array case above,
-     * and the same fix; only where the name carries no
-     * function-ness of its own, which is what the phase 2
-     * caution below is about.
-     *
-     * ...but NOT a name that is already a pointer to a function.
-     * That carries no TF_FUNC of its own either - the func-ness is
-     * one level down, in the sub - so it answered this test and
-     * fell through to the plain "nm->type = suffix" below, which
-     * replaced pointer-to-function with the bare function type.
-     *
-     * A file-scope declarator is walked twice, and the two walks
-     * see different things: the first meets the anonymous pointer
-     * left by "(*fp)" and wraps the "()" suffix into it correctly,
-     * the second meets the finished pointer-to-function and
-     * flattened it.  Then the redeclaration check compared the two
-     * and said so, which is why
-     *
-     *	int (*fp)();
-     *
-     * on a line by itself - no second declaration anywhere - was
-     * "redecl disagrees".  extern, a local, a parameter and an
-     * array of them all took other paths and were fine.
-     */
-    if ((suffix->flags & TF_FUNC) && nt &&
-        !(nt->flags & (TF_FUNC | TF_ARRAY)) &&
-        !((nt->flags & TF_POINTER) && nt->sub &&
-          (nt->sub->flags & TF_FUNC)))
-        return 1;
-
-    return 0;
 }
 
 struct name *
 declare(struct type **btp, unsigned char struct_elem)
 {
+    struct type *t, *base, *final;
     struct name *nm;
-    struct name *params;
-    struct type *t, *prefix, *suffix, *rt;
-    unsigned long i;
-    unsigned long dims[MAXDIM];
-    unsigned char ndim;
-    /*
-     * Set when this level read a parenthesised declarator.  It is what
-     * tells "(*p)[8]" from "*p[8]": the brackets belong to a different
-     * level in each, and the anonymous pointer they meet looks the
-     * same either way.  See the pointer-to-array case below.
-     */
-    unsigned char paren;
-
-    paren = 0;
-    suffix = 0;
-    params = 0;
-
-    nm = 0;
+    struct dnode *ops;
+    struct name *outerparams, *keep;
 
     /*
      * this will be primitive, enum, struct/union
@@ -916,317 +469,54 @@ declare(struct type **btp, unsigned char struct_elem)
         gripe(ER_T_DT);
         t = 0;
     }
-    if (t) {
+    if (t)
         *btp = t;
-    }
-    prefix = *btp;
+    base = *btp;
+    if (!base)
+        return 0;       /* an empty declaration, or the caller's error */
 
-    prefix = parsePtrPfx(prefix);
-
-    // parenthesed type definition does precedence
-    if (cur.type == LPAR) {
-        paren = 1;
-        gettoken();
-        rt = 0;
-        nm = declare(&rt, struct_elem);       // recurse
-        expect(RPAR, ER_D_DP);
-        if (*btp && rt) {
-            gripe(ER_T_DT);
-            rt = 0;
-        }
-        if (rt && !nm) {
-            *btp = rt;
-        }
-    }
-
-    if (cur.type == RPAR) {
-        if (!nm) {
-            for (t = prefix; t->sub; t = t->sub) {
-                t->sub = *btp;
-                *btp = prefix;
-            }
-        }
-        return nm;
-    }
-
-    if (cur.type == SYM) {      // symbol name
-        if (nm) {
-            gripe(ER_D_MV);
-        }
-        nm = symDecl(prefix, struct_elem);
-    }
+    nm = 0;
+    outerparams = 0;
+    ops = dparse(D_DECLARE, (unsigned short *)0, &nm, struct_elem, base);
+    final = dapply(base, ops, &outerparams);
 
     /*
-     * Dimensions are read left to right and the type has to be built
-     * from the right: "char a[3][4]" is 3 arrays of 4 chars, so the
-     * LAST bracket is the innermost type and the first is the
-     * outermost.
-     *
-     * Wrapping each new dimension around the one before built it the
-     * other way up - 4 arrays of 3.  The total is the same, which is
-     * why sizeof(a) was right and nothing complained, but sizeof(a[0])
-     * came back as the outer dimension and every row address was
-     * scaled by it.  a[1] was three bytes along a four-byte row.
+     * A declaration may name nothing - a struct or enum tag
+     * definition, or a bare "int;" - and that is legal.  Anything
+     * else after the declarator is not.
      */
-    ndim = 0;
-    while (cur.type == LBRACK) {        // array
-        gettoken();
-        if (cur.type == RBRACK) {
-            i = -1;
-        } else {
-            parseConst(RBRACK);
-            i = constVal;
-        }
-        if (ndim < MAXDIM)
-            dims[ndim++] = i;
-        else
-            gripe(ER_D_AD);
-        expect(RBRACK, ER_D_AD);
-    }
-    while (ndim) {
-        /*
-         * Arrays have both TF_ARRAY and TF_POINTER flags for array decay
-         * semantics
-         */
-        prefix = getType(TF_ARRAY|TF_POINTER, prefix, dims[--ndim]);
-        /* Store array type in suffix so it gets assigned to nm->type */
-        suffix = prefix;
-    }
-
-    if (cur.type == LPAR) {     // ( <func_arg>[,<func_arg>]*. )
-        gettoken();
-        if (suffix) {
-            gripe(ER_D_FA);
-            suffix = 0;
-        }
-        if (phase == 2)
-            suffix = skipParams(nm, prefix);
-        else
-            suffix = fnParams(prefix, &params);
-    }
-
-    if ((cur.type != ASSIGN) && (cur.type != BEGIN) &&
-        (cur.type != COMMA) && (cur.type != SEMI) && (cur.type != RPAR)) {
-#ifdef DEBUG
-        fprintf(stderr, "token: %d $%c$\n", cur.type, cur.type);
-#endif
-        gripe(ER_D_UT);
-        nm = 0;
-    }
-    if (!nm) {
-        if (params)
-            freeNameList(params);
+    if (!nm || (cur.type != ASSIGN && cur.type != BEGIN &&
+                cur.type != COMMA && cur.type != SEMI &&
+                cur.type != RPAR)) {
+        if (cur.type != ASSIGN && cur.type != BEGIN &&
+            cur.type != COMMA && cur.type != SEMI && cur.type != RPAR)
+            gripe(ER_D_UT);
+        dfree(ops, (struct name *)0);
         return 0;
     }
 
+    nm->type = final;
+
     /*
-     * Handle suffix types (function or array) and connect to nm
-     *
-     * For function pointers like void (*fp)(args):
-     *   - nm->type is pointer with sub=NULL (from recursion with (*fp))
-     *   - suffix is function type
-     *   - Need: pointer -> function type
-     *   - Create new pointer type (don't modify cached type)
-     *
-     * For regular functions like void foo(args):
-     *   - nm->type is the base type (void)
-     *   - suffix is function type
-     *   - Need: nm->type = suffix (function type, with sub=return type)
+     * Phase 2 is a second walk of the same source.  A file-scope
+     * entry already carries the type phase 1 settled, including
+     * anonymous aggregates and array extents inferred from
+     * initializers; rebuilding it here can only make a different
+     * type node for the same declaration.  Keep phase 1's.
      */
-    if (suffixApplies(suffix, nm)) {
-        /*
-         * Function suffixes are only applied in phase 1: in phase 2 a
-         * reused nm already has its type correctly set, and re-applying
-         * would overwrite pointer-to-function with just the function
-         * type.  Array suffixes must be applied in phase 2 as well when
-         * the name doesn't already carry one: locals are freed after
-         * phase 1, so phase 2 re-creates them with only the base type
-         * and would lose the array-ness.  Reused entries (globals) keep
-         * their phase 1 type - it has sizes inferred from initializers.
-         *
-         * A local function pointer falls between these and is still
-         * wrong: "short (*fp)();" inside a body reaches here with the
-         * "()" suffix in phase 1 and without it in phase 2, so the
-         * phase 2 entry keeps the bare pointer from "(*fp)" and never
-         * learns what it points at.  Calling it works - the call does
-         * not consult the type - but "(*fp)()" derefs one time too
-         * many, and at file scope or through a typedef both spellings
-         * are fine.  The suffix is missing before this point rather
-         * than being rejected here; adding a case for it here has no
-         * effect.
-         */
-        if (nm->type && (nm->type->flags & TF_POINTER) &&
-            !(nm->type->flags & TF_ARRAY) && (suffix->flags & TF_FUNC) &&
-            !nm->type->sub && suffix->sub != nm->type) {
-            /*
-             * Function pointer: create proper pointer-to-function type.
-             * This case arises from recursive parsing of (*fp)(args) where
-             * nm->type is an anonymous pointer (sub=NULL) from parsing (*fp)
-             * and the (args) suffix was parsed at THIS outer level.
-             * (When suffix->sub == nm->type the suffix was built in the
-             * same level as the `*` - that's `*name(args)` inside parens,
-             * a function returning a pointer, handled below.)
-             * For functions returning pointers like int *func(), nm->type->sub
-             * is the base type (int), so we just use suffix directly.
-             */
-            nm->type = getType(TF_POINTER, suffix, 0);
-        } else if (paren && nm->type && (nm->type->flags & TF_POINTER) &&
-                   !(nm->type->flags & TF_ARRAY) &&
-                   (suffix->flags & TF_ARRAY) && !nm->type->sub) {
-            /*
-             * A pointer to an ARRAY, "char (*buffer)[512]".  The same
-             * shape as the function pointer just above and it needs
-             * the same answer: the recursion on "(*buffer)" left an
-             * anonymous pointer with no sub, and this level's "[512]"
-             * is what it points at.
-             *
-             * ONLY when this level read the parentheses, which is what
-             * "paren" is for.  Without that test it also caught the
-             * inner half of "unsigned (*slist[8])()" - an array of
-             * eight function pointers, which is what proc.h keeps its
-             * signal dispositions in.  There the "[8]" is at the same
-             * level as the "*" and means an array OF pointers; here
-             * the brackets are outside the parentheses and mean a
-             * pointer TO an array.  The anonymous pointer looks
-             * identical in both, so the brackets' level is the only
-             * thing that separates them.
-             *
-             * Without this it fell to the plain "nm->type = suffix"
-             * at the bottom and the whole declaration came out as a
-             * bare array of 512 char.  An array is not an lvalue, so
-             * the symptom was not a wrong type but a rejected
-             * program:
-             *
-             *  char (*buffer)[512];
-             *  buffer = 0;             "need lvalue"
-             *  buffer = &blist[n];     "need lvalue"
-             *  buffer[1][2]            "bad index"
-             *
-             * even for an assignment as plain as "= 0".  The comment
-             * on the array-of-function-pointers case below says the
-             * quiet version of this is the worse one; here it is the
-             * other way round, and the kernel's main.c has not
-             * compiled because of it - binit() keeps its buffer pool
-             * as exactly this type.
-             *
-             * Rebuilt rather than having its sub plugged, for the
-             * reason given below: an array type comes from getType
-             * and is shared, so writing through it would retype every
-             * other array of the same shape.
-             */
-            nm->type = getType(TF_POINTER, suffix, 0);
-        } else if (nm->type && (nm->type->flags & TF_ARRAY) &&
-                   (suffix->flags & TF_FUNC) && nm->type->sub &&
-                   (nm->type->sub->flags & TF_POINTER) &&
-                   !(nm->type->sub->flags & TF_ARRAY) &&
-                   !nm->type->sub->sub) {
-            /*
-             * An ARRAY of function pointers, "int (*tab[2])()".  The
-             * same shape as the scalar above with a dimension in the
-             * middle: the recursion read "(*tab[2])" and produced an
-             * array of the ANONYMOUS pointer, and this level's "()" is
-             * what that pointer points at.
-             *
-             * Rebuilding rather than plugging sub, because an array
-             * type comes from getType and is shared - writing through
-             * it would retype every other array of the same shape.
-             *
-             * Without this the array fell past every case here to the
-             * plain "nm->type = suffix" below and the whole
-             * declaration became a bare function type.  At file scope
-             * that then disagreed with itself on the second walk and
-             * said "redecl disagrees"; as a local it was quieter and
-             * worse - the type said "array of pointer to int", so
-             * "(*tab[0])()" derefed the function's address as though
-             * it were a pointer variable, loaded the first two bytes
-             * of the function's own code and called THAT.  It compiled
-             * clean and ran away.
-             */
-            nm->type = getType(TF_ARRAY | TF_POINTER,
-                               getType(TF_POINTER, suffix, 0),
-                               nm->type->count);
-        } else if (paren && nm->type && (nm->type->flags & TF_POINTER) &&
-                   !(nm->type->flags & TF_ARRAY) &&
-                   (suffix->flags & TF_ARRAY) && nm->type->sub &&
-                   (nm->type->sub->flags & TF_ARRAY)) {
-            /*
-             * The second walk of a pointer to an array, which already
-             * has the type the first walk gave it.  Leave it alone.
-             *
-             * A file-scope declarator is read twice and the two walks
-             * meet different things: the first the anonymous pointer
-             * from "(*buffer)", the second the finished
-             * pointer-to-array.  That carries no TF_ARRAY of its own -
-             * the array-ness is one level down in the sub - so it
-             * reaches here and, with nothing to catch it, fell to the
-             * plain "nm->type = suffix" at the bottom and was
-             * flattened back to a bare array.  Then the two walks
-             * disagreed and said so.
-             *
-             * Answered here and not by refusing entry above, because
-             * the condition up there is shared with the array of
-             * function pointers - "unsigned (*slist[8])()", which is
-             * what proc.h keeps signal dispositions in - and tightening
-             * it broke that instead.  Doing nothing in the right case
-             * is cheaper than deciding not to arrive.
-             */
-            ;
-        } else if (paren && nm->type && (nm->type->flags & TF_POINTER) &&
-                   !(nm->type->flags & TF_ARRAY) &&
-                   (suffix->flags & TF_FUNC) && nm->type->sub &&
-                   (nm->type->sub->flags & TF_FUNC)) {
-            /*
-             * A pointer to a function, declared again - "(*fp)()"
-             * after "extern int (*fp)();" or the like.  The entry the
-             * recursion reused already carries the finished type, so
-             * the anonymous-pointer case above ("!nm->type->sub") no
-             * longer matches, and with nothing to catch it the name
-             * fell to the plain "nm->type = suffix" below and was
-             * flattened to a bare function type.
-             *
-             * This is the same shape as the pointer-to-array second
-             * walk just above, but it is not a second walk: it is the
-             * phase 1 pass over a LATER declaration of the same name,
-             * so it cannot be refused entry (the phase 1 test lets it
-             * in unconditionally).  The paren flag tells this from
-             * "int fp()", a plain function, which has no parentheses
-             * and must still be allowed to disagree with the pointer
-             * and be reported.
-             */
-            ;
-        } else if (nm->type && (nm->type->flags & TF_FUNC) &&
-                   nm->type->sub && (nm->type->sub->flags & TF_POINTER) &&
-                   !(nm->type->sub->flags & TF_ARRAY) &&
-                   !nm->type->sub->sub && (suffix->flags & TF_FUNC)) {
-            /*
-             * Function returning a function pointer:
-             * void (*signal(args))(args2).  The recursion produced
-             * fn(args) returning an incomplete pointer; this level's
-             * (args2) completes it: return type = ptr -> fn(args2).
-             * The type is interned, so its sub cannot be plugged;
-             * rebuild the signature with the completed return.
-             */
-            nm->type = fnWithReturn(nm->type,
-                getType(TF_POINTER, suffix, 0));
-        } else {
-            nm->type = suffix;
-            /*
-             * This is the declaration's own signature; keep the
-             * parameter names for the body, if one follows.  Only
-             * phase 1 parses them - a phase 2 walk of a definition
-             * reuses the entry and must not replace the names the
-             * body is about to bind.
-             */
-            if (phase == 1) {
-                fnparamsSet(nm, params);
-                params = 0;
-            }
-        }
+    if (phase == 2 && lexlevel == 1 && redeclOld)
+        nm->type = redeclOld;
+
+    /*
+     * A function declaration keeps its parameter names for the body,
+     * if one follows.  Phase 2 already has them from phase 1.
+     */
+    keep = 0;
+    if (phase == 1 && (final->flags & TF_FUNC) && outerparams) {
+        fnparamsSet(nm, outerparams);
+        keep = outerparams;
     }
-    if (params) {
-        freeNameList(params);
-        params = 0;
-    }
+    dfree(ops, keep);
 
     /*
      * Two declarations of a name.
@@ -1324,141 +614,237 @@ isCastStart(void)
 }
 
 /*
- * Parse type name in cast expression without requiring identifier
+ * The declarator engine.
  *
- * Parses abstract type names used in cast expressions, sizeof, and other
- * contexts where a type is specified without a variable name. This is
- * distinct from normal declarations which require an identifier.
+ * Named declarators (declare()) and abstract type names
+ * (parseTypeName()) are the same grammar: a run of '*' prefixes, a
+ * direct declarator, and a run of '[' and '(' suffixes.  The only
+ * difference is that an abstract declarator has no identifier.
  *
- * Abstract declarators supported:
- *   - Simple types: int, char, struct foo
- *   - Pointer types: char *, int **, void ***
- *   - Typedef names: size_t, my_type_t
+ * Parse that grammar into a list of operators in the order they must
+ * be applied to the base type.  Writing the operators down first,
+ * rather than building types while the tokens are still arriving, is
+ * what lets the two callers share one engine and what makes an
+ * abstract declarator exact: (*)[10] is the same operator sequence as
+ * (*p)[10], just without the p.
  *
- * Abstract declarators NOT YET supported:
- *   - Arrays: int[], int[10]
- *   - Function pointers: int (*)(void), void (*)(int, int)
- *   - Complex combinations: int (*[])(void)
+ * The operator order is the one the declarator spells:
+ *   - leading '*'s apply first, in source order;
+ *   - a parenthesised direct declarator's outer suffixes apply before
+ *     the operators inside the parentheses;
+ *   - suffixes apply right to left, so int a[3][4] is 3 arrays of 4.
+ * dapply() then walks the list once, wrapping the base type.
+ */
+#define D_PTR   1
+#define D_ARY   2
+#define D_FUN   3
+
+struct dnode {
+    unsigned char dop;
+    unsigned char variadic;
+    int dim;
+    struct name *params;
+    struct dnode *next;
+};
+
+static struct dnode *
+dnew(unsigned char dop)
+{
+    struct dnode *n = (struct dnode *)galloc(sizeof(*n));
+    n->dop = dop;
+    return n;
+}
+
+static struct dnode *
+dappend(struct dnode *head, struct dnode *tail)
+{
+    struct dnode *p;
+
+    if (!head)
+        return tail;
+    if (!tail)
+        return head;
+    for (p = head; p->next; p = p->next)
+        ;
+    p->next = tail;
+    return head;
+}
+
+/*
+ * The suffixes of a declarator, right to left.  Cur is at the first
+ * suffix token; the list is built by pushing each new node in front,
+ * which is exactly the reverse of the source order dapply() wants.
+ */
+static struct dnode *
+dsuffix(void)
+{
+    struct dnode *head = NULL;
+
+    while (cur.type == LBRACK || cur.type == LPAR) {
+        struct dnode *n;
+
+        if (cur.type == LBRACK) {
+            gettoken();
+            n = dnew(D_ARY);
+            if (cur.type == RBRACK)
+                n->dim = -1;
+            else {
+                parseConst(RBRACK);
+                n->dim = (int)constVal;
+            }
+            expect(RBRACK, ER_D_AD);
+        } else {
+            struct name *params;
+            unsigned char variadic;
+
+            gettoken();
+            dparams(&params, &variadic);
+            n = dnew(D_FUN);
+            n->params = params;
+            n->variadic = variadic;
+        }
+        n->next = head;
+        head = n;
+    }
+    return head;
+}
+
+/*
+ * Parse a declarator, cur at its first token (after the base type).
+ * Returns the operator list in application order and, for a named
+ * declarator, the name entry symDecl() made at the identifier.
+ * D_ABSTRACT suppresses the identifier and makes this the type-name
+ * parser; D_PARAM captures a parameter name without a symbol-table entry.
+ */
+static struct dnode *
+dparse(int namemode, unsigned short *nameid, struct name **namep,
+    int struct_elem, struct type *base)
+{
+    struct dnode *head = NULL;
+    struct type *t = base;
+
+    while (cur.type == STAR) {
+        gettoken();
+        t = getType(TF_POINTER, t, 0);
+        head = dappend(head, dnew(D_PTR));
+    }
+
+    if (cur.type == LPAR) {
+        gettoken();
+        if (cur.type == STAR || cur.type == LPAR ||
+            (namemode != D_ABSTRACT && cur.type == SYM)) {
+            struct dnode *inner, *suf;
+
+            inner = dparse(namemode, nameid, namep, struct_elem, base);
+            expect(RPAR, ER_D_DP);
+            suf = dsuffix();
+            head = dappend(head, suf);
+            head = dappend(head, inner);
+        } else {
+            /*
+             * An abstract function type with no direct declarator,
+             * "int (void)".  The '(' is the function suffix; the
+             * tokens after it are the parameter list.
+             */
+            struct name *params;
+            unsigned char variadic;
+            struct dnode *n;
+
+            dparams(&params, &variadic);
+            n = dnew(D_FUN);
+            n->params = params;
+            n->variadic = variadic;
+            head = dappend(head, n);
+            head = dappend(head, dsuffix());
+        }
+    } else if (cur.type == SYM) {
+        if (namemode == D_ABSTRACT) {
+            gripe(ER_D_UT);
+            gettoken();
+        } else if (namemode == D_PARAM) {
+            *nameid = cur.v.id;
+            gettoken();
+        } else {
+            *namep = symDecl(t, struct_elem);
+        }
+        head = dappend(head, dsuffix());
+    } else {
+        head = dappend(head, dsuffix());
+    }
+    return head;
+}
+
+/*
+ * Apply the operator list to the base type.  The last function
+ * operator is the one whose parameter names a definition's body can
+ * bind; *outerparams returns it so the caller can keep or free it.
+ */
+static struct type *
+dapply(struct type *base, struct dnode *ops, struct name **outerparams)
+{
+    struct type *t = base;
+    struct name *last = NULL;
+
+    for (; ops; ops = ops->next) {
+        switch (ops->dop) {
+        case D_PTR:
+            t = getType(TF_POINTER, t, 0);
+            break;
+        case D_ARY:
+            t = getType(TF_ARRAY | TF_POINTER, t, ops->dim);
+            break;
+        case D_FUN:
+            t = fnType(t ? t : inttype, ops->params, ops->variadic);
+            last = ops->params;
+            break;
+        }
+    }
+    if (outerparams)
+        *outerparams = last;
+    return t;
+}
+
+static void
+dfree(struct dnode *ops, struct name *keep)
+{
+    struct dnode *next;
+
+    while (ops) {
+        next = ops->next;
+        if (ops->dop == D_FUN && ops->params != keep)
+            freeNameList(ops->params);
+        free(ops);
+        ops = next;
+    }
+}
+
+/*
+ * Parse an abstract type name: casts, sizeof, and the other places
+ * that name a type without a variable.  The declarator engine is the
+ * same one declare() uses, with the identifier suppressed; that is
+ * what makes (*)[10], (*)(void) and their combinations work here.
  *
- * TODO: Full abstract declarator support would require:
- *   - Parsing (*) for pointer-to-array/function
- *   - Parsing [] and () without identifiers
- *   - Proper precedence handling
- *
- * Current limitations:
- *   - Only handles base types and pointer prefixes
- *   - No array dimensions in casts: (int[])x doesn't work
- *   - No function pointer casts: (int(*)(void))x doesn't work
- *
- * Default type:
- *   - If no type specified, defaults to int
- *   - Enables implicit int casts (rare in practice)
- *
- * Examples:
- *   (int)x           -> parses "int"
- *   (char *)p        -> parses "char *" (pointer to char)
- *   (unsigned long)v -> parses "unsigned long"
- *   (foo_t)x         -> parses typedef "foo_t"
- *
- * Parameters:
- *   None (reads from current token stream)
- *
- * Returns:
- *   Type structure representing the parsed type name
- *
- * Side effects:
- *   - Consumes type tokens from input stream
- *   - Does NOT consume closing ')' of cast
+ * getbasetype() consumes the base type, dparse() the declarator
+ * operators, and dapply() builds the type.  The closing ')' of a
+ * cast is the caller's, not this function's.
  */
 struct type *
 parseTypeName(void)
 {
     struct type *base_type, *result_type;
+    struct dnode *ops;
 
-    /* Parse base type (int, char, struct foo, typedef, etc.) */
+    /* Parse base type (int, char, struct foo, etc.) */
     base_type = getbasetype();
     if (!base_type) {
         /* No type specified - default to int */
         base_type = inttype;
     }
 
-    /* Parse pointer prefix (*, **, etc.) */
-    result_type = parsePtrPfx(base_type);
-
-    /* Abstract function-pointer declarator: (*)(args) - as in the
-     * SIG_IGN cast (void (*)(int))1.  The parameter types are only
-     * consumed; calls through the pointer don't need them. */
-    if (cur.type == LPAR) {
-        gettoken();
-        if (cur.type == STAR) {
-            struct type *fn;
-            unsigned long adims[MAXDIM];
-            unsigned char andim;
-            unsigned long av;
-
-            gettoken();
-            while (cur.type == STAR)    /* (**)() etc. */
-                gettoken();
-            expect(RPAR, ER_D_DP);
-            /*
-             * "(*)[n]" - a pointer to an ARRAY, which is the cast the
-             * kernel's main.c needs for its buffer pool:
-             *
-             *  char (*buffer)[512];
-             *  buffer = (char (*)[512]) &blist[nbuf];
-             *
-             * Only "(*)(args)" was read here, so a "[" after the
-             * parentheses was left in the input and the type came out
-             * as a pointer to a FUNCTION returning char.  The caller
-             * then met the brackets it had not consumed and said
-             * "expr paren" against the line the type was declared on,
-             * which is a long way from where the trouble is.
-             *
-             * The dimensions are wrapped from the innermost out, the
-             * same way declare() does it: "[3][4]" is 3 arrays of 4,
-             * so the LAST bracket is the innermost type.
-             */
-            if (cur.type == LBRACK) {
-                andim = 0;
-                while (cur.type == LBRACK) {
-                    gettoken();
-                    if (cur.type == RBRACK) {
-                        av = -1;
-                    } else {
-                        parseConst(RBRACK);
-                        av = constVal;
-                    }
-                    if (andim < MAXDIM)
-                        adims[andim++] = av;
-                    else
-                        gripe(ER_D_AD);
-                    expect(RBRACK, ER_D_AD);
-                }
-                while (andim)
-                    result_type = getType(TF_ARRAY | TF_POINTER,
-                                          result_type, adims[--andim]);
-                return getType(TF_POINTER, result_type, 0);
-            }
-            fn = fnType(result_type, 0, 0);
-            if (cur.type == LPAR) {
-                unsigned char d = 1;
-                gettoken();
-                while (d && cur.type != E_O_F) {
-                    if (cur.type == LPAR)
-                        d++;
-                    else if (cur.type == RPAR)
-                        d--;
-                    if (d)
-                        gettoken();
-                }
-                expect(RPAR, ER_D_DP);
-            }
-            result_type = getType(TF_POINTER, fn, 0);
-        } else {
-            gripe(ER_D_DP);
-        }
-    }
-
+    ops = dparse(D_ABSTRACT, (unsigned short *)0, (struct name **)0, 0,
+        base_type);
+    result_type = dapply(base_type, ops, (struct name **)0);
+    dfree(ops, (struct name *)0);
     return result_type;
 }
 
