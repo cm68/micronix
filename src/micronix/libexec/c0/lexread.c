@@ -376,15 +376,19 @@ lexSeek(long off)
 }
 
 /*
- * The scores cpp put in the .n sidecar: one bit per id, set when the
- * stream mentions that name exactly once.  A name mentioned once is
- * mentioned only where it is declared, so nothing refers to it and a
- * declaration of it need not be remembered - see declaration(), which
- * is where the entry is dropped instead of kept.
+ * The scores cpp put in the .nam sidecar, at 2 + 2N, beside the names
+ * c1 opens for spellings: one bit per id, set when the stream mentions
+ * that name exactly once.  A name mentioned once is mentioned only
+ * where it is declared, so nothing refers to it and a declaration of
+ * it need not be remembered - see declaration(), which is where the
+ * entry is dropped instead of kept.
  *
- * Nothing here is required.  If the sidecar is missing or short (cpp
- * run without -j, a hand-made .x), the map stays empty, idOnce says
- * no to everything, and c0 keeps every name as it always did.
+ * Nothing here is required.  If the sidecar is missing or short (a
+ * hand-made .x), the map stays empty, idOnce says no to everything, and
+ * c0 keeps every name as it always did.  What it must not do is look
+ * for the wrong file: this read base.n, which pass0 has never written,
+ * so every name was kept and a header of unused prototypes was charged
+ * to the heap at about 27 bytes apiece.
  */
 static unsigned char *scoreMap;
 static unsigned short scoreN;
@@ -392,17 +396,19 @@ static unsigned short scoreN;
 static void
 loadScores(char *fn)
 {
-	char nf[64];
+	char nf[128];
+	char *dot;
 	unsigned char b[2];
 	int fd, nb, n;
 
 	n = strlen(fn);
-	if (n < 3 || n >= (int)sizeof(nf))
+	if (n < 3 || n + 3 > (int)sizeof(nf))
 		return;
 	strcpy(nf, fn);
-	if (nf[n - 2] != '.')		/* base.x -> base.n */
+	dot = strrchr(nf, '.');
+	if (!dot)			/* base.x -> base.nam */
 		return;
-	nf[n - 1] = 'n';
+	strcpy(dot, ".nam");
 
 	fd = open(nf, O_RDONLY);
 	if (fd < 0)
