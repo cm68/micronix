@@ -716,6 +716,19 @@ srcget(struct token *out)
 				} else if (tdcur.type == SYM &&
 				    (m = tdfind(tdcur.v.name)) != 0) {
 					expand(m, &tdcur, 0);
+					/*
+					 * expand() sinks the declaration's
+					 * terminator and leaves tdcur on it.
+					 * The body loop would emit it a second
+					 * time - the stray ';' an anonymous
+					 * struct array grew after a typedef'd
+					 * member.  Step past it.  The
+					 * initializer fast path returns on
+					 * ASSIGN instead, and the rest of that
+					 * declaration must still stream.
+					 */
+					if (tdcur.type == SEMI)
+						tdpull(&tdcur);
 					continue;
 				}
 				pend_push(&tdq, &tdcur);
