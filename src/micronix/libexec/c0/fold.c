@@ -343,22 +343,57 @@ foldNode(struct expr *e)
     if (!(left->flags & E_CONST) || !(right->flags & E_CONST))
         return e;
 
+    lv = left->v;
+    rv = right->v;
+
     /*
-     * The narrow path cannot see the high half.  Leave a long
-     * operand or result to the pass0 folder, which folds it in 32
-     * bits, or to pass2, which places the constant directly.
+     * A relation between constants is folded here even when an
+     * operand is long.  The narrow path below cannot see the high
+     * half, and pass2 has no rule for comparing two constant longs:
+     * a static initialiser "65535L == 65535" was emitted as zero.
+     * The operand values already carry their own width - a signed
+     * char or short was sign-extended when it was folded - so a
+     * 32-bit compare of the two bit patterns is the promoted
+     * comparison.  The result is int, as a relation always is.
+     */
+    if ((op == EQ || op == NEQ || op == LT || op == GT || op == LE ||
+         op == GE) &&
+        ((left->type && left->type->size > 2 &&
+          !(left->type->flags & (TF_POINTER | TF_ARRAY | TF_FUNC))) ||
+         (right->type && right->type->size > 2 &&
+          !(right->type->flags & (TF_POINTER | TF_ARRAY | TF_FUNC))))) {
+        int c, u;
+
+        u = (left->type && left->type->size > 2 &&
+             (left->type->flags & TF_UNSIGNED)) ||
+            (right->type && right->type->size > 2 &&
+             (right->type->flags & TF_UNSIGNED));
+        if (u)
+            c = lv < rv ? -1 : (lv != rv);
+        else
+            c = (long)lv < (long)rv ? -1 : (lv != rv);
+        if (op == EQ) lv = (c == 0);
+        else if (op == NEQ) lv = (c != 0);
+        else if (op == LT) lv = (c < 0);
+        else if (op == GT) lv = (c > 0);
+        else if (op == LE) lv = (c <= 0);
+        else lv = (c >= 0);
+        return foldconst(e, left, lv, inttype);
+    }
+
+    /*
+     * The narrow path cannot see the high half.  Leave any other
+     * long operand or result to the pass0 folder, which folds it in
+     * 32 bits, or to pass2, which places the constant directly.
      * Folding it here with truncated operands is how "1L+2L == 3L"
-     * came out false.  The result type matters too: a relation
-     * yields int while comparing long operands, so the test is on
-     * the operands as well as the result.
+     * came out false before relations were folded above.  The result
+     * type matters too, so the test is on the operands as well as
+     * the result.
      */
     if ((left->type && left->type->size > 2) ||
         (right->type && right->type->size > 2) ||
         (e->type && e->type->size > 2))
         return e;
-
-    lv = left->v;
-    rv = right->v;
 
     /*
      * Integer promotions and the usual arithmetic conversions, as far

@@ -16,7 +16,9 @@
 			 * limits were sized for; at 21 its left terms were
 			 * replayed unfolded and only the rightmost folded,
 			 * so a long global built by objmk came out two
-			 * bytes of zero. */
+			 * bytes of zero.  The folder saves consumed tokens
+			 * in szq itself: pull only starts a fold once the
+			 * queue has drained, so the slots are free. */
 
 /* norm.c: the walker's replay queue, drained at the chokepoint */
 extern struct token szq[];
@@ -197,7 +199,6 @@ extern long capply(unsigned char op, long a, long b);
 extern long cunary(unsigned char op, long a);
 extern int cfprio(unsigned char t);
 
-static struct token cfsv[CFSV_MAX];
 static unsigned char cfn;
 static struct token cfcur;
 static unsigned char cfbad;
@@ -220,7 +221,7 @@ cfstep(void)
 		cfbad = 1;
 		return 1;
 	}
-	tokcpy(&cfsv[(int)cfn], &cfcur);
+	tokcpy(&szq[(int)cfn], &cfcur);
 	cfn++;
 	pull(&cfcur);
 	return 0;
@@ -245,10 +246,13 @@ cfpm(void)
 		 * suffix: this compiler's lexer knows only 'l'.) */
 		if (cfcur.type == LNUMBER || (v >> 16) != 0)
 			cflong = 1;
-		/* 32768..65535 is unsigned short to pass1, and it
-		 * promotes to unsigned int; below that it promotes to
-		 * signed int.  Above it is long. */
-		cfuns = (v > 32767 && v <= 65535);
+		/* A bare literal gets the smallest type that holds it:
+		 * 0..255 is unsigned char and promotes to signed int,
+		 * but 256..65535 is unsigned short and promotes to
+		 * unsigned int, where division, shift and the relations
+		 * differ from signed long.  INUMBER and LNUMBER are
+		 * already int and long. */
+		cfuns = cfcur.type == NUMBER && v > 255;
 		if (cfstep())
 			return 0;
 		return v;
@@ -297,7 +301,8 @@ cfpm(void)
 				if (size == 2)
 					cfbin = 1;
 			}
-			cfuns = uns;
+			/* unsigned char promotes to signed int */
+			cfuns = uns && size > 1;
 			if (size == 1) {
 				v &= 0xff;
 				if (!uns && (v & 0x80))
@@ -333,7 +338,7 @@ cfpm(void)
 		 * Minus and complement of an unsigned value are where
 		 * integer promotion and wrap can change the answer.
 		 * Replaying the expression to pass1 is cheaper than
-		 * modelling the promotion here.
+		 * modelling the promotion here.  Bang yields int.
 		 */
 		if (tuns && (op == MINUS || op == TWIDDLE)) {
 			cfbad = 1;
@@ -568,9 +573,8 @@ cfxp(int limit)
 		 * pattern and stay folded.
 		 */
 		if ((luns || runs) &&
-		    (op == DIV || op == MOD || op == RSHIFT ||
-		     op == EQ || op == NEQ || op == LT || op == GT ||
-		     op == LE || op == GE)) {
+		    ((op >= DIV && op <= RSHIFT) ||
+		     (op >= EQ && op <= GT))) {
 			cfbad = 1;
 			return 0;
 		}
@@ -626,7 +630,6 @@ void
 dofold(struct token *t)
 {
 	long v;
-	int i;
 
 	cfn = 0;
 	cfbad = 0;
@@ -641,15 +644,17 @@ dofold(struct token *t)
 	if (cfbad || !cfops) {
 		/*
 		 * Nothing folded: hand back the first token and
-		 * replay the rest, the follower included.
+		 * replay the rest, the follower included.  The saved
+		 * tokens are already sitting in szq, so the queue only
+		 * has to expose them: szq[0] is t, szq[1..cfn-1] are
+		 * the tokens consumed after it.
 		 */
-		if (cfn > 0)
-			tokcpy(t, &cfsv[0]);
-		for (i = 1; i < (int)cfn; i++)
+		if (cfn > 0) {
+			szqr = 1;
+			szqw = cfn;
 			if (szqw < SZQ_MAX)
-				tokcpy(&szq[szqw++], &cfsv[i]);
-		if (szqw < SZQ_MAX)
-			tokcpy(&szq[szqw++], &cfcur);
+				tokcpy(&szq[szqw++], &cfcur);
+		}
 		return;
 	}
 	/*
