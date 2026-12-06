@@ -40,13 +40,39 @@ wrapconst(struct expr *n)
 }
 
 /*
+ * Finish a fold: turn the left node into the constant, carry the
+ * argument chain across, and release the operator and its right
+ * subtree.  Every fold path does the same bookkeeping, so it lives
+ * here once.
+ */
+static struct expr *
+foldconst(struct expr *e, struct expr *left, unsigned long v,
+    struct type *type)
+{
+    left->op = CONST;
+    left->v = v;
+    left->type = type;
+    wrapconst(left);
+    left->flags = E_CONST | (e->flags & E_FUNARG);
+    left->next = e->next;
+    left->left = NULL;
+    left->right = NULL;
+    FreeExpr(e->right);
+    e->left = NULL;
+    e->next = NULL;
+    e->right = NULL;
+    freeNode(e);
+    return left;
+}
+
+/*
  * Fold a single node if both operands are constants.
  * Returns folded CONST expr, or original expr if not foldable.
  */
 struct expr *
 foldNode(struct expr *e)
 {
-    unsigned lv, rv;
+    unsigned long lv, rv;
     int rel = 0, sgn;
     unsigned char op;
     struct expr *left, *right, *result;
@@ -80,7 +106,10 @@ foldNode(struct expr *e)
         (e->left->flags & E_CONST) &&
         (e->op == NEG || e->op == NOT || e->op == BANG ||
          e->op == NARROW || e->op == WIDEN || e->op == SEXT) &&
-        e->type->size > 0 && e->type->size <= 2 &&
+        e->type->size > 0 &&
+        (e->type->size <= 2 ||
+         (e->type->size == 4 && (e->op == NEG || e->op == NOT ||
+                                  e->op == WIDEN || e->op == SEXT))) &&
         !(e->type->flags & (TF_POINTER | TF_ARRAY | TF_FUNC))) {
         unsigned long uv;
 
@@ -313,15 +342,17 @@ foldNode(struct expr *e)
         return e;
 
     /*
-     * Never fold longs.  The arithmetic here runs in int width, so
-     * a long fold silently loses its high half on the Z80 - and
-     * doing it long-wide instead put six hundred bytes of helper
-     * calls into this hot path and three sources back over the
-     * heap line.  The two builds agreeing on doing nothing beats
-     * either doing something different.  Longs are rare, and pass2
-     * places a long constant operand directly.
+     * The narrow path cannot see the high half.  Leave a long
+     * operand or result to the pass0 folder, which folds it in 32
+     * bits, or to pass2, which places the constant directly.
+     * Folding it here with truncated operands is how "1L+2L == 3L"
+     * came out false.  The result type matters too: a relation
+     * yields int while comparing long operands, so the test is on
+     * the operands as well as the result.
      */
-    if (e->type && e->type->size > 2)
+    if ((left->type && left->type->size > 2) ||
+        (right->type && right->type->size > 2) ||
+        (e->type && e->type->size > 2))
         return e;
 
     lv = left->v;
@@ -333,10 +364,20 @@ foldNode(struct expr *e)
     case PLUS:   lv += rv; break;
     case MINUS:  lv -= rv; break;
     case STAR:   lv *= rv; break;
-    case DIV:    if (rv) lv /= rv; break;
-    case MOD:    if (rv) lv %= rv; break;
+    case DIV:
+        if (rv == 0)
+            return e;
+        lv = sgn ? (unsigned long)((long)lv / (long)rv) : lv / rv;
+        break;
+    case MOD:
+        if (rv == 0)
+            return e;
+        lv = sgn ? (unsigned long)((long)lv % (long)rv) : lv % rv;
+        break;
     case LSHIFT: lv <<= rv; break;
-    case RSHIFT: lv >>= rv; break;
+    case RSHIFT:
+        lv = sgn ? (unsigned long)((long)lv >> rv) : (lv >> rv);
+        break;
     case AND:    lv &= rv; break;
     case OR:     lv |= rv; break;
     case XOR:    lv ^= rv; break;
@@ -364,16 +405,12 @@ foldNode(struct expr *e)
      * instruction left.  Like the relations, the answer is an int
      * whatever was tested.
      */
-    case LAND:   lv = (lv && rv); rel = 1; break;
-    case LOR:    lv = (lv || rv); rel = 1; break;
+    case LAND:   lv = (left->v != 0 && right->v != 0); rel = 1; break;
+    case LOR:    lv = (left->v != 0 || right->v != 0); rel = 1; break;
     default:
         return e;
     }
 
-    /* Reuse left node as constant - carrying the chain, as above */
-    left->op = CONST;
-    left->v = lv;
-    left->type = rel ? inttype : e->type;
     /*
      * Folding runs in the host's arithmetic, which is wider than the
      * target's: without the wrap, 3115*31 kept bits sixteen and up
@@ -381,17 +418,7 @@ foldNode(struct expr *e)
      * them as real.  It is also what makes a host-built c0 and a
      * self-hosted one fold identically.
      */
-    wrapconst(left);
-    left->flags = E_CONST | (e->flags & E_FUNARG);
-    left->next = e->next;
-    left->left = NULL;
-    left->right = NULL;
-    FreeExpr(right);
-    e->left = NULL;
-    e->next = NULL;
-    e->right = NULL;
-    freeNode(e);
-    return left;
+    return foldconst(e, left, lv, rel ? inttype : e->type);
 }
 
 /*
