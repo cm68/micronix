@@ -266,8 +266,11 @@ cfpm(void)
 		 */
 		if (szkw(cfcur.type)) {
 			unsigned short size = 0;
+			unsigned char uns = 0;
 
 			while (szkw(cfcur.type)) {
+				if (cfcur.type == UNSIGNED)
+					uns = 1;
 				size = kwsz(cfcur.type, size);
 				if (cfstep())
 					return 0;
@@ -284,12 +287,20 @@ cfpm(void)
 			/* the cast's width is the answer's, whatever came in */
 			if (size > 2)
 				cflong = 1;
-			else if (size == 2)
-				cfbin = 1;
-			if (size == 1)
+			else {
+				cflong = 0;
+				if (size == 2)
+					cfbin = 1;
+			}
+			if (size == 1) {
 				v &= 0xff;
-			else if (size == 2)
+				if (!uns && (v & 0x80))
+					v |= ~0xffL;
+			} else if (size == 2) {
 				v &= 0xffff;
+				if (!uns && (v & 0x8000))
+					v |= ~0xffffL;
+			}
 			return v;
 		}
 		v = cfxp(13);
@@ -310,7 +321,12 @@ cfpm(void)
 		if (cfstep())
 			return 0;
 		cfops++;
-		return cunary(op, cfpm());
+		v = cunary(op, cfpm());
+		if (op == BANG) {
+			cflong = 0;
+			cfbin = 1;
+		}
+		return v;
 	case SYM:
 	case SIZEOF_KW:
 		/* in a directive an undefined name is zero, which is
@@ -516,6 +532,16 @@ cfxp(int limit)
 		v = capply(op, v, cfxp(p - 1));
 		cfops++;
 		cfbin = 1;
+		/*
+		 * A relation or a logical operator yields int, however
+		 * long its operands were.  Leaving cflong set emitted
+		 * "1L+2L == 3L" as a long 1, which was wrong as a
+		 * printf argument and put a widened constant in front of
+		 * pass1.
+		 */
+		if (op == EQ || op == NEQ || op == LT || op == GT ||
+		    op == LE || op == GE || op == LAND || op == LOR)
+			cflong = 0;
 	}
 }
 
