@@ -204,6 +204,7 @@ static unsigned char cfbad;
 static unsigned char cflong;
 static unsigned char cfops;
 static unsigned char cfbin;	/* a real binary op folded */
+static unsigned char cfuns;	/* the folded type is unsigned */
 
 static unsigned char cfdir;	/* directive mode: tokens from cur */
 
@@ -232,7 +233,7 @@ static long
 cfpm(void)
 {
 	long v;
-	unsigned char op;
+	unsigned char op, tuns;
 
 	switch (cfcur.type) {
 	case NUMBER:
@@ -244,6 +245,10 @@ cfpm(void)
 		 * suffix: this compiler's lexer knows only 'l'.) */
 		if (cfcur.type == LNUMBER || (v >> 16) != 0)
 			cflong = 1;
+		/* 32768..65535 is unsigned short to pass1, and it
+		 * promotes to unsigned int; below that it promotes to
+		 * signed int.  Above it is long. */
+		cfuns = (v > 32767 && v <= 65535);
 		if (cfstep())
 			return 0;
 		return v;
@@ -292,6 +297,7 @@ cfpm(void)
 				if (size == 2)
 					cfbin = 1;
 			}
+			cfuns = uns;
 			if (size == 1) {
 				v &= 0xff;
 				if (!uns && (v & 0x80))
@@ -321,11 +327,25 @@ cfpm(void)
 		if (cfstep())
 			return 0;
 		cfops++;
-		v = cunary(op, cfpm());
+		v = cfpm();
+		tuns = cfuns;
+		/*
+		 * Minus and complement of an unsigned value are where
+		 * integer promotion and wrap can change the answer.
+		 * Replaying the expression to pass1 is cheaper than
+		 * modelling the promotion here.
+		 */
+		if (tuns && (op == MINUS || op == TWIDDLE)) {
+			cfbad = 1;
+			return 0;
+		}
+		v = cunary(op, v);
 		if (op == BANG) {
 			cflong = 0;
 			cfbin = 1;
-		}
+			cfuns = 0;
+		} else
+			cfuns = tuns;
 		return v;
 	case SYM:
 	case SIZEOF_KW:
@@ -486,6 +506,7 @@ cfsizeof(void)
 	}
 	cfops++;
 	cfbin = 1;	/* an operation: pass1 types its answer int */
+	cfuns = 0;
 	return (long)ans;
 }
 
@@ -494,7 +515,7 @@ cfxp(int limit)
 {
 	long v, m;
 	int p;
-	unsigned char op;
+	unsigned char op, luns, runs, tuns, funs;
 
 	v = cfpm();
 	for (;;) {
@@ -509,6 +530,7 @@ cfxp(int limit)
 			m = cfxp(13);
 			if (cfbad)
 				return 0;
+			tuns = cfuns;
 			if (cfcur.type != COLON) {
 				cfbad = 1;
 				return 0;
@@ -522,14 +544,37 @@ cfxp(int limit)
 				cfxp(12);	/* consume, keep m */
 			else
 				m = cfxp(12);
+			funs = cfuns;
 			v = m;
+			cfuns = tuns || funs;
 			cfops++;
 			continue;
 		}
 		op = cfcur.type;
 		if (cfstep())
 			return 0;
-		v = capply(op, v, cfxp(p - 1));
+		luns = cfuns;
+		m = cfxp(p - 1);
+		if (cfbad)
+			return 0;
+		runs = cfuns;
+		/*
+		 * The folder computes in signed long.  Division,
+		 * remainder, signed right shift and the relations can
+		 * all be changed by an unsigned operand, and the token
+		 * stream cannot carry that type forward.  Replay those
+		 * to pass1, which has the type tree.  Addition,
+		 * subtraction, bitwise and left shift keep the same bit
+		 * pattern and stay folded.
+		 */
+		if ((luns || runs) &&
+		    (op == DIV || op == MOD || op == RSHIFT ||
+		     op == EQ || op == NEQ || op == LT || op == GT ||
+		     op == LE || op == GE)) {
+			cfbad = 1;
+			return 0;
+		}
+		v = capply(op, v, m);
 		cfops++;
 		cfbin = 1;
 		/*
@@ -540,8 +585,11 @@ cfxp(int limit)
 		 * pass1.
 		 */
 		if (op == EQ || op == NEQ || op == LT || op == GT ||
-		    op == LE || op == GE || op == LAND || op == LOR)
+		    op == LE || op == GE || op == LAND || op == LOR) {
 			cflong = 0;
+			cfuns = 0;
+		} else
+			cfuns = luns || runs;
 	}
 }
 
@@ -550,13 +598,14 @@ parseConst(token_t stop)
 {
 	long v;
 	struct token sv;
-	unsigned char svbad, svlong, svops, svbin;
+	unsigned char svbad, svlong, svops, svbin, svuns;
 
 	tokcpy(&sv, &cfcur);
 	svbad = cfbad;
 	svlong = cflong;
 	svops = cfops;
 	svbin = cfbin;
+	svuns = cfuns;
 	cfdir = 1;
 	cfbad = 0;
 	tokcpy(&cfcur, &cur);
@@ -566,6 +615,7 @@ parseConst(token_t stop)
 	cflong = svlong;
 	cfops = svops;
 	cfbin = svbin;
+	cfuns = svuns;
 	tokcpy(&cfcur, &sv);
 	while (cur.type != stop && cur.type != E_O_F)
 		gettoken();
@@ -583,6 +633,7 @@ dofold(struct token *t)
 	cflong = 0;
 	cfops = 0;
 	cfbin = 0;
+	cfuns = 0;
 	incf = 1;
 	tokcpy(&cfcur, t);
 	v = cfxp(cflimit);

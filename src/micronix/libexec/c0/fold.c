@@ -73,7 +73,9 @@ struct expr *
 foldNode(struct expr *e)
 {
     unsigned long lv, rv;
-    int rel = 0, sgn;
+    int rel = 0;
+    int lsz, rsz, luns, runs, cuns;
+    long sl, sr;
     unsigned char op;
     struct expr *left, *right, *result;
 
@@ -357,26 +359,64 @@ foldNode(struct expr *e)
 
     lv = left->v;
     rv = right->v;
-    sgn = !(left->type->flags & TF_UNSIGNED) &&
-          !(right->type->flags & TF_UNSIGNED);
+
+    /*
+     * Integer promotions and the usual arithmetic conversions, as far
+     * as this machine's types go.  A char promotes to int; an
+     * unsigned short promotes to unsigned int because int cannot hold
+     * it; long is wider than both.  Treating an unsigned char as
+     * unsigned is how "(unsigned char)255 > (char)-1" came out false;
+     * treating an unsigned short as signed is how the reverse case
+     * did.
+     */
+    lsz = (left->type && left->type->size > 1) ? left->type->size : 2;
+    rsz = (right->type && right->type->size > 1) ? right->type->size : 2;
+    luns = left->type && left->type->size > 1 &&
+        (left->type->flags & TF_UNSIGNED);
+    runs = right->type && right->type->size > 1 &&
+        (right->type->flags & TF_UNSIGNED);
+    if (lsz == rsz)
+        cuns = luns || runs;
+    else if (lsz > rsz)
+        cuns = luns;
+    else
+        cuns = runs;
 
     switch (op) {
     case PLUS:   lv += rv; break;
     case MINUS:  lv -= rv; break;
     case STAR:   lv *= rv; break;
     case DIV:
-        if (rv == 0)
-            return e;
-        lv = sgn ? (unsigned long)((long)lv / (long)rv) : lv / rv;
-        break;
     case MOD:
-        if (rv == 0)
+        /*
+         * The two operands fit a signed long after promotion: an
+         * unsigned 16-bit value is 0..65535, and a signed one is
+         * -32768..32767.  Both orders are the same as signed long
+         * order in that range, so one division does for both.
+         */
+        if (cuns) {
+            sl = (long)(lv & 0xffff);
+            sr = (long)(rv & 0xffff);
+        } else {
+            sl = (short)lv;
+            sr = (short)rv;
+        }
+        if (sr == 0)
             return e;
-        lv = sgn ? (unsigned long)((long)lv % (long)rv) : lv % rv;
+        if (op == DIV)
+            lv = (unsigned long)(sl / sr);
+        else
+            lv = (unsigned long)(sl % sr);
         break;
     case LSHIFT: lv <<= rv; break;
     case RSHIFT:
-        lv = sgn ? (unsigned long)((long)lv >> rv) : (lv >> rv);
+        if (luns) {
+            lv &= 0xffff;
+            lv >>= rv;
+        } else {
+            sl = (short)lv;
+            lv = (unsigned long)(sl >> rv);
+        }
         break;
     case AND:    lv &= rv; break;
     case OR:     lv |= rv; break;
@@ -386,17 +426,33 @@ foldNode(struct expr *e)
      * reaches pass2 as a comparison of two constants, which matches no
      * rule and emits nothing.  The result is an int, not the type of
      * what was compared, so the type is fixed up below.
-     *
-     * lv and rv are unsigned, so the signed relations need casting
-     * back.  Both operands being signed is what decides it: if either
-     * is unsigned the usual conversions make the comparison unsigned.
      */
-    case EQ:     lv = (lv == rv); rel = 1; break;
-    case NEQ:    lv = (lv != rv); rel = 1; break;
-    case LT:     lv = sgn ? ((long)lv <  (long)rv) : (lv <  rv); rel = 1; break;
-    case GT:     lv = sgn ? ((long)lv >  (long)rv) : (lv >  rv); rel = 1; break;
-    case LE:     lv = sgn ? ((long)lv <= (long)rv) : (lv <= rv); rel = 1; break;
-    case GE:     lv = sgn ? ((long)lv >= (long)rv) : (lv >= rv); rel = 1; break;
+    case EQ:
+    case NEQ:
+    case LT:
+    case GT:
+    case LE:
+    case GE:
+        /*
+         * As with division: after promotion both operands fit a
+         * signed long, and the signed order matches the unsigned
+         * 16-bit order because the unsigned values are non-negative.
+         */
+        if (cuns) {
+            sl = (long)(lv & 0xffff);
+            sr = (long)(rv & 0xffff);
+        } else {
+            sl = (short)lv;
+            sr = (short)rv;
+        }
+        if (op == EQ) lv = (sl == sr);
+        else if (op == NEQ) lv = (sl != sr);
+        else if (op == LT) lv = (sl < sr);
+        else if (op == GT) lv = (sl > sr);
+        else if (op == LE) lv = (sl <= sr);
+        else lv = (sl >= sr);
+        rel = 1;
+        break;
     /*
      * && and || of two constants.  Folding them is worth a branch and
      * two labels, but the reason they are here is that pass2 could not
