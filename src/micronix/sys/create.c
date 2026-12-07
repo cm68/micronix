@@ -31,7 +31,7 @@ extern INT8 iopen();          /* open.c: a descriptor or ERROR */
 INT8 iopen(struct inode *, INT16);
 struct inode * ialloc(INT16);
 struct inode * iname(UINT8 *);
-struct inode * imkfile(INT16, INT16);
+struct inode * imkfile(INT16, INT16, INT16);
 void
 creat(name, mode)
     UINT8 *name;
@@ -45,7 +45,7 @@ creat(name, mode)
      * several globals for use by imkfile.
      */
     if ((ip = iname(name)) == 0) {
-        if ((ip = imkfile(mode & 07777)) == 0)
+        if ((ip = imkfile(mode & 07777, 0, 1)) == 0)
             return;
     } else {
         /*
@@ -83,19 +83,21 @@ mknod(name, mode, dev)
         irelse(ip);
         return;
     }
-    if ((ip = imkfile(mode, dev)) == 0)
+    if ((ip = imkfile(mode, dev, 1)) == 0)
         return;
     irelse(ip);
 }
 
 /*
- * Make a new file on device u.iparent->dev and make an entry
- * in u.iparent. If it is an io file, set inode.addr[0] to dev.
- * A previous call to iname is required to set things up.
+ * Make a new file on device u.iparent->dev.  If link is set, put it
+ * in u.iparent and give it one link; if not, leave it unlinked, with
+ * no link count, for the caller to write first and link afterwards.
+ * If it is an io file, set inode.addr[0] to dev.  A previous call to
+ * iname is required to set things up.
  */
 struct inode *
-imkfile(mode, dev)
-    INT16 mode, dev;
+imkfile(mode, dev, link)
+    INT16 mode, dev, link;
 {
     register struct inode *ip;
 
@@ -109,8 +111,9 @@ imkfile(mode, dev)
     irelse(u.iparent);
     if (ip == 0)
         return 0;
-    ilink(ip->i_inum);
-    ip->i_nlink = 1;
+    ip->i_nlink = link;
+    if (link)
+        ilink(ip->i_inum);
     ip->i_mode |= mode;
     ip->i_uid = u.u_uid;
     ip->i_gid = u.u_gid;
@@ -147,7 +150,7 @@ mkdir(name, mode)
     register struct inode *ip;
     struct inode *parent;
     struct dir d[2];
-    INT16 pnum, e;
+    INT16 pnum;
     UINT16 poff;
 
     if ((ip = iname(name)) != 0) {
@@ -163,11 +166,12 @@ mkdir(name, mode)
     poff = u.offset;
 
     /*
-     * Create the inode and its entry in the parent.  imkfile checks
-     * write permission on the parent and sets the owner, so mkdir is
-     * not restricted to the super-user the way mknod is.
+     * Allocate the inode, unlinked.  imkfile checks write permission on
+     * the parent and sets the owner, so mkdir is not restricted to the
+     * super-user the way mknod is.  The parent entry is written after
+     * the dot entries, so a failed allocation only frees this inode.
      */
-    if ((ip = imkfile(IFDIR | (mode & 0777), 0)) == 0) {
+    if ((ip = imkfile(IFDIR | (mode & 0777), 0, 0)) == 0) {
         parent->count--;
         return;
     }
@@ -181,23 +185,19 @@ mkdir(name, mode)
     u.segflg = KSEG;
     u.offset = 0;
     nwrite(ip, (UINT8 *)d, sizeof(d));
-    if (u.error) {
-        /*
-         * Put the parent entry back and free the inode.  The error
-         * from the failed write is what the caller wants to see.
-         */
-        e = u.error;
-        u.error = 0;
-        u.offset = poff;
-        u.segflg = KSEG;
-        ilink(0);
-        ip->i_nlink = 0;
-        idec(ip);
-        parent->count--;
-        u.error = e;
-        return;
-    }
+    if (u.error)
+        goto fail;
+    /*
+     * The dot entries are written; now put the inode in the parent.
+     * The write above is the one that allocates a block, so this is
+     * metadata in the parent and normally cannot run out of space.
+     */
     ip->i_nlink = 2;            /* the parent entry and "." */
+    u.offset = poff;
+    u.segflg = KSEG;
+    ilink(ip->i_inum);
+    if (u.error)
+        goto fail;
     irelse(ip);
 
     /*
@@ -209,6 +209,16 @@ mkdir(name, mode)
         parent->i_nlink++;
     parent->count--;
     u.error = 0;
+    return;
+
+fail:
+    /*
+     * Nothing links the inode yet, so a failed write only has to free
+     * it.  The error from the write is still in u.error.
+     */
+    ip->i_nlink = 0;
+    idec(ip);
+    parent->count--;
 }
 
 /*

@@ -55,9 +55,10 @@ The calls themselves:
   but the sequence between calls was not, and a signal after the mknod
   left a directory with no dot entries.  Both are one call now, with
   the whole sequence at those priorities.  mkdir writes "." and ".."
-  in one 32-byte write and removes the inode and parent entry again if
-  that write fails; it checks write permission on the parent and is
-  not super-user-only.  rmdir refuses a non-empty directory
+  in one 32-byte write before linking the parent entry, so a failed
+  allocation only frees the unlinked inode; it checks write permission
+  on the parent and is not super-user-only.  rmdir refuses a non-empty
+  directory
   (ENOTEMPTY), the root, the caller's cwd, and a directory the caller
   neither owns nor may remove as super-user.
 - **ioctl** (sys/uio.c `bioctl`, sys/reg.c `r_ioctl`).  Not the

@@ -258,10 +258,10 @@ the library used to build a directory with `mknod` and two links, and
 a signal between the calls could leave a directory with no `.`/`..`;
 the three unlinks of the old `rmdir` had the matching hole.  The new
 calls in `sys/create.c` (with the empty-directory scan in `sys/link.c`)
-write `"."` and `".."` in one 32-byte write, roll the inode and parent
-entry back if that fails, and remove an empty directory's parent entry,
-links and inode in one call.  A non-empty directory answers
-`ENOTEMPTY` (33).
+write `"."` and `".."` in one 32-byte write before linking the parent
+entry, so a failed allocation only frees the unlinked inode, and
+remove an empty directory's parent entry, links and inode in one call.
+A non-empty directory answers `ENOTEMPTY` (33).
 
 The calls that *can* return `EINTR` are the ones that sleep below
 `SIGPRI`: tty and net reads and writes at `PRIUSER` (40), pipes at
