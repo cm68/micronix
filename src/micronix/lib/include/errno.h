@@ -37,6 +37,7 @@
 #define	EROFS	30
 #define	EMLINK	31
 #define	EPIPE	32
+#define	ENOTEMPTY 33
 
 /*
  * vim: tabstop=4 shiftwidth=4 expandtab:

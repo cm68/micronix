@@ -1,0 +1,78 @@
+.he "mkdir (2)                    12/06/26                   mkdir (2)"
+.fo "				    -#-"
+.in 5
+.rm 65
+.bd
+NAME
+.in +5
+.br
+.bd
+mkdir
+- make a directory
+
+
+.in -5
+.bd
+C
+.in +5
+.br
+.bd
+int mkdir(char *pathname, int mode);
+.sp 2
+mkdir(pathname, mode)
+.br
+char *pathname;
+.br
+int mode;
+
+
+.in -5
+.bd
+FUNCTION
+.in +5
+.br
+.bd
+Mkdir
+creates a new directory with the given name and permission bits.
+The type bits of
+.bd
+mode
+are ignored; the call supplies them.
+The new directory contains the entries "." and ".." from the start,
+so it need never be seen half-built.
+The parent directory must be writable.
+
+This call is not restricted to the super-user, unlike
+.bd
+mknod
+with a directory type.
+
+
+.in -5
+.bd
+RETURNS
+.in +5
+.br
+A 0 indicates success, a -1 indicates failure.
+An existing name gives EEXIST and a missing or unwritable parent
+gives ENOENT or EACCES.
+
+
+.in -5
+.bd
+ASSEMBLER
+.in +5
+.br
+.bd
+(mkdir = 49)
+.br
+.bd
+sys; mkdir; name; mode
+
+
+.in -5
+.bd
+RETURNS
+.in +5
+.br
+The carry flag is cleared on success, or set on failure.

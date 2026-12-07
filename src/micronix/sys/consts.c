@@ -16,7 +16,7 @@ struct syscall
     void (*call)(UINT16, UINT16, UINT16); /* address of system call */
 };
 
-extern void indir(), exit(), r_fork(), read(), write(), open(), r_close(), wait(), link(), unlink(), exec(), execve(), chdir(), r_time(), mknod(), chmod(), chown(), brake(), stat(), r_seek(), getpid(), mount(), umount(), setuid(), getuid(), stime(), times(), unimp(), alarm(), fstat(), r_ftruncate(), pause(), badcall(), s_stty(), s_gtty(), r_ioctl(), permission(), nice(), snooze(), sync(), reboot(), kill(), dup(), dup2(), r_pipe(), signal(), jobctl(), select();
+extern void indir(), exit(), r_fork(), read(), write(), open(), r_close(), wait(), link(), unlink(), exec(), execve(), chdir(), r_time(), mknod(), mkdir(), rmdir(), chmod(), chown(), brake(), stat(), r_seek(), getpid(), mount(), umount(), setuid(), getuid(), stime(), times(), unimp(), alarm(), fstat(), r_ftruncate(), pause(), badcall(), s_stty(), s_gtty(), r_ioctl(), permission(), nice(), snooze(), sync(), reboot(), kill(), dup(), dup2(), r_pipe(), signal(), jobctl(), select();
 extern void creat();
 
 /*
@@ -75,8 +75,8 @@ struct syscall syssw[] = {
     4, &r_ftruncate,            /* 46 ftruncate */
     0, &badcall,                /* */
     4, &signal,                 /* 48 */
-    0, &badcall,                /* 49 lock (reserved) */
-    0, &badcall,                /* 50 unlock (reserved) */
+    4, &mkdir,                  /* 49 mkdir(name, mode) */
+    2, &rmdir,                  /* 50 rmdir(name) */
     0, &badcall,                /* 51 */
     0, &badcall,                /* 52 */
     0, &badcall,                /* 53 */

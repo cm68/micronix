@@ -8,8 +8,8 @@ _perror::
 	ex	de,hl		; the message arrives in hl
 
 ;
-;	Range-check errno against etab, which has 33 entries: eunk at
-;	index 0 and errnos 1 through 32.  Anything else prints eunk.
+;	Range-check errno against etab, which has 34 entries: eunk at
+;	index 0 and errnos 1 through 33.  Anything else prints eunk.
 ;
 ;	This read "cp a,32 / jr nc,ercalc", which was wrong twice over.
 ;	asz assembles "cp a,32" as "cp a" - it takes the a for the whole
@@ -23,7 +23,7 @@ _perror::
 	ld	a,(_errno)
 	bit	7,a
 	jr	nz,unkerr	
-	cp	33
+	cp	34
 	jr	c,ercalc
 unkerr:	xor	a
 ercalc:	add	a,a
@@ -71,7 +71,7 @@ etab:	.dw	eunk, eperm, enoent, esrch
 	.dw	enotdir, eisdir, einval, enfile
 	.dw	emfile, enotty, etxtbsy, efbig
 	.dw	enospc, espipe, erofs, emlink
-	.dw	epipe
+	.dw	epipe, enotempty
 
 eunk:	.db	"Unknown error",0
 eperm:	.db	"Not super-user",0
@@ -106,6 +106,7 @@ espipe:	.db	"Illegal seek",0
 erofs:	.db	"Read-only file system",0
 emlink:	.db	"Too many links",0
 epipe:	.db	"Broken pipe",0
+enotempty:.db	"Directory not empty",0
 
 colon:	.db	": ", 0
 newln:	.db	"\n", 0

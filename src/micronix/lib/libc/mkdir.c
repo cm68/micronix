@@ -1,87 +1,14 @@
 /*
- * mkdir is not a system call in micronix.
+ * mkdir is a system call now.
+ *
+ * This file used to create the directory with mknod() and then build
+ * its "." and ".." entries with two link() calls.  Each of those calls
+ * was safe from a signal, but the sequence between them was not: a
+ * signal delivered after the mknod left a directory with no dot
+ * entries, and a disk-full failure on the second link did the same.
+ *
+ * The call itself lives in lib/libunix/mkdir.s, and the kernel does
+ * the whole job with its waits at PRIBIO and PRINOD - at or above
+ * SIGPRI, so abort() cannot unwind it.  The C is kept here only as the
+ * reference for what the call does; it is not in libc's CSRCS.
  */
-
-#include <string.h>
-#include <unistd.h>
-
-/* prototypes for functions defined below */
-int sprintf(char *, char *, int);
-int
-mkdir(fn, mode)
-char *fn;
-int mode;
-{
-	int ret;
-	char namebuf[100];
-	char parent[100];
-	char *p;
-	int i;
-
-	mode &= 0777;
-	mode |= 040000;
-
-	ret = mknod(fn, mode, 0);
-	if (ret != 0)
-		return ret;
-
-	sprintf(namebuf, "%s/.", fn);
-	ret += link(fn, namebuf);
-
-	sprintf(namebuf, "%s/..", fn);
-
-	/*
-	 * The name of the parent has to be cut out of the path, and the
-	 * cut is made on a copy: fn is the caller's string.  Shortening
-	 * it in place is what broke "mkdir -p": the command walks its
-	 * argument a component at a time, and after this call created
-	 * /usr/man the rest of its argument was gone - it asked for
-	 * /usr, was told EEXIST, and stopped.
-	 */
-	if (strlen(fn) >= sizeof(parent))
-		return ret;
-	strcpy(parent, fn);
-	p = parent;
-
-	/*
-	 * p has a few interesting forms:
-	 * /bar/foo		foo/.. -> /bar
-	 * /foo			foo/.. -> /
-	 * foo			foo/.. -> .
-	 * bar/foo		foo/.. -> bar
-	 * foo/			foo/.. -> .
-	 */
-
-	/*
-	 * remove trailing slashes - these are uninteresting
-	 */
-	for (i = strlen(p) - 1; i > 0 && p[i] == '/'; i--)
-		p[i] = '\0';
-
-	/* find the rightmost slash */
-	while ((i > 0) && (p[i] != '/'))
-		i--;
-
-	if (i <= 0) {
-		p = (p[0] == '/') ? "/" : ".";
-	} else {
-		p[i] = '\0';
-	}
-	ret += link(p, namebuf);
-	return ret;
-
-}
-
-#ifdef TESTING
-main(argc, argv)
-int argc;
-char **argv;
-{
-	if (argc != 2) {
-		printf("mkdir name\n");
-		exit (1);
-	}
-	return mkdir(argv[1], 0777);
-}
-#endif
-

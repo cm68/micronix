@@ -109,8 +109,8 @@ static struct syscall syscalls[] = {
     5, "ftruncate", SF_FD | SF_ARG1 | SF_ARG2,	/* 46 */
     1, "bad", 0,			/* 47 */
     5, "signal", SF_ARG1 | SF_ARG2,	/* 48 */
-    3, "lock", SF_FD | SF_ARG1,		/* 49 */
-    1, "unlock", SF_FD,			/* 50 */
+    5, "mkdir", SF_NAME | SF_ARG2,		/* 49 */
+    3, "rmdir", SF_NAME,			/* 50 */
     1, "bad", 0,			/* 51 */
     1, "bad", 0,			/* 52 */
     1, "bad", 0,			/* 53 */

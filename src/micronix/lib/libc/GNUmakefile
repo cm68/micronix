@@ -87,7 +87,7 @@ $(ASSRCS:.s=.o): %.o: %.s
 CSRCS	= rand.c srand1.c mkstemp.c mktemp.c permaloc.c timezone.c ctime.c \
 	 assert.c calloc.c malloc.c memcmp.c memset.c blkcpy.c ctype_.c \
 	 getenv.c pnum.c qsort.c remove.c sprintf.c doprnt.c atol.c sscanf.c \
-	 doscan.c fnum.c atof.c mkdir.c opendir.c system.c getpwent.c \
+	 doscan.c fnum.c atof.c opendir.c system.c getpwent.c \
 	 getgrent.c crypt.c getpass.c gtty.c stty.c
 ASSRCS	= abs.s allsh.s alrsh.s asallsh.s asalrsh.s asar.s strdup.s \
 	 asdiv.s asladd.s asland.s asll.s asllrsh.s aslmul.s aslor.s aslr.s \

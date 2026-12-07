@@ -2813,6 +2813,12 @@ struct dirfd
 #define JOBTTYIN  010
 
 /*
+ * The guest's ENOTEMPTY (include/errno.h) is 33; the host's is 39.
+ * rmdir is the only call that can return it.
+ */
+#define MNIX_ENOTEMPTY 33
+
+/*
  * pids are longer in linux, so we need to manage them too in shared memory.
  *
  * This is a registry, not a counter: linuxpid[] is indexed by the pid
@@ -4624,6 +4630,7 @@ SystemCall()
     char **argvec;
     char **envvec;
     int savemode;
+    int omask;                  /* the host umask around mkdir */
     int hw;                     /* a dropped write: the offset does not move */
     struct syscall *sp;
     char name1[256];
@@ -4789,8 +4796,6 @@ SystemCall()
     case 32:                    /* gtty */
     case 41:                    /* dup */
     case 45:                    /* dup2: first descriptor, not the target */
-    case 49:                    /* lock */
-    case 50:                    /* unlock */
     case 54:                    /* ioctl */
     case 46:                    /* ftruncate */
         gfd = fd;
@@ -6804,6 +6809,46 @@ SystemCall()
         }
         carry_clear();
         break;
+
+    case 49:                   /* mkdir <name> <mode> */
+        if (inmount(fn)) {
+            ret = EPERM;
+            carry_set();
+            break;
+        }
+        filename = fname(fn);
+        omask = umask(0);
+        ret = mkdir(filename, arg2 & 0777);
+        umask(omask);
+        if (ret != 0) {
+            if (verbose & V_ERROR)
+                message("%s: %s\n", strerror(errno), filename);
+            ret = errno;
+            carry_set();
+        } else {
+            ret = 0;
+            carry_clear();
+        }
+        break;
+
+    case 50:                   /* rmdir <name> */
+        if (inmount(fn)) {
+            ret = EPERM;
+            carry_set();
+            break;
+        }
+        filename = fname(fn);
+        if (rmdir(filename) != 0) {
+            if (verbose & V_ERROR)
+                message("%s: %s\n", strerror(errno), filename);
+            ret = (errno == ENOTEMPTY) ? MNIX_ENOTEMPTY : errno;
+            carry_set();
+        } else {
+            ret = 0;
+            carry_clear();
+        }
+        break;
+
     case 54:                    /* ioctl(fd, CDBCMD, &req): run a command block */
         /*
          * The DJ/DMA board's own instructions, run against the raw image.

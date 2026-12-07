@@ -21,7 +21,6 @@ int errcode;
 /* prototypes for functions defined below */
 int dotname(char *);
 int rm(char [], int, int, int, int);
-int rmdir(char *, int);
 main(argc, argv)
     char *argv[];
 {
@@ -104,7 +103,8 @@ rm(arg, fflg, rflg, iflg, level)
                 }
             }
             close(d);
-            errcode += rmdir(arg, iflg);
+            if (rmdir(arg) < 0)
+                errcode++;
             return;
         }
         printf("rm: %s directory\n", arg);
@@ -141,28 +141,6 @@ dotname(s)
         else if (s[1] == '\0')
             return (1);
     return (0);
-}
-
-rmdir(f, iflg)
-    char *f;
-{
-    int status;
-	char namebuf[100];
-	sprintf(namebuf, "%s/..", f);
-	status = 0;
-
-    if (dotname(f))
-        return (0);
-    if (iflg) {
-        printf("%s: ", f);
-        if (!yes())
-            return (0);
-    }
-	status += unlink(namebuf);
-	sprintf(namebuf, "%s/.", f);
-	status += unlink(namebuf);
-	status += unlink(f);
-	return status;
 }
 
 yes()

@@ -39,7 +39,7 @@ TARGET	= libunix.a
 MAN	= Intro.2 access.2 break.2 chdir.2 chmod.2 chown.2 \
 	close.2 creat.2 dup.2 dup2.2 exec.2 execve.2 exit.2 fork.2 \
 	fstat.2 ftruncate.2 getpid.2 getuid.2 indir.2 ioctl.2 jobctl.2 kill.2 link.2 \
-	mknod.2 mount.2 nice.2 open.2 pipe.2 read.2 seek.2 select.2 \
+	mkdir.2 mknod.2 mount.2 nice.2 open.2 pipe.2 read.2 rmdir.2 seek.2 select.2 \
 	setuid.2 signal.2 sleep.2 stat.2 stime.2 sync.2 \
 	time.2 times.2 umount.2 unlink.2 wait.2 write.2
 MANDIR	= /usr/man/man2
@@ -51,7 +51,7 @@ MANDIR	= /usr/man/man2
 AOBJS1	= access.o alarm.o _break.o chdir.o chmod.o chown.o \
 	close.o creat.o dup.o dup2.o errno.o exec.o execve.o execv.o \
 	exit.o _exit.o fork.o fstat.o getpid.o getuid.o jobctl.o \
-	kill.o link.o mknod.o mount.o nice.o
+	kill.o link.o mkdir.o mknod.o mount.o nice.o rmdir.o
 
 AOBJS2	= sysopen.o pause.o perror.o pipe.o read.o reboot.o seekraw.o select.o \
 	setuid.o _signal.o sleep.o stat.o stime.o sbrk.o \
@@ -159,12 +159,14 @@ verify: $(TARGET) $(CRT0)
 	cmp jobctl.2 $(MANDIR)/jobctl.2
 	cmp kill.2 $(MANDIR)/kill.2
 	cmp link.2 $(MANDIR)/link.2
+	cmp mkdir.2 $(MANDIR)/mkdir.2
 	cmp mknod.2 $(MANDIR)/mknod.2
 	cmp mount.2 $(MANDIR)/mount.2
 	cmp nice.2 $(MANDIR)/nice.2
 	cmp open.2 $(MANDIR)/open.2
 	cmp pipe.2 $(MANDIR)/pipe.2
 	cmp read.2 $(MANDIR)/read.2
+	cmp rmdir.2 $(MANDIR)/rmdir.2
 	cmp seek.2 $(MANDIR)/seek.2
 	cmp select.2 $(MANDIR)/select.2
 	cmp setuid.2 $(MANDIR)/setuid.2

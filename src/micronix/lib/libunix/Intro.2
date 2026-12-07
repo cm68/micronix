@@ -686,3 +686,13 @@ The program attempted to make a 256th link to a file.
 The program wrote on a pipe that had no reader.
 Ordinarily this generates a fatal signal; the error is
 returned if the signal is caught or ignored.
+
+.ti -5
+.nf
+.bd
+33	ENOTEMPTY	Directory not empty
+.fi
+A directory was given to
+.bd
+rmdir
+while it still had entries other than "." and "..".

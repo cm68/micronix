@@ -1,0 +1,70 @@
+.he "rmdir (2)                    12/06/26                   rmdir (2)"
+.fo "				    -#-"
+.in 5
+.rm 65
+.bd
+NAME
+.in +5
+.br
+.bd
+rmdir
+- remove a directory
+
+
+.in -5
+.bd
+C
+.in +5
+.br
+.bd
+int rmdir(char *pathname);
+.sp 2
+rmdir(pathname)
+.br
+char *pathname;
+
+
+.in -5
+.bd
+FUNCTION
+.in +5
+.br
+.bd
+Rmdir
+removes an empty directory.
+The directory must have no entries other than "." and "..", it must
+not be the root or the caller's current directory, and its parent
+must be writable.
+The caller must own the directory or be the super-user.
+
+The parent entry, the directory's own "." link and the parent's
+".." link all go in this call.
+
+
+.in -5
+.bd
+RETURNS
+.in +5
+.br
+A 0 indicates success, a -1 indicates failure.
+A non-empty directory gives ENOTEMPTY.
+
+
+.in -5
+.bd
+ASSEMBLER
+.in +5
+.br
+.bd
+(rmdir = 50)
+.br
+.bd
+sys; rmdir; name
+
+
+.in -5
+.bd
+RETURNS
+.in +5
+.br
+The carry flag is cleared on success, or set on failure.

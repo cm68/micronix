@@ -95,7 +95,11 @@ char *n;
                     if (!nflag) {
                         e = mkdir(n, 0777);
                     }
-                    if (e) return e;
+                    if (e) {
+                        fprintf(stderr, "mkdir: ");
+                        perror(n);
+                        return e;
+                    }
                 }
             }
             n[i] = '/';
@@ -152,7 +156,11 @@ char **argv;
             fprintf(stderr, "mkdir %s\n", a);
         }
         if (!nflag) {
-            mkdir(a, 0777);
+            if (mkdir(a, 0777) < 0) {
+                fprintf(stderr, "mkdir: ");
+                perror(a);
+                exit(1);
+            }
         }
 	}
 	exit(0);
