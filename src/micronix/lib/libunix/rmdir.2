@@ -89,7 +89,8 @@ available through unlink(2), and is the sequence
 It requires the super-user (the old binaries were setuid-root), and
 it is fragile: a signal between the calls leaves the directory without
 "..".  Existing binaries that use it still work as super-user; new
-code should use rmdir.
+code should use rmdir.  The rmdir(1) command uses this sequence when
+it runs on Micronix 1.
 
 .sp 2
 .in -5

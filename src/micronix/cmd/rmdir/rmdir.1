@@ -28,6 +28,10 @@ root or the caller's current directory, its parent must be writable,
 and the caller must own it or be the super-user.  The parent entry
 and the directory's "." and ".." links all go in the one call, so a
 signal cannot leave it half removed.
+.sp
+On Micronix 1, where rmdir(2) does not exist, the command falls back
+to the old unlink sequence.  That sequence needs the super-user, so
+the binary must be setuid-root or run as root there.
 .sp 2
 .in -5
 .bd

@@ -97,7 +97,8 @@ available through mknod(2), link(2) and unlink(2), and is the sequence
 It requires the super-user (the old binaries were setuid-root), and
 it is fragile: a signal between the calls leaves a directory with no
 "." or "..".  Existing binaries that use it still work as super-user;
-new code should use mkdir.
+new code should use mkdir.  The mkdir(1) command uses this sequence
+when it runs on Micronix 1.
 
 .sp 2
 .in -5

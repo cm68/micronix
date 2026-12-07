@@ -13,9 +13,87 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
 #include <unistd.h>
 
+#ifndef SIGSYS
+#define SIGSYS 12		/* the 1.x badcall signal, and 2.x's */
+#endif
+
 extern int errno;
+
+/*
+ * Micronix 1 compatibility.  The 2.x kernel has mkdir(2); the 1.x
+ * kernel answers syscall 49 with badcall (EINVAL plus SIGSYS).  Catch
+ * that once and use the old mknod/link sequence for the rest of the
+ * run.  On 1.x the binary has to be setuid-root or run as root,
+ * because the sequence needs the super-user.
+ */
+static int mcnix1;
+static int mcprobed;
+
+void
+msigsys(sig)
+    int sig;
+{
+    mcnix1 = 1;
+}
+
+/*
+ * The old library's sequence: make the inode, then link "." and the
+ * parent's ".." into it.  A signal can land between the calls, which
+ * is why 2.x does the whole job in one call.
+ */
+int
+mold(dir, mode)
+    char *dir;
+    int mode;
+{
+    char namebuf[100];
+    char parent[100];
+    char *p;
+    int i, ret;
+
+    mode &= 0777;
+    mode |= S_IFDIR;
+    if (mknod(dir, mode, 0) < 0)
+        return -1;
+    sprintf(namebuf, "%s/.", dir);
+    if ((ret = link(dir, namebuf)) < 0)
+        return ret;
+    if (strlen(dir) >= sizeof(parent))
+        return -1;
+    strcpy(parent, dir);
+    p = parent;
+    for (i = strlen(p) - 1; i > 0 && p[i] == '/'; i--)
+        p[i] = 0;
+    while (i > 0 && p[i] != '/')
+        i--;
+    if (i <= 0)
+        p = (p[0] == '/') ? "/" : ".";
+    else
+        p[i] = 0;
+    sprintf(namebuf, "%s/..", dir);
+    return link(p, namebuf);
+}
+
+int
+mkmkdir(dir, mode)
+    char *dir;
+    int mode;
+{
+    if (!mcprobed) {
+        signal(SIGSYS, msigsys);
+        mcprobed = 1;
+    }
+    if (!mcnix1) {
+        if (mkdir(dir, mode) == 0)
+            return 0;
+        if (!mcnix1)
+            return -1;
+    }
+    return mold(dir, mode);
+}
 
 /* truth values, so bytes */
 char pflag;
@@ -93,7 +171,7 @@ char *n;
                     }
                     e = 0;
                     if (!nflag) {
-                        e = mkdir(n, 0777);
+                        e = mkmkdir(n, 0777);
                     }
                     if (e) {
                         fprintf(stderr, "mkdir: ");
@@ -156,7 +234,7 @@ char **argv;
             fprintf(stderr, "mkdir %s\n", a);
         }
         if (!nflag) {
-            if (mkdir(a, 0777) < 0) {
+            if (mkmkdir(a, 0777) < 0) {
                 fprintf(stderr, "mkdir: ");
                 perror(a);
                 exit(1);

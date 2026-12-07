@@ -31,6 +31,10 @@ between the steps and leave a directory without them.
 .sp
 The parent directory must be writable.  Unlike mknod, mkdir is not
 restricted to the super-user.
+.sp
+On Micronix 1, where mkdir(2) does not exist, the command falls back
+to the old mknod/link sequence.  That sequence needs the super-user,
+so the binary must be setuid-root or run as root there.
 .sp 2
 .in -5
 .bd
