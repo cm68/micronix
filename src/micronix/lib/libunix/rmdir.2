@@ -68,3 +68,33 @@ RETURNS
 .in +5
 .br
 The carry flag is cleared on success, or set on failure.
+
+.sp 2
+.in -5
+.bd
+COMPATIBILITY
+.in +5
+.br
+.bd
+Rmdir
+is a new call in Micronix 2.  The Micronix 1 approach is still
+available through unlink(2), and is the sequence
+.nf
+.sp
+     unlink("name/..")
+     unlink("name/.")
+     unlink(name)
+.fi
+.sp
+It requires the super-user (the old binaries were setuid-root), and
+it is fragile: a signal between the calls leaves the directory without
+"..".  Existing binaries that use it still work as super-user; new
+code should use rmdir.
+
+.sp 2
+.in -5
+.bd
+SEE ALSO
+.in +5
+.br
+mkdir (2), unlink (2), mkdir (1), rmdir (1)
