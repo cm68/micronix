@@ -10,7 +10,6 @@
 #include <sys/stat.h>
 #include <sys/inode.h>
 #include <sys/proc.h>
-#include <sys/buf.h>
 #include <errno.h>
 extern UINT8 super(void);
 extern void irelse(struct inode *);
@@ -20,12 +19,7 @@ extern void ilink(INT16);
 extern void idec(struct inode *);
 extern void zero(char *, int);
 extern UINT8 access(struct inode *, INT16);
-extern UINT8 direqu(UINT8 *, UINT8 *);
-extern UINT16 imap(struct inode *, UINT16, UINT16 *, UINT8);
 extern INT16 nwrite(struct inode *, UINT8 *, UINT16);
-extern struct inode *iget(INT16, INT16);
-extern struct buf *bread(UINT16, UINT16);
-extern void brelse(struct buf *);
 
 extern INT8 iopen();          /* open.c: a descriptor or ERROR */
 
@@ -139,48 +133,8 @@ imkfile(mode, dev)
  * sequence at those priorities.
  */
 
-/* prototypes for functions defined below */
-INT16 dirempty(struct inode *);
-
-/*
- * Is a directory empty - no entries except "." and ".."?
- * The buffer window is held only while an entry is looked at, as in
- * dlook().
- */
-INT16
-dirempty(ip)
-    struct inode *ip;
-{
-    register struct buf *b;
-    register struct dir *d;
-    UINT16 nblks, tail, log, nents, phys, dummy;
-    UINT16 i;
-
-    nblks = (ip->size >> 9);
-    tail = ip->size & 511;
-    if (tail)
-        nblks++;
-    for (log = 0; log < nblks; log++) {
-        if ((phys = imap(ip, log, &dummy, IREAD)) == 0)
-            continue;
-        if ((b = bread(phys, ip->i_dev)) == 0)
-            continue;
-        d = (struct dir *)bhold(b);
-        nents = ((tail && log == nblks - 1) ? tail : 512) >> 4;
-        for (i = 0; i < nents; i++, d++) {
-            if (d->inum == 0)
-                continue;
-            if (direqu(d->name, ".") || direqu(d->name, ".."))
-                continue;
-            brel();
-            brelse(b);
-            return (0);
-        }
-        brel();
-        brelse(b);
-    }
-    return (1);
-}
+/* link.c: the directory-entry scan lives with the window code */
+extern INT16 dirempty(struct inode *);
 
 /*
  * Mkdir system call.
@@ -191,9 +145,9 @@ mkdir(name, mode)
     INT16 mode;
 {
     register struct inode *ip;
-    struct inode *pip, *parent;
-    struct dir d;
-    INT16 pnum, pdev, e;
+    struct inode *parent;
+    struct dir d[2];
+    INT16 pnum, e;
     UINT16 poff;
 
     if ((ip = iname(name)) != 0) {
@@ -203,17 +157,9 @@ mkdir(name, mode)
     }
     if (u.error != ENOENT)
         return;
-    if (u.dir.name[0] == '.' &&
-        (u.dir.name[1] == 0 ||
-         (u.dir.name[1] == '.' && u.dir.name[2] == 0))) {
-        u.error = EEXIST;
-        return;
-    }
-    pip = u.iparent;
-    parent = pip;
+    parent = u.iparent;
     parent->count++;            /* keep the parent across the writes */
-    pnum = pip->i_inum;
-    pdev = pip->i_dev;
+    pnum = parent->i_inum;
     poff = u.offset;
 
     /*
@@ -226,18 +172,15 @@ mkdir(name, mode)
         return;
     }
 
-    zero(&d, sizeof(d));
-    d.inum = ip->i_inum;
-    d.name[0] = '.';
+    zero(d, sizeof(d));
+    d[0].inum = ip->i_inum;
+    d[0].name[0] = '.';
+    d[1].inum = pnum;
+    d[1].name[0] = '.';
+    d[1].name[1] = '.';
     u.segflg = KSEG;
     u.offset = 0;
-    nwrite(ip, (UINT8 *)&d, sizeof(d));
-    if (!u.error) {
-        d.inum = pnum;
-        d.name[1] = '.';
-        u.offset = sizeof(d);
-        nwrite(ip, (UINT8 *)&d, sizeof(d));
-    }
+    nwrite(ip, (UINT8 *)d, sizeof(d));
     if (u.error) {
         /*
          * Put the parent entry back and free the inode.  The error
@@ -255,17 +198,15 @@ mkdir(name, mode)
         return;
     }
     ip->i_nlink = 2;            /* the parent entry and "." */
-    ip->i_flags |= IMOD;
     irelse(ip);
 
     /*
-     * ".." is a link from the parent, so the parent gains one.
+     * ".." is a link from the parent, so the parent gains one.  It is
+     * still pinned, and nothing sleeps between the release above and
+     * here.
      */
-    if ((pip = iget(pnum, pdev)) != 0) {
-        pip->i_nlink++;
-        pip->i_flags |= IMOD;
-        irelse(pip);
-    }
+    if (parent->i_nlink < 255)
+        parent->i_nlink++;
     parent->count--;
     u.error = 0;
 }
@@ -280,7 +221,6 @@ rmdir(name)
 {
     register struct inode *ip;
     struct inode *pip;
-    INT16 pnum, pdev;
 
     if ((ip = iname(name)) == 0)
         return;
@@ -323,8 +263,6 @@ rmdir(name)
         irelse(ip);
         return;
     }
-    pnum = pip->i_inum;
-    pdev = pip->i_dev;
     u.segflg = KSEG;
     ilink(0);
     if (u.error) {
@@ -334,11 +272,8 @@ rmdir(name)
     }
     ip->i_nlink = 0;            /* the parent entry and "." are gone */
     idec(ip);
-    ilock(pip);
     if (pip->i_nlink > 0)
         pip->i_nlink--;
-    pip->i_flags |= IMOD;
-    irelse(pip);
     pip->count--;
     u.error = 0;
 }

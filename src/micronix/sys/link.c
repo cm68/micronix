@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <sys/inode.h>
 #include <sys/proc.h>
+#include <sys/buf.h>
 #include <errno.h>
 extern UINT8 super(void);
 extern void irelse(struct inode *);
@@ -18,6 +19,9 @@ extern void ilink(INT16);
 extern void ilock(struct inode *);
 extern void idec(struct inode *);
 extern UINT8 access(struct inode *, INT16);
+extern UINT16 imap(struct inode *, UINT16, UINT16 *, UINT8);
+extern struct buf *bread(UINT16, UINT16);
+extern void brelse(struct buf *);
 
 /*
  * Link system call
@@ -96,6 +100,48 @@ ilink(inum)
     ilock(u.iparent);
     nwrite(u.iparent, &u.dir, 16);
     irelse(u.iparent);
+}
+
+/*
+ * Is a directory empty - no entries except "." and ".."?
+ * The buffer window is held only while an entry is looked at, as in
+ * dlook().
+ */
+INT16
+dirempty(ip)
+    struct inode *ip;
+{
+    register struct buf *b;
+    register struct dir *d;
+    UINT16 nblks, tail, log, nents, phys, dummy;
+    UINT16 i;
+
+    nblks = (ip->size >> 9);
+    tail = ip->size & 511;
+    if (tail)
+        nblks++;
+    for (log = 0; log < nblks; log++) {
+        if ((phys = imap(ip, log, &dummy, IREAD)) == 0)
+            continue;
+        if ((b = bread(phys, ip->i_dev)) == 0)
+            continue;
+        d = (struct dir *)bhold(b);
+        nents = ((tail && log == nblks - 1) ? tail : 512) >> 4;
+        for (i = 0; i < nents; i++, d++) {
+            if (d->inum == 0)
+                continue;
+            if (d->name[0] == '.' &&
+                (d->name[1] == 0 ||
+                 (d->name[1] == '.' && d->name[2] == 0)))
+                continue;
+            brel();
+            brelse(b);
+            return (0);
+        }
+        brel();
+        brelse(b);
+    }
+    return (1);
 }
 
 /*
