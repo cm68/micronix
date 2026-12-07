@@ -232,6 +232,44 @@ pages with `segcopy()`.  The child is loaded but not current; its slot
 is allocated at its first switch.  So a process may outnumber the
 tasks, and the map RAM is never the only copy of anything.
 
+## System calls and slow-call signals
+
+A user call enters through `rst 8`; the word after it names a small
+descriptor, and `system()` copies the argument words out of it and
+`docall()` runs the entry in `syssw` (`sys/consts.c`, in the u page).
+`r_system()` turns `u.error` into the carry and HL that the library
+stubs test.  The same table is mirrored where a reader needs the names:
+`lib/mnix_sys.c`, `cmd/strace` and `cmd/nm`, and the user-mode
+simulator implements the calls a second time in `src/usersim`.
+
+A signal is delivered on the way back to user mode, in `trap()`, and
+from `abort()` after a sleep.  Whether it **aborts** a call is decided
+by priority, not by the call itself.  `sleep()` records the waiter's
+priority; below `SIGPRI` (80), `sig()` takes the signal and `abort()`
+returns `EINTR` through the frame saved in `docall()`.  At or above
+`SIGPRI`, `send()` does not even wake the sleeper, so the signal waits
+until the call returns.
+
+That is what makes the file-system calls atomic against signals.
+`mknod`, `link`, `unlink` and the block I/O below them sleep at
+`PRIBIO` (90) or `PRINOD` (80), so a signal never unwinds one of them
+half-done.  `mkdir` and `rmdir` are one syscall for the same reason:
+the library used to build a directory with `mknod` and two links, and
+a signal between the calls could leave a directory with no `.`/`..`;
+the three unlinks of the old `rmdir` had the matching hole.  The new
+calls in `sys/create.c` (with the empty-directory scan in `sys/link.c`)
+write `"."` and `".."` in one 32-byte write, roll the inode and parent
+entry back if that fails, and remove an empty directory's parent entry,
+links and inode in one call.  A non-empty directory answers
+`ENOTEMPTY` (33).
+
+The calls that *can* return `EINTR` are the ones that sleep below
+`SIGPRI`: tty and net reads and writes at `PRIUSER` (40), pipes at
+`PRIPIPE` (70), pty and carrier waits at `PRITTI` (60), `wait` at
+`PRIWAIT` (55), and `sleep`, `pause` and `select` at `PRIUSER`.  Disk,
+inode and memory waits are at or above `SIGPRI` and finish before the
+signal is delivered.
+
 ## Driver overlays
 
 ### The build

@@ -1,4 +1,4 @@
-.he "rmdir (1)                    9/19/26                     rmdir (1)"
+.he "rmdir (1)                   12/06/26                     rmdir (1)"
 .fo "                               -#-"
 .in 5
 .rm 65
@@ -23,17 +23,15 @@ rmdir directory ...
 DESCRIPTION
 .in +5
 .br
-Rmdir removes each named directory, which must be empty.  The entry is
-removed from its parent, then the two entries every directory carries -
-"." pointing at itself and ".." at the parent - are unlinked, so the
-directory's inode is freed.
-.sp
-Micronix has no rmdir system call.  The directory is removed the way
-rm -d removes one, and - as with rm -d - only the super-user can do it.
+Rmdir uses rmdir(2).  The directory must be empty, must not be the
+root or the caller's current directory, its parent must be writable,
+and the caller must own it or be the super-user.  The parent entry
+and the directory's "." and ".." links all go in the one call, so a
+signal cannot leave it half removed.
 .sp 2
 .in -5
 .bd
 SEE ALSO
 .in +5
 .br
-mkdir (1), rm (1)
+rmdir (2), mkdir (1), rm (1)

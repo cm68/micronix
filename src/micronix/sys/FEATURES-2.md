@@ -17,22 +17,25 @@ carry the change.
 ## Added system calls
 
 The 1.61 kernel's `syssw` table has **49 entries** (0 through 48) and
-`ncalls = 49`.  This tree's table has **57** (0 through 56).  Eight
-slots are new (49-56): three are implemented and five are reserved.
+`ncalls = 49`.  This tree's table has **59** (0 through 58).  Ten
+slots are new (49-58), seven of them implemented; 51-53 are padding.
 Two old slots (45 and 46) also change from `badcall` to real calls,
-making five implemented additions in all:
+making nine implemented additions in all:
 
 | # | 1.61 | 2.x | what it does |
 |---|---|---|---|
 | 45 | badcall | `dup2(fd, fd2)` | duplicate onto a chosen descriptor, closing the target first; `dup2(fd, fd)` is a successful no-op |
 | 46 | badcall | `ftruncate(fd, length)` | truncate an open file to a 32-bit length |
+| 49 | badcall | `mkdir(path, mode)` | create a directory and its dot entries in one call |
+| 50 | badcall | `rmdir(path)` | remove an empty directory |
 | 54 | - | `ioctl(fd, cmd, arg)` | pass a raw command block to a block device's driver |
 | 55 | - | `reboot(howto)` | flush inodes and dirty buffers until the cache is clean, then halt |
 | 56 | - | `execve(name, argv, envp)` | exec with an environment |
+| 57 | - | `jobctl(pid, op)` | stop, continue, and gate a job's terminal input |
+| 58 | - | `select(mask)` | wait until one of a set of descriptors is readable |
 
-The other five new slots are reserved: 49 and 50 are the lock/unlock
-pair that a later 1.6 change described but the 1.61 image never
-carried, and 51-53 are padding.  All five are `badcall` here -
+Slots 51-53 remain `badcall`.  The lock/unlock pair that a later 1.6
+change described and the 1.61 image never carried is not implemented;
 `lock.c` is not in the kernel.
 
 The calls themselves:
@@ -45,6 +48,18 @@ The calls themselves:
   is 32 bits and arrives as two words, because the v6 register
   convention has only one.  It is what lets a program shorten a file
   in place instead of copying it.
+- **mkdir/rmdir** (sys/create.c, the directory scan in sys/link.c).
+  The old library built a directory with mknod and two link calls,
+  and removed it with three unlinks.  Each call was safe from a
+  signal - its disk waits are PRIBIO or PRINOD, at or above SIGPRI -
+  but the sequence between calls was not, and a signal after the mknod
+  left a directory with no dot entries.  Both are one call now, with
+  the whole sequence at those priorities.  mkdir writes "." and ".."
+  in one 32-byte write and removes the inode and parent entry again if
+  that write fails; it checks write permission on the parent and is
+  not super-user-only.  rmdir refuses a non-empty directory
+  (ENOTEMPTY), the root, the caller's cwd, and a directory the caller
+  neither owns nor may remove as super-user.
 - **ioctl** (sys/uio.c `bioctl`, sys/reg.c `r_ioctl`).  Not the
   terminal one: `stty` and `gtty` still do that.  `ioctl` carries a
   command block (`struct cdb`, `CDBCMD`) to a block driver - a SCSI
@@ -65,6 +80,13 @@ The calls themselves:
 - **execve** (sys/exec.c).  The 1.6 `exec` passed only argv;
   `execve` adds envp and builds both strings onto the new image's
   stack.  This is what lets the Bourne shell carry an environment.
+- **jobctl** (sys/job.c).  Two state bits per process slot: stop and
+  continue, and close or reopen the job's terminal input.  The caller
+  names one pid, as kill does, and must own it or be super-user.
+- **select** (sys/select.c).  Sleep until one of the descriptors in a
+  16-bit set is readable, and answer the subset.  tty and net
+  descriptors are selectable; there is no timeout and no write set.  A
+  caught signal returns `EINTR`, because the wait is at PRIUSER.
 
 The other entries are the 1.6 calls under their old numbers: `sleep`
 is called `snooze` here and `permission` is the same call as access.

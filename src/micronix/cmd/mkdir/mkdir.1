@@ -1,4 +1,4 @@
-.he "mkdir (1)                    8/12/26                    mkdir (1)"
+.he "mkdir (1)                   12/06/26                    mkdir (1)"
 .fo "                               -#-"
 .in 5
 .rm 65
@@ -25,13 +25,12 @@ DESCRIPTION
 .br
 Mkdir makes each named directory.
 .sp
-Micronix has no mkdir system call.  The directory is made the way v7
-made it: the entry is created, and the two entries every directory
-must have - "." pointing at itself and ".." at its parent - are linked
-in afterwards.  A directory that exists but has no "." in it was
-interrupted between those steps.
+Mkdir uses mkdir(2): the directory is created and its "." and ".."
+entries are written in one system call, so a signal cannot land
+between the steps and leave a directory without them.
 .sp
-The parent directory must be writable.
+The parent directory must be writable.  Unlike mknod, mkdir is not
+restricted to the super-user.
 .sp 2
 .in -5
 .bd
@@ -58,4 +57,4 @@ OPTIONS
 SEE ALSO
 .in +5
 .br
-rm (1), ls (1)
+mkdir (2), rmdir (1), rm (1), ls (1)
