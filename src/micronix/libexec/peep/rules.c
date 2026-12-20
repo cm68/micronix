@@ -1476,10 +1476,10 @@ r_bitset(void)
 	if (!deadfall(R_A | R_F, 3))
 		return 0;
 
+	saved += (strncmp(op0, "(hl", 3) == 0) ? 2 : 4;
 	sprintf(buf, "\t%s %d,%s\n", set ? "set" : "res", k, op0);
 	replace(3, buf);
 	n_bitset++;
-	saved += (strncmp(op0, "(hl", 3) == 0) ? 2 : 4;
 	return 1;
 }
 

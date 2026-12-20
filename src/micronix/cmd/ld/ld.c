@@ -436,7 +436,7 @@ unsigned n;
      * Z80 addresses any byte, so the native build takes n as asked.
      */
 #ifndef CCC
-    n = (n + 1) & ~1;
+    n = (n + sizeof(char *) - 1) & ~(sizeof(char *) - 1);
 #endif
 
     if (n > permleft) {

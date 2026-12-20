@@ -5589,8 +5589,8 @@ SystemCall()
          * directory, and we need to ignore these system calls
          */
         i = strlen(fn2);
-        if ((strcmp(&fn2[i - 3], "/..") == 0) ||
-            (strcmp(&fn2[i - 2], "/.") == 0)) {
+        if ((i >= 3 && strcmp(&fn2[i - 3], "/..") == 0) ||
+            (i >= 2 && strcmp(&fn2[i - 2], "/.") == 0)) {
             carry_clear();
             ret = 0;
             break;
@@ -5617,8 +5617,8 @@ SystemCall()
          * special case code when doing a rmdir
          */
         i = strlen(fn);
-        if ((strcmp(&fn[i - 3], "/..") == 0) ||
-            (strcmp(&fn[i - 2], "/.") == 0)) {
+        if ((i >= 3 && strcmp(&fn[i - 3], "/..") == 0) ||
+            (i >= 2 && strcmp(&fn[i - 2], "/.") == 0)) {
             carry_clear();
             ret = 0;
             break;

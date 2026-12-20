@@ -234,6 +234,16 @@ char **argv;
             fprintf(stderr, "mkdir %s\n", a);
         }
         if (!nflag) {
+            struct stat sb;
+
+            if (pflag && stat(a, &sb) == 0) {
+                if ((sb.st_mode & S_IFMT) == S_IFDIR)
+                    continue;
+                errno = EEXIST;
+                fprintf(stderr, "mkdir: ");
+                perror(a);
+                exit(1);
+            }
             if (mkmkdir(a, 0777) < 0) {
                 fprintf(stderr, "mkdir: ");
                 perror(a);

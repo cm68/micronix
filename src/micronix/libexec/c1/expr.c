@@ -34,6 +34,9 @@ extern char *sbrk(int);
 static char *arena_base;	/* first byte of the arena */
 static char *arena_cur;		/* next free byte (the bump pointer) */
 static char *arena_top;		/* one past the last byte sbrk granted */
+#ifndef CCC
+static char *arena_first_top;	/* end of the first host malloc chunk */
+#endif
 static Expr *freelist;		/* freed nodes, reused within the function */
 
 #define	ARENA_CHUNK	256
@@ -87,6 +90,9 @@ arena_alloc(unsigned int n)
 			arena_base = arena_more(need);
 			arena_cur = arena_base;
 			arena_top = arena_base + need;
+#ifndef CCC
+			arena_first_top = arena_top;
+#endif
 		} else {
 			unsigned int need = (arena_cur + n) - arena_top;
 			char *nb;
@@ -111,8 +117,17 @@ arena_alloc(unsigned int n)
 void
 arena_reset(void)
 {
-	if (arena_base)
+	if (arena_base) {
 		arena_cur = arena_base;
+#ifndef CCC
+		/*
+		 * Host chunks are separate malloc blocks; rewind to the end
+		 * of the first one, not the end of a later chunk.  On the
+		 * Z80, sbrk chunks are contiguous and reuse the whole break.
+		 */
+		arena_top = arena_first_top;
+#endif
+	}
 	freelist = 0;
 }
 

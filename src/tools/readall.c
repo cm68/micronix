@@ -63,6 +63,8 @@ dive(struct dsknod *container, char *name)
     entries = filesize(container) / sizeof(struct dir);
 
     for (i = 0; i < entries; i++) {
+        if (dirp[i].ino == 0)
+            continue;
         ip = iget(fs, dirp[i].ino);
         if (!(ip->d_mode & IALLOC))
             continue;
