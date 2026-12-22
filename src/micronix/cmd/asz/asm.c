@@ -256,9 +256,20 @@ struct rhead {
 struct relrec {
     struct rhead *tab;
     unsigned short addr;
+#ifdef CCC
     struct symbol *sym;
+#else
+    long symid;                 /* index into relsyms; pointers do not
+                                 * survive fwrite/fread under Fil-C */
+#endif
     unsigned char hilo;
 };
+
+#ifndef CCC
+static struct symbol **relsyms;
+static long nrelsyms;
+static long relsymcap;
+#endif
 
 extern FILE *relfp;             /* the scratch file, opened in asz.c */
 long nrel;                      /* records written to it */
@@ -1298,6 +1309,9 @@ struct rhead *rh;
     rh->tail = 0;
     rh->head = 0;
     nrel = 0;
+#ifndef CCC
+    nrelsyms = 0;
+#endif
     if (relfp)
         fseek(relfp, 0L, SEEK_SET);
 }
@@ -1379,8 +1393,21 @@ unsigned char hilo;
 
         rr.tab = tab;
         rr.addr = addr;
-        rr.sym = sym;
         rr.hilo = hilo;
+#ifdef CCC
+        rr.sym = sym;
+#else
+        if (nrelsyms == relsymcap) {
+            long ncap = relsymcap ? relsymcap * 2 : 256;
+            struct symbol **np = realloc(relsyms, ncap * sizeof(*np));
+            if (!np)
+                gripe("out of memory");
+            relsyms = np;
+            relsymcap = ncap;
+        }
+        rr.symid = nrelsyms;
+        relsyms[nrelsyms++] = sym;
+#endif
         if (fwrite((char *)&rr, sizeof(rr), 1, relfp) != 1)
             gripe("cannot write relocation scratch");
         nrel++;
@@ -1679,6 +1706,7 @@ unsigned short base;
 	long i;
 	struct relrec rr;
 	struct relrec *r = &rr;
+	struct symbol *sym;
 
 	fseek(relfp, 0L, SEEK_SET);
 	for (i = 0; i < nrel; i++) {
@@ -1686,12 +1714,19 @@ unsigned short base;
 			gripe("cannot read relocation scratch");
 		if (rr.tab != tab)
 			continue;
-		seg = r->sym->seg;
+#ifdef CCC
+		sym = r->sym;
+#else
+		if (r->symid < 0 || r->symid >= nrelsyms)
+			gripe("bad relocation symbol");
+		sym = relsyms[r->symid];
+#endif
+		seg = sym->seg;
 		size = (r->hilo == RELOC_WORD) ? 2 : 1;
 #ifdef DEBUG
 		if (verbose > 3) {
 			printf("reloc: base: %x addr: %x seg: %s(%d) %s %s\n",
-				   base, r->addr, segname[seg], seg, r->sym->name,
+				   base, r->addr, segname[seg], seg, sym->name,
 				   r->hilo == RELOC_HI ? "hi" : r->hilo == RELOC_LO ? "lo" : "");
 		}
 #endif
@@ -1706,12 +1741,12 @@ unsigned short base;
 		if (seg == SEG_UNDEF) {
 			printf("reloc for undef\n");
 		} else if (seg >= SEG_TEXT && seg <= SEG_ABS &&
-				   r->sym->index == 0xffff) {
+				   sym->index == 0xffff) {
 			/* local symbol - segment-relative relocation */
 			wsEncReloc(tmpfp, seg, 0, r->hilo);
 		} else {
 			/* global/extern symbol reference */
-			wsEncReloc(tmpfp, -1, r->sym->index, r->hilo);
+			wsEncReloc(tmpfp, -1, sym->index, r->hilo);
 		}
 		last += bump + size;
 	}

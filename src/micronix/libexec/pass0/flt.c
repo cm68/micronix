@@ -111,20 +111,6 @@ fget(void)
 	fused++;
 }
 
-/* overlapping copy, backwards when the destination is higher */
-static void
-bmove(char *d, char *s, int n)
-{
-	int i;
-
-	if (d > s)
-		for (i = n - 1; i >= 0; i--)
-			d[i] = s[i];
-	else
-		for (i = 0; i < n; i++)
-			d[i] = s[i];
-}
-
 static void
 ogrow(int n)
 {
@@ -139,10 +125,15 @@ static void
 oinst(int pos, struct token *t)
 {
 	int old = fout.count;
+	int i;
 
 	ogrow(1);
-	bmove((char *)&fout.buf[pos + 1], (char *)&fout.buf[pos],
-	    (old - pos) * sizeof(struct token));
+	/*
+	 * Move whole tokens with tokcpy rather than copying them byte by
+	 * byte, which loses pointer provenance on capability hosts.
+	 */
+	for (i = old; i > pos; i--)
+		tokcpy(&fout.buf[i], &fout.buf[i - 1]);
 	tokcpy(&fout.buf[pos], t);
 }
 

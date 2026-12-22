@@ -339,14 +339,19 @@ again:
  * Shift the lookahead down.  A structure assignment is what this
  * wants to be, and the compiler does not have those - they are on the
  * list of things this tree may not use, precisely so that it can
- * compile itself.  So the fields go across one at a time, the union
- * through its widest member, which covers every other.
+ * compile itself.  So the fields go across one at a time; preserve
+ * the pointer member for string tokens instead of copying the union
+ * through the numeric member, which loses pointer provenance on
+ * capability hosts.
  */
 void
 shifttok(void)
 {
 	cur.type = next.type;
-	cur.v.numeric = next.v.numeric;
+	if (next.type == STRING || next.type == ASM)
+		cur.v.str = next.v.str;
+	else
+		cur.v.numeric = next.v.numeric;
 	curStart = nextStart;
 }
 
