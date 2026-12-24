@@ -286,6 +286,11 @@ struct mframe {
 	unsigned char name;	/* the declarator's name has been seen */
 	unsigned char fn;	/* inside the function's parameter list */
 	unsigned char flt;
+	unsigned char isbit;	/* this member carries a : width */
+	unsigned char bitw;	/* its width */
+	unsigned char bitseen;	/* the width token has been read */
+	unsigned char bitacc;	/* bits used in the open 16-bit window */
+	unsigned char bitopen;	/* a bitfield window is open */
 	char *mname;
 };
 #define MAXMFR 4
@@ -301,19 +306,44 @@ mmember(struct mframe *m)
 {
 	unsigned short sz;
 
-	sz = m->ptr ? 2 : m->base;
-	if (m->arr)
-		sz *= m->arr;
-	if (!sz)
-		m->bad = 1;
-	else if (m->isunion) {
-		if (sz > m->off)
-			m->off = sz;
-	} else
-		m->off += sz;
+	if (m->isbit && !m->isunion) {
+		if (!m->bitseen || m->bitw > 15 || !m->base)
+			m->bad = 1;
+		else if (m->bitw == 0) {
+			if (m->bitacc) {
+				m->off += (m->bitacc + 7) >> 3;
+				m->bitacc = 0;
+			}
+			m->bitopen = 0;
+		} else {
+			if (m->bitacc + m->bitw > 16) {
+				m->off += (m->bitacc + 7) >> 3;
+				m->bitacc = 0;
+			}
+			m->bitacc += m->bitw;
+			m->bitopen = 1;
+		}
+	} else {
+		sz = m->ptr ? 2 : m->base;
+		if (m->arr)
+			sz *= m->arr;
+		if (!sz)
+			m->bad = 1;
+		else if (m->isunion) {
+			if (sz > m->off)
+				m->off = sz;
+		} else {
+			if (m->bitopen) {
+				m->off += (m->bitacc + 7) >> 3;
+				m->bitacc = 0;
+				m->bitopen = 0;
+			}
+			m->off += sz;
+		}
+	}
 	if (flt_active && m->mname && m->flt && !m->ptr && !m->nbrk)
 		fmadd(m->mname);
-	memset((char *)&m->arr, 0, 8);
+	memset((char *)&m->arr, 0, 9);
 }
 
 void
@@ -335,17 +365,20 @@ void
 mpop(void)
 {
 	struct mframe *m = --mtop;
+	unsigned short sz = m->off;
 
 	/* an anonymous body has no tag to register under, which is why
 	 * mpush takes a null one; the size is still the enclosing
 	 * member's, and mpop below hands it up */
+	if (!m->isunion && m->bitopen)
+		sz += (m->bitacc + 7) >> 3;
 	if (!m->bad && m->tag)
-		stadd(m->tag, m->off);
+		stadd(m->tag, sz);
 	if (mtop > mfr) {
 		/* "} name;" continues as the enclosing member */
 		if (m->bad)
 			mtop[-1].bad = 1;
-		mtop[-1].base = m->off;
+		mtop[-1].base = sz;
 	}
 }
 
@@ -401,7 +434,27 @@ mtok(struct token *t)
 			m->bad = 1;
 		return;
 	}
+	if (m->isbit && !m->bitseen) {
+		if (t->type == NUMBER || t->type == INUMBER) {
+			if (t->v.numeric >= 0 && t->v.numeric <= 15)
+				m->bitw = (unsigned char)t->v.numeric;
+			else
+				m->bad = 1;
+		} else
+			m->bad = 1;
+		m->bitseen = 1;
+		return;
+	}
 	switch (t->type) {
+	case COLON:
+		if (m->fn || m->pd || m->inbrk)
+			m->bad = 1;
+		else {
+			m->isbit = 1;
+			m->bitw = 0;
+			m->bitseen = 0;
+		}
+		break;
 	case STAR:	if (!m->fn) m->ptr++; break;
 	case LPAR:
 		/* A '(' once the name is out is the function's parameter

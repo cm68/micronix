@@ -11,9 +11,10 @@
 ;	with its low bit set for free - width 3 gave 14 instead of 7, so
 ;	"x.b = 5" read back 4.  SLA is the shift-left with a zero.
 ;
-;	bfext: called with the word in HL, returns the field in HL.  A is
-;	scratch and the offset/width byte is read inline; BC is not touched
-;	at all and DE is saved, so nothing the caller keeps there is lost.
+;	bfext: called with the address of the 16-bit word in HL and
+;	returns the field in HL.  A is scratch and the offset/width byte is
+;	read inline; BC is not touched at all and DE is saved, so nothing
+;	the caller keeps there is lost.
 ;
 ;	bfins: called with the address in HL and the value in DE.  It
 ;	stores the field and returns the value in HL.  BC is saved in the
@@ -122,10 +123,13 @@ bfins:
 	ld	(hl),a		;put back
 	inc	hl
 	ld	a,b
+	or	a
+	jr	z,5f		;field is in the low byte only
 	cpl
 	and	(hl)
 	or	d
 	ld	(hl),a
+5:
 	pop	hl		;get the value back
 	pop	bc		;the caller's BC
 	ret		;finito!

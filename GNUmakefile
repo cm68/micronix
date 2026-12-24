@@ -129,6 +129,15 @@ floattest: toolchain src/usersim/sim
 	$(MAKE) -C src/micronix/test/floattest test
 
 #
+# The bitfield runtime harness.  Builds with the tree's compiler and
+# runs the bitfield extraction/insertion and layout checks under
+# usersim.
+#
+.PHONY: bitfieldtest
+bitfieldtest: toolchain src/usersim/sim
+	$(MAKE) -C src/micronix/test/bitfieldtest test
+
+#
 # The native self-compile, timed.  /usr/src inside the simulator's
 # filesystem is rebuilt by the guest's own make and ccc: build and
 # install, clobber, build a second generation, then verify it against

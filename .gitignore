@@ -601,6 +601,7 @@ benchmem.tsv
 #
 src/micronix/test/seltest/seltest
 src/micronix/test/floattest/floattest
+src/micronix/test/bitfieldtest/bitfieldtest
 
 # Local KiCad preference files never belong in the tree.
 *.kicad_prl

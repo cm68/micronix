@@ -501,7 +501,8 @@ done:
  *   - Definitions: struct foo { ... }; (creates complete type)
  *   - Anonymous: struct { ... } x; (no tag)
  *   - Member parsing: Calls declInternal for each member
- *   - Bitfield packing: Packs bitfields into 16-bit words
+ *   - Bitfield packing: Packs bitfields into 16-bit windows, using the
+ *     bytes those bits actually need
  *   - Size calculation: Sum of member sizes (struct) or max (union)
  *
  * Enum processing:
@@ -569,33 +570,47 @@ parseMembers(struct type *t, unsigned char is_union)
                 } else {
                     // Handle bitfield packing
                     if (member->kind == kbitfield) {
-                        // Bitfield - pack into current word
-                        /*
-                         * Check if bitfield fits in current word (assume
-                         * 16-bit words for now)
-                         */
-                        if (bitoff_accum + member->w.m.width > 16) {
-                            // Move to next word
-                            off += 2;  // Advance to next word (2 bytes)
-                            bitoff_accum = 0;
-                        }
+                        unsigned char w = member->w.m.width;
 
-                        member->w.m.offset = off;
-                        member->w.m.bitoff = bitoff_accum;
-                        bitoff_accum += member->w.m.width;
+                        if (w == 0) {
+                            /*
+                             * Zero-width field closes the open window;
+                             * it occupies no bits itself.
+                             */
+                            if (bitoff_accum > 0) {
+                                off += (bitoff_accum + 7) >> 3;
+                                bitoff_accum = 0;
+                            }
+                            member->w.m.offset = off;
+                            member->w.m.bitoff = 0;
+                        } else {
+                            /*
+                             * Pack into a 16-bit window: the helpers
+                             * load a word at the group's byte offset,
+                             * while the struct only pays for the bytes
+                             * the bits actually use.
+                             */
+                            if (bitoff_accum + w > 16) {
+                                off += (bitoff_accum + 7) >> 3;
+                                bitoff_accum = 0;
+                            }
 
-                        // Update struct size if we're using a new word
-                        if (off + 2 > t->size) {
-                            t->size = off + 2;
+                            member->w.m.offset = off;
+                            member->w.m.bitoff = bitoff_accum;
+                            bitoff_accum += w;
+
+                            if (off + ((bitoff_accum + 7) >> 3) > t->size)
+                                t->size = off +
+                                    ((bitoff_accum + 7) >> 3);
                         }
                     } else {
                         // Regular member - reset bitfield accumulator
                         if (bitoff_accum > 0) {
                             /*
-                             * Finish current bitfield word before adding
+                             * Finish current bitfield window before adding
                              * regular member
                              */
-                            off += 2;
+                            off += (bitoff_accum + 7) >> 3;
                             bitoff_accum = 0;
                         }
 
