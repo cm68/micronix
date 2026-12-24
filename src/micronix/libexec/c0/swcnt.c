@@ -4,9 +4,10 @@
  * statement parser and its ledgers.
  */
 
-#include <stdlib.h>
+#include "p1mem.h"
 #include "p1core.h"
-#include "p1name.h"
+#include "error.h"
+#include "p1namedef.h"
 #include "p1stmt.h"
 #include "p1lex.h"
 #include "p1parse.h"
@@ -54,15 +55,3 @@ pushSwitch(void)
 	swStack[swDepth++] = idx;
 }
 
-void
-popSwitch(void)
-{
-	if (swDepth > 0)
-		swDepth--;
-}
-
-void
-resetSpanCnts(void)
-{
-	resetSwitch();
-}

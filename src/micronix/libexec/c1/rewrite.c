@@ -13,13 +13,16 @@
 #include "opcodes.h"
 #include "rules.h"
 #include "lexeme.h"
-#include <stdlib.h>
+#include "match.h"
 
 /* Label counter for short-circuit jumps */
 int labelcnt;		/* shared with lower.c */
+static void ruleunpack(struct rulep *p, struct rule *r);
+static void ruleunpack(struct rulep *p, struct rule *r);
 
 #ifdef DEBUG
 #include <stdio.h>
+#include <stdlib.h>
 
 /*
  * Which rules have fired.
@@ -51,6 +54,7 @@ dumphits(void)
 	char *path = getenv("CCC_RULEHITS");
 	FILE *f;
 	int i;
+	struct rule rd;
 
 	if (!path || !(f = fopen(path, "a")))
 		return;
@@ -65,488 +69,28 @@ dumphits(void)
 	 *
 	 * Printed from the rule itself, this cannot drift.
 	 */
-	for (i = 0; i < nrules; i++)
+	for (i = 0; i < nrules; i++) {
+		ruleunpack(&rules[i], &rd);
 		fprintf(f, "%d\t%lu\top=%d lop=%d rop=%d sub=%d sfx=%d%s\n",
-		    i, rulehits[i], ruleop[i], rules[i].lop, rules[i].rop,
-		    rules[i].subop, rules[i].sfx,
-		    rules[i].asmtpl ? "" : " (transform)");
+		    i, rulehits[i], ruleop[i], RLOP(&rd), rd.rop,
+		    RSUBOP(&rd), rd.sfx,
+		    rd.asmtpl ? "" : " (transform)");
+	}
 	fclose(f);
 }
 #endif
 
 /* Forward declarations */
-int pmatch(struct rule *rp, Expr *e);
-int pnode(unsigned char pat, unsigned char w, Expr *e);
 Expr *rewrite1(Expr *e);
 Expr *valtohl(Expr *e);
 unsigned char baseop(unsigned char op);
 unsigned char islocdesc(Expr *e);
 unsigned char isdestreg(Expr *e);
 
-/*
- * Check if expression matches any preserve pattern.
- * Returns 1 if should be preserved (not reduced).
- */
-unsigned char
-shouldpres(Expr *e)
-{
-	unsigned char *pp;
-	if (!e) return 0;
-	for (pp = preserve; *pp; pp++) {
-		if (pnode(*pp, 0, e))
-			return 1;
-	}
-	return 0;
-}
 
 
-/*
- * Sethi-Ullman labeling: compute registers needed for each node
- * With only HL and DE available:
- *   0 = already in register (INHL, INDE, some REGVAR)
- *   1 = needs one register
- *   2 = needs both HL and DE
- *   3+ = needs spill to stack
- */
-void
-label(Expr *e)
-{
-	unsigned char l, r;
 
-	if (!e) return;
 
-	/* Label children first (post-order) */
-	label(e->left);
-	label(e->right);
-
-	/*
-	 * What the children cost is wanted by most of what follows, and
-	 * every case used to fetch it again through the pointer it had
-	 * just finished testing.  Once, here.  A child that is not there
-	 * costs one: the operand still has to be loaded from somewhere.
-	 */
-	l = e->left ? e->left->regs : 1;
-	r = e->right ? e->right->regs : 1;
-
-	switch (e->op) {
-	/* Already in register: 0 */
-	case INHL:
-	case INDE:
-	case INA:
-	case INBC:
-	case INE:
-	case CODE:
-		e->regs = 0;
-		return;
-
-	/* REGVAR: 0 if HL/DE, 1 if BC/IX (needs move) */
-	case REGVAR:
-		if (e->u.var.reg == R_HL || e->u.var.reg == R_DE)
-			e->regs = 0;
-		else
-			e->regs = 1;
-		return;
-
-	/* LOCALVAR past the (iy+d) window (big-array bases): the
-	 * address arithmetic needs HL and DE, not a free (iy+d)
-	 * operand, so cost it like a computed subexpression */
-	case LOCALVAR:
-		if (e->u.var.off < -126 || e->u.var.off > 124) {
-			e->regs = 2;
-			return;
-		}
-		e->regs = 1;
-		return;
-
-	/* Leaves that need loading: 1 */
-	case NUMBER:
-	case SYM:
-	case SYMREF:
-	case INDEX:
-		e->regs = 1;
-		return;
-
-	/* BFEXTRACT: the address, then the same shape as a deref */
-	case BFEXTRACT:
-		e->regs = l > 1 ? l : 1;
-		return;
-
-	/* DEREF: depends on address complexity */
-	case DEREF:
-		e->regs = l > 1 ? l : 1;
-		/*
-		 * A load through anything the tree has to work out goes
-		 * through HL: the machine has no ld de,(de), so the walk
-		 * is HL's whatever register the value was aimed at.  Cost
-		 * it like a call, which is bound the same way - the number
-		 * is what decides that it goes first, before an operand is
-		 * sitting in HL to be clobbered.  "g + *p" reduced g and
-		 * then walked p through the register g was in.
-		 *
-		 * A location descriptor is exempt - the fused load rules
-		 * read those in place - and so are the pre-reduced nodes
-		 * a driver expansion leaves, and a constant address.
-		 */
-		if (e->left && !islocdesc(e->left) && !isdestreg(e->left) &&
-		    e->left->op != NUMBER && e->regs < 2)
-			e->regs = 2;
-		return;
-
-	/*
-	 * ASSIGN: the rvalue's cost, or the lvalue's if the address
-	 * costs more.
-	 *
-	 * The lvalue really is free when the store names its address -
-	 * a global, a register pointer, (ix+d).  It is not free when
-	 * the address is arithmetic, and counting it free put the two
-	 * in the wrong order:
-	 *
-	 *	if ((rep->ad2 = p) > reend)
-	 *
-	 * loaded reend into hl, worked rep->ad2 out on top of it, and
-	 * left both sides of the comparison claiming hl - which no rule
-	 * builds code for, rightly.  Taking the larger side makes the
-	 * assignment outrank the operand beside it, so it goes first
-	 * and reend is loaded afterwards, into the register the store
-	 * did not want.  DEREF carries the same guard, three cases up.
-	 *
-	 * It has to come from the child's own label.  Asking about the
-	 * address's shape here does not work: label() runs through the
-	 * reduction, not once ahead of it, and by the time an ASSIGN is
-	 * labeled its address has often reduced to INHL already - which
-	 * honestly costs nothing, the work having been done.
-	 */
-	case BFASSIGN:
-	case ASSIGN:
-		e->regs = r ? r : 1;
-		if (l > e->regs)
-			e->regs = l;
-		return;
-
-	/*
-	 * CALL: the result comes back in HL and nowhere else - the ABI
-	 * leaves no choice - so a call cannot be evaluated into DE the
-	 * way a loadable operand can.  Costing it two makes two of them
-	 * add up to three, which takes the spill path and puts the first
-	 * result on the stack instead of letting the second call
-	 * overwrite it.
-	 */
-	case CALL:
-		e->regs = 2;
-		return;
-
-	/* ARGNODE: each arg independent, pushed to stack */
-	case ARGNODE:
-		e->regs = l;
-		return;
-
-	/*
-	 * Short-circuit: sides evaluated separately.  Ternary likewise:
-	 * condition, then and else are all separate.
-	 *
-	 * Separate, but not free.  Each of these evaluates a condition
-	 * into hl and branches on it, so whatever an operator above had
-	 * already put in hl is gone by the time the answer arrives -
-	 * and the answer arrives in hl too.  That is a call's shape,
-	 * and it takes a call's cost, which is what says go first:
-	 *
-	 *	newcol + (state ? ue_width : 0) > sc_width
-	 *
-	 * loaded newcol into hl, read state into hl on top of it, and
-	 * added the ternary to whatever ex de,hl turned up.
-	 */
-	case LAND:
-	case LOR:
-	case QUES:
-	case TERNBRANCH:
-		e->regs = l > r ? l : r;
-		if (e->regs < 2)
-			e->regs = 2;
-		return;
-
-	/* Unary ops: same as child, min 1 */
-	case BANG:
-	case NEG:
-	case NOT:
-		e->regs = l ? l : 1;
-		return;
-
-	/*
-	 * A step whose rules can only put the answer in HL costs two, the
-	 * same as a call and for the same reason.  This number is what
-	 * chooses which side is worked out first, and an operand that
-	 * cannot be held in DE has to go before whatever is going to sit
-	 * there - saying it costs one is how the spill gets avoided by
-	 * accident instead of on purpose.
-	 *
-	 * Costed one, "buf[pos++]" put the array's address in HL and then
-	 * the step on top of it, and "i <= ++j" over a register variable
-	 * did the same.
-	 *
-	 * A frame slot is the exception, and the table says so: those
-	 * templates write through $t and $T and so land wherever they
-	 * were asked to.  Everything else - a global, a register variable
-	 * - names l and h outright.
-	 *
-	 * But the $t/$T forms only step by one.  A step by more than one
-	 * - a pointer to anything wider than a byte - has no such rule:
-	 * it is lowered to a compound assignment, which loads through HL
-	 * whatever register it was asked for.  Costing that two, the same
-	 * as the non-frame forms above, stops a parent from leaving its
-	 * own operand in HL for the load to walk over.
-	 */
-	case PREINC:
-	case POSTINC:
-	case PREDEC:
-	case POSTDEC:
-		e->regs = l;
-		if (e->regs < 2 &&
-		    (e->u.incdec.amt != 1 ||
-		     (e->left->op != LOCALVAR && e->left->op != INDEX)))
-			e->regs = 2;
-		if (!e->regs)
-			e->regs = 1;
-		return;
-
-	/*
-	 * A pointer plus a constant is normally free: it becomes the
-	 * (ix+d) operand of whatever dereferences it, and costs what a
-	 * leaf costs.  Past the 7-bit window it is not an addressing
-	 * mode at all - the address has to be formed with 16-bit
-	 * arithmetic, which needs HL and DE - so it costs two, the same
-	 * as the far LOCALVAR above and for the same reason.
-	 *
-	 * Getting this wrong does not produce wrong addresses; it
-	 * produces a bad choice about which side to work out first, and
-	 * the damage shows up somewhere else entirely.
-	 */
-	case PLUS:
-		if (e->left && e->left->op == REGVAR &&
-		    e->right && e->right->op == NUMBER) {
-			short poff = (short)e->right->u.val;
-
-			if (poff < -126 || poff > 124) {
-				e->regs = 2;
-				return;
-			}
-		}
-		if (l == r)
-			e->regs = l + 1;
-		else
-			e->regs = l > r ? l : r;
-		return;
-
-	/* Binary ops: Sethi-Ullman formula */
-	default:
-		if (l == r)
-			e->regs = l + 1;
-		else
-			e->regs = l > r ? l : r;
-		/*
-		 * A compound assignment holds the location while it works
-		 * out the value, so it needs two whatever its operands cost
-		 * - the expansion puts the address in HL and the value in
-		 * DE, and the side-effecting form keeps the address on the
-		 * stack and uses both on the way back.  Scoring it as one
-		 * would let a parent believe a register survives it.
-		 */
-		if (baseop(e->op) && e->regs < 2)
-			e->regs = 2;
-		return;
-	}
-}
-
-/*
- * The comparisons, which read their operands as values.
- */
-static unsigned char
-iscmpop(unsigned char op)
-{
-	switch (op) {
-	case EQ:
-	case NEQ:
-	case LT:
-	case GT:
-	case LE:
-	case GE:
-		return 1;
-	}
-	return 0;
-}
-
-/*
- * Register assignment: top-down pass to set target registers
- * Most ops are HL-centric on Z80, so:
- *   - Binary ops: left→HL, right→DE
- *   - Unary ops: child inherits parent's target
- *   - Result may need move if parent wants different reg
- */
-void
-assign(Expr *e, unsigned char tgt)
-{
-	if (!e) return;
-
-	e->tgt = tgt;
-
-	switch (e->op) {
-	/* Already in register: no children */
-	case INHL:
-	case INDE:
-	case INA:
-	case INBC:
-	case INE:
-	case CODE:
-	case NUMBER:
-	case SYM:
-	case SYMREF:
-	case LOCALVAR:
-	case INDEX:
-	case REGVAR:
-		return;
-
-	/* BFEXTRACT: the address goes to HL, the value comes back in HL/A */
-	case BFEXTRACT:
-		assign(e->left, R_HL);
-		return;
-
-	/* Unary: child inherits target */
-	case DEREF:
-	case BANG:
-	case NEG:
-	case NOT:
-	case PREINC:
-	case POSTINC:
-	case PREDEC:
-	case POSTDEC:
-		assign(e->left, tgt);
-		return;
-
-	/* BFASSIGN: the address has to be in HL, the value goes to tgt */
-	case BFASSIGN:
-		assign(e->left, R_HL);
-		assign(e->right, tgt);
-		return;
-
-	/* ASSIGN: lvalue doesn't need target, rvalue→tgt */
-	case ASSIGN:
-		/*
-		 * An lvalue that names a place needs no register.  One that
-		 * dereferences is an address the tree has to work out, and
-		 * the store rules want it in HL - saying no target left
-		 * whatever computed it with nowhere to go, and a rule whose
-		 * destination follows the target then produced a node with
-		 * no register at all.  "*p++ = 0" stepped the pointer, left
-		 * the old value in HL, and reported it as being nowhere.
-		 *
-		 * An assignment's left is a location, so "*p" as an lvalue is
-		 * just p and "*p++" is just the step - there is no DEREF to
-		 * look for, only the question of whether the location has to
-		 * be worked out before it can be stored through.
-		 */
-		assign(e->left, islocdesc(e->left) ? 0 : R_HL);
-		assign(e->right, tgt);
-		return;
-
-	/* CALL: args go to stack, result in HL */
-	case CALL:
-		assign(e->left, 0);  /* function address */
-		/* args handled specially */
-		return;
-
-	/* ARGNODE: each arg evaluated to HL, then pushed */
-	case ARGNODE:
-		assign(e->left, R_HL);
-		if (e->right)
-			assign(e->right, R_HL);
-		return;
-
-	/* Short-circuit: each side independent, wants flags */
-	case LAND:
-	case LOR:
-		assign(e->left, R_HL);
-		assign(e->right, R_HL);
-		return;
-
-	/* Ternary: condition→flags, branches→tgt */
-	case QUES:
-		assign(e->left, R_HL);  /* condition */
-		if (e->right) {
-			assign(e->right->left, tgt);   /* then */
-			assign(e->right->right, tgt);  /* else */
-		}
-		return;
-
-	case TERNBRANCH:
-		assign(e->left, tgt);
-		assign(e->right, tgt);
-		return;
-
-	/* Binary ops: left→HL, right→DE (Z80 is HL-centric) */
-	default:
-		/*
-		 * A comparison reads its operands as VALUES, so an address
-		 * among them has to be formed rather than left as a place
-		 * to read through.  Marked here because rewrite runs bottom
-		 * up: by the time the (ix+d) form is chosen the node no
-		 * longer knows what asked for it.
-		 */
-		if (iscmpop(e->op)) {
-			if (e->left)
-				e->left->nored |= NR_ADDR;
-			if (e->right)
-				e->right->nored |= NR_ADDR;
-		}
-		if (e->regs >= 3 && e->right && e->right->op == NUMBER) {
-			/*
-			 * A constant costs no register - the rule that names
-			 * it writes it into the instruction - so however dear
-			 * the other side is, there is nothing here to spill
-			 * for.  Sending it to HL with the left made the spill
-			 * path push the left operand, rewrite a bare constant
-			 * to nothing at all, and pop back a copy of what it
-			 * had just pushed: "(v & m) != 0" compared the result
-			 * against itself and was always equal.
-			 */
-			assign(e->left, R_HL);
-			assign(e->right, R_DE);
-		} else if (e->regs >= 3) {
-			/* Need spill: both children compute to HL */
-			assign(e->left, R_HL);
-			assign(e->right, R_HL);
-		} else if (e->regs == 2) {
-			/* Need both registers */
-			assign(e->left, R_HL);
-			assign(e->right, R_DE);
-			/*
-			 * A byte comparison keeps its right operand whole so
-			 * rules like Q(A,N):F can still see a literal.  Test
-			 * the operand width, not the node's: a comparison
-			 * yields ubyte whatever it compared, so keying off
-			 * e->width preserved the right operand of every
-			 * comparison and stranded the ones that needed
-			 * reducing - a REGVAR never became INBC.
-			 */
-			if (e->left && ISBYTE(e->left->width) &&
-			    (e->op == EQ || e->op == NEQ || e->op == LT ||
-			     e->op == GT || e->op == LE || e->op == GE) &&
-			    e->right && shouldpres(e->right)) {
-				e->right->nored |= NR_NORED;
-			}
-		} else {
-			/* Only need one, propagate target */
-			assign(e->left, tgt);
-			assign(e->right, tgt);
-		}
-		/* For ADD with NUMBER, preserve NUMBER for address rules */
-		/* +(V,N)->I, +(S,N)->O, +(O,N)->O */
-		if (e->op == PLUS && e->right->op == NUMBER &&
-		    e->left && (e->left->op == REGVAR || e->left->op == SYM ||
-		                e->left->op == SYMREF)) {
-			e->right->nored |= NR_NORED;
-		}
-		return;
-	}
-}
 
 #ifdef DEBUG
 #include "debug.h"
@@ -559,143 +103,8 @@ assign(Expr *e, unsigned char tgt)
  * Map single char to opcode (or special pattern value)
  */
 
-/*
- * Is n a power of two?  Return its exponent plus one, or 0 if n is not
- * one.  The bias is the point: the exponent of 1 is 0, and the callers
- * read the answer as a boolean, so a plain exponent says no to the mask
- * 1 - which is bit 0, a perfectly good bit to test.  Everything that
- * wants the bit number subtracts the one (the RF_POW2 transform and the
- * SET/RES emitters in lower.c).
- */
-unsigned char
-ispow2(unsigned long n)
-{
-	int i;
-	/*
-	 * Divide down rather than shift up: a constant shifted by the
-	 * loop counter has twice now found untested corners of this
-	 * compiler's own shift lowering, and this predicate must agree
-	 * between the host build and the self-hosted one before either
-	 * can be trusted.  Right shift by constant 1 is the dullest
-	 * long operation there is.
-	 */
-	if (n == 0) return 0;
-	for (i = 1; n != 1; i++) {
-		if (n & 1)
-			return 0;
-		n >>= 1;
-	}
-	return i;
-}
 
-/*
- * Match pattern byte against expression
- */
-int
-opmatch(unsigned char pat, Expr *e)
-{
-	/* indexed by pat-238: P_MUL40 (238) up through P_MUL3 (250) */
-	static unsigned char multab[] = {
-		40, 24, 20, 15, 14, 12, 11, 10, 9, 7, 6, 5, 3
-	};
 
-	if (pat == P_ANY) return 1;
-	if (pat == P_NULL) return e == NULL;
-	/*
-	 * Every pattern below this line names a node, so say once that
-	 * there has to be one.  It was said ten times over, and this is
-	 * the matcher's innermost question - asked for every pattern
-	 * byte of every rule against every node.
-	 */
-	if (!e) return 0;
-	if (pat == P_NUM) return e->op == NUMBER;
-	if (pat == P_POW2) return e->op == NUMBER && ispow2(e->u.val) > 0;
-	if (pat == P_ZERO) return e->op == NUMBER && e->u.val == 0;
-	if (pat == P_SMALL) return e->op == NUMBER && e->u.val >= 1 && e->u.val <= 4;
-	if (pat == P_EIGHT) return e->op == NUMBER && e->u.val == 8;
-	if (pat >= P_MUL40 && pat <= P_MUL3)
-		return e->op == NUMBER && e->u.val == multab[pat-238];
-	return e->op == pat;
-}
-/*
- * Does one node answer to a pattern letter, and to a width if the
- * pattern named one?
- *
- * A missing node passes the width test and fails a dest test, which is
- * what the string form did when it walked off the end of a tree: the
- * width comparison was guarded by the node existing and the dest
- * comparisons were not.  Kept exactly, because rules rely on both.
- */
-int
-pnode(unsigned char pat, unsigned char w, Expr *e)
-{
-	static char wchar[5] = { 0, 'b', 's', 'l', 'p' };
-
-	if (!opmatch(pat, e))
-		return 0;
-	if (w && e && (e->width | 0x20) != (wchar[w] | 0x20))
-		return 0;
-	return 1;
-}
-
-/*
- * Match a rule's pattern against a tree.
- *
- * This was a recursive walk over the pattern as it is written -
- * "=(D(H),N):s" - re-reading the punctuation on every attempt against
- * every node, six hundred times a step.  The shape is in the rule now:
- * an operator, up to two operands, at most one level under either.
- */
-int
-pmatch(struct rule *rp, Expr *e)
-{
-	unsigned char d;
-	Expr *k;
-
-	if (!pnode(e->op, SFX_W(rp->sfx), e))
-		return 0;
-	d = SFX_D(rp->sfx);
-	if (d) {
-		if (!e)
-			return 0;
-		if (d == PD_F && e->dest != DEST_FLAGS)
-			return 0;
-		if (d == PD_V && e->dest != DEST_VALUE)
-			return 0;
-		if (d == PD_S && e->dest != DEST_NONE)
-			return 0;
-	}
-	/*
-	 * A store whose value is wanted must not match a store that
-	 * produces none.  The plain forms say nothing about dest, which
-	 * made them match value-context assigns ahead of their V twins -
-	 * or in place of twins that did not exist - and the consumer
-	 * then read a register the rule never loaded: "gs = *pb = 5"
-	 * stored 5 and handed gs the POINTER, sign extended.  Refusing
-	 * here either finds the V form further down or leaves the tree
-	 * unreduced, and unreduced is a marker instead of a wrong
-	 * number.  Transforms (a null template) still match: they
-	 * rebuild the tree and the result is matched again.
-	 */
-	if (e->op == ASSIGN && e->dest == DEST_VALUE &&
-	    rp->destval == 0 && rp->asmtpl != NULL)
-		return 0;
-	if (!rp->lop)
-		return 1;
-	k = e ? e->left : (Expr *)0;
-	if (!pnode(rp->lop, SFX_LW(rp->sfx), k))
-		return 0;
-	if (RP_LLOP(rp) && !pnode(RP_LLOP(rp), 0, k ? k->left : (Expr *)0))
-		return 0;
-	if (!rp->rop)
-		return 1;
-	k = e ? e->right : (Expr *)0;
-	if (!pnode(rp->rop, 0, k))
-		return 0;
-	if (RP_RLOP(rp) && !pnode(RP_RLOP(rp), 0, k ? k->left : (Expr *)0))
-		return 0;
-	return 1;
-}
 
 /*
  * Get node by path string: L=left, R=right, LL=left->left, etc.
@@ -704,10 +113,10 @@ Expr *
 getpath(Expr *e, unsigned char p)
 {
 	if (p == P_NONE) return e;
-	if (p == P_L) return e ? e->left : NULL;
-	if (p == P_R) return e ? e->right : NULL;
-	if (p == P_LL) return (e->left) ? e->left->left : NULL;
-	return NULL;
+	if (p == P_L) return e ? e->left : 0;
+	if (p == P_R) return e ? e->right : 0;
+	if (p == P_LL) return (e->left) ? e->left->left : 0;
+	return 0;
 }
 
 /*
@@ -861,12 +270,12 @@ emitasm(char *tpl, Expr *e)
 			 * is precisely why it must not be left to luck.
 			 */
 			if (*p == '[') {
-				out("\tpush bc\n");
+				out(p2_pushbc);
 				p++;
 				continue;
 			}
 			if (*p == ']') {
-				out("\tpop bc\n");
+				out(p2_popbc);
 				p++;
 				continue;
 			}
@@ -905,7 +314,7 @@ emitasm(char *tpl, Expr *e)
 			}
 			/* Special: $RL (right child name) */
 			if (path[0] == 'R' && path[1] == 'L') {
-				n = (e->right) ? e->right->left : NULL;
+				n = (e->right) ? e->right->left : 0;
 			} else {
 				/* navigate to node */
 				n = e;
@@ -1071,7 +480,7 @@ ccflag(unsigned char op, int signed_)
 	case LE:  return signed_ ? F_P : F_NC;	/* swapped: reads as GE */
 	case GT:  return signed_ ? F_M : F_C;	/* swapped: reads as LT */
 	}
-	return F_NZ;
+	return 0;
 }
 /*
  * The replacement op for a rule whose rule's rep is not its op.  Only
@@ -1096,21 +505,44 @@ repof(unsigned short idx)
 
 
 
+static void
+ruleunpack(struct rulep *p, struct rule *r)
+{
+	unsigned char b0 = p->a, b1 = p->b;
+	unsigned char sp = b1 >> 2;
+
+	r->asmtpl = p->asmtpl;
+	r->lp = lpdec[b0 & 31];
+	r->rop = ropdec[(b0 >> 5) | ((b1 & 3) << 3)];
+	r->sfx = sfxdec[sp];
+	r->paths = pathdec[sp];
+	r->fd = p->fd;
+}
+
 /*
  * Try to apply a rule
  */
 Expr *
-tryrule(struct rule *rp, Expr *e)
+tryrule(struct rulep *rpp, Expr *e)
 {
 	Expr *n, *src, *num, *lc, *rc;
 	char reg;
 	int off;
 	unsigned char shift, changed;
-	unsigned char newop, oldop;
+	unsigned char newop, oldop, rflags, rdest, rpaths;
+	struct rule rd;
+	struct rule *rp = &rd;
+
+	ruleunpack(rpp, &rd);
 
 	/* Match pattern */
 	if (!pmatch(rp, e))
-		return NULL;
+		return 0;
+
+	/* The two decoded halves of the packed flag/dest byte. */
+	rflags = RFLAGS(rp);
+	rdest = RDEST(rp);
+	rpaths = rp->paths;
 
 	/*
 	 * Check the register constraint.  A rule names at most one, so
@@ -1120,56 +552,56 @@ tryrule(struct rule *rp, Expr *e)
 	 * which used to reload src->u.var.reg from memory.  RF_IXIY is
 	 * the one that accepts two, and stays written out.
 	 */
-	if (rp->flags & RF_REG) {
-		unsigned char want = rp->flags & RF_REG;
+	if (rflags & RF_REG) {
+		unsigned char want = rflags & RF_REG;
 		char have;
 
 		src = getpath(e, RP_D(rp));
 		if (!src)
-			return NULL;
+			return 0;
 		have = src->u.var.reg;
 		if (want == RF_IXIY) {
 			if (have != R_IX && have != R_IY)
-				return NULL;
+				return 0;
 		} else if (have != regwant[want >> 5])
-			return NULL;
+			return 0;
 	}
 
 	/* Sign-bit tests are only valid on a signed operand */
-	if ((rp->flags & RF_SIGNL) && (!e->left || !ISSIGNED(e->left->width)))
-		return NULL;
+	if ((rflags & RF_SIGNL) && (!e->left || !ISSIGNED(e->left->width)))
+		return 0;
 
 	/*
 	 * Some forms only apply when the result is wanted in DE - a byte
 	 * heading for E as the right operand of a binary op, rather than
 	 * for A as the left.
 	 */
-	if ((rp->flags & RF_TDE) && e->tgt != R_DE)
-		return NULL;
+	if ((rflags & RF_TDE) && e->tgt != R_DE)
+		return 0;
 
 #ifdef DEBUG
 	if (VERBOSE(V_RULES))
 		fprintf(stderr, "rewrite: rule %d (op=%d) -> %c\n",
-		    (int)(rp - rules), e->op,
-		    (rp->paths & REPALT) ? repof((unsigned short)(rp - rules)) : e->op);
+		    (int)(rpp - rules), e->op,
+		    (rpaths & REPALT) ? repof((unsigned short)(rpp - rules)) : e->op);
 #endif
 
 	oldop = e->op;
-	newop = (rp->paths & REPALT) ? repof((unsigned short)(rp - rules)) : e->op;
+	newop = (rpaths & REPALT) ? repof((unsigned short)(rpp - rules)) : e->op;
 	changed = 0;
 
 	/* Get replacement children */
-	lc = RP_L(rp) ? getpath(e, RP_L(rp)) : NULL;
-	rc = RP_R(rp) ? getpath(e, RP_R(rp)) : NULL;
+	lc = RP_L(rp) ? getpath(e, RP_L(rp)) : 0;
+	rc = RP_R(rp) ? getpath(e, RP_R(rp)) : 0;
 
 	/* Handle NEQ -> BANG(EQ) - caller must rewrite result */
-	if (rp->flags & RF_NOTEQ) {
+	if (rflags & RF_NOTEQ) {
 		Expr *eq = mkbinary(EQ, e->width, e->left, e->right);
 		eq->dest = e->dest;
 		e->op = BANG;
 		e->dest = DEST_FLAGS;
 		e->left = eq;
-		e->right = NULL;
+		e->right = 0;
 		return e;  /* tagged for re-rewrite */
 	}
 
@@ -1194,7 +626,7 @@ tryrule(struct rule *rp, Expr *e)
 		 * refuse the INDEX form and let other rules apply.
 		 */
 		if (off < -126 || off > 124)
-			return NULL;
+			return 0;
 		/*
 		 * An INDEX is a place to read through, not a value.  A
 		 * comparison against an ADDRESS - "&p->c == g" - wants the
@@ -1214,7 +646,7 @@ tryrule(struct rule *rp, Expr *e)
 		 */
 		if ((e->nored & NR_ADDR) && oldop == PLUS && e->left &&
 		    e->left->op == REGVAR)
-			return NULL;
+			return 0;
 		n = mkindex(e->width, reg, off);
 		n->tgt = e->tgt;
 		n->dest = e->dest;
@@ -1222,71 +654,38 @@ tryrule(struct rule *rp, Expr *e)
 		return n;
 	}
 
-	/* INDEX -> CODE: the effective address as a value.  add hl only
-	 * takes bc/de/hl/sp, so the index register goes through the
-	 * stack and the displacement is added the ordinary way.
-	 *
-	 * Only for a node that was HANDED a target: an operand a parent
-	 * will dereference carries none, and converting it would steal
-	 * every (reg+d) form before the addressing rules saw it. */
-	if (newop == CODE && oldop == INDEX) {
-		if (!e->tgt)
-			return NULL;
-		off = e->u.var.off;
-		reg = e->u.var.reg ? e->u.var.reg : R_IY;
-		if (e->tgt == R_DE) {
-			/* sibling value lives in HL - preserve it */
-			outf("\tpush hl\n\tpush %s\n\tpop hl\n\tld de,%d\n\tadd hl,de\n\tex de,hl\n\tpop hl\n",
-			    idxregname(reg), off);
-			n = mkcode(e->width, R_DE);
-		} else {
-			outf("\tpush %s\n\tpop hl\n", idxregname(reg));
-			if (off)
-				outf("\tld de,%d\n\tadd hl,de\n", off);
-			n = mkcode(e->width, R_HL);
-		}
-		n->dest = e->dest;
-		freeexpr(e);
-		return n;
-	}
-
-	/* Far LOCALVAR -> CODE: form the frame address with 16-bit
-	 * arithmetic (big-array bases sit past the (iy+d) window) */
-	if (newop == CODE && oldop == LOCALVAR) {
-		off = e->u.var.off;
-		if (e->tgt == R_DE) {
-			/* sibling value lives in HL - preserve it */
-			outf("\tpush hl\n\tpush iy\n\tpop hl\n\tld de,%d\n\tadd hl,de\n\tex de,hl\n\tpop hl\n",
-			    off);
-			n = mkcode(e->width, R_DE);
-		} else {
-			outf("\tpush iy\n\tpop hl\n\tld de,%d\n\tadd hl,de\n",
-			    off);
-			n = mkcode(e->width, R_HL);
-		}
-		n->dest = e->dest;
-		freeexpr(e);
-		return n;
-	}
-
 	/*
-	 * PLUS(REGVAR, NUMBER) -> CODE: a member past the (ix+d)
-	 * window.  Same shape as the far LOCALVAR above, with the
-	 * pointer's own register in place of the frame pointer.  Only
-	 * reached when the INDEX conversion refused the displacement.
+	 * INDEX -> CODE, far LOCALVAR -> CODE, and PLUS(REGVAR, NUMBER)
+	 * -> CODE: the three ways an address that the (ix+d)/(iy+d)
+	 * forms cannot reach is worked out as a value in HL.  They emit
+	 * the same two shapes; only where the register and displacement
+	 * come from differs.
 	 */
-	if (newop == CODE && oldop == PLUS && e->left &&
-	    e->left->op == REGVAR && e->right && e->right->op == NUMBER) {
-		reg = e->left->u.var.reg ? e->left->u.var.reg : R_IX;
-		off = (short)e->right->u.val;
+	if (newop == CODE &&
+	    (oldop == INDEX || oldop == LOCALVAR ||
+	     (oldop == PLUS && e->left && e->left->op == REGVAR &&
+	      e->right && e->right->op == NUMBER))) {
+		if (oldop == INDEX) {
+			if (!e->tgt)
+				return 0;
+			off = e->u.var.off;
+			reg = e->u.var.reg ? e->u.var.reg : R_IY;
+		} else if (oldop == LOCALVAR) {
+			off = e->u.var.off;
+			reg = R_IY;
+		} else {
+			off = (short)e->right->u.val;
+			reg = e->left->u.var.reg ? e->left->u.var.reg : R_IX;
+		}
 		if (e->tgt == R_DE) {
 			/* sibling value lives in HL - preserve it */
 			outf("\tpush hl\n\tpush %s\n\tpop hl\n\tld de,%d\n\tadd hl,de\n\tex de,hl\n\tpop hl\n",
 			    idxregname(reg), off);
 			n = mkcode(e->width, R_DE);
 		} else {
-			outf("\tpush %s\n\tpop hl\n\tld de,%d\n\tadd hl,de\n",
-			    idxregname(reg), off);
+			outf(p2_pushreg, idxregname(reg));
+			if (oldop != INDEX || off)
+				outf(p2_ldde, off);
 			n = mkcode(e->width, R_HL);
 		}
 		n->dest = e->dest;
@@ -1304,7 +703,7 @@ tryrule(struct rule *rp, Expr *e)
 				outf("\tld e,%d\n", (int)val);
 				n = mkcode('b', R_E);
 			} else {
-				outf("\tld a,%d\n", (int)val);
+				outf(p2_lda, (int)val);
 				n = mkcode('b', R_A);
 			}
 		} else if (w == 'l' || w == 'L') {
@@ -1319,7 +718,7 @@ tryrule(struct rule *rp, Expr *e)
 			outf("\tld de,%d\n", (int)val);
 			n = mkcode(e->width, R_DE);
 		} else {
-			outf("\tld hl,%d\n", (int)val);
+			outf(p2_ldhl, (int)val);
 			n = mkcode(e->width, R_HL);
 		}
 		n->dest = e->dest;
@@ -1366,10 +765,10 @@ tryrule(struct rule *rp, Expr *e)
 	if (lc != e->left || rc != e->right) {
 		changed = 1;
 		/* Detach children we're keeping */
-		if (lc == e->left) e->left = NULL;
-		if (lc == e->right) e->right = NULL;
-		if (rc == e->left) e->left = NULL;
-		if (rc == e->right) e->right = NULL;
+		if (lc == e->left) e->left = 0;
+		if (lc == e->right) e->right = 0;
+		if (rc == e->left) e->left = 0;
+		if (rc == e->right) e->right = 0;
 		/* Free unused subtrees */
 		freeexpr(e->left);
 		freeexpr(e->right);
@@ -1378,7 +777,7 @@ tryrule(struct rule *rp, Expr *e)
 	}
 
 	/* Transform POW2 to shift amount: ispow2 is biased by one */
-	if ((rp->flags & RF_POW2) && e->right->op == NUMBER) {
+	if ((rflags & RF_POW2) && e->right->op == NUMBER) {
 		shift = ispow2(e->right->u.val);
 		if (shift > 0) {
 			e->right->u.val = shift - 1;
@@ -1387,7 +786,7 @@ tryrule(struct rule *rp, Expr *e)
 	}
 
 	/* Increment constant by 1 (for GT->GE, LE->LT transforms) */
-	if ((rp->flags & RF_INC1) && e->right->op == NUMBER) {
+	if ((rflags & RF_INC1) && e->right->op == NUMBER) {
 		e->right->u.val++;
 		changed = 1;
 	}
@@ -1397,7 +796,7 @@ tryrule(struct rule *rp, Expr *e)
 		unsigned char dest;
 		emitasm(rp->asmtpl, e);
 		/* Use rule's destval, or target register if destval is 0 */
-		dest = rp->destval ? rp->destval : e->tgt;
+		dest = rdest ? rdest : e->tgt;
 		/*
 		 * A rule serving a whole family says F_CC and the operator
 		 * says which flag.  The subtraction is the same for all
@@ -1409,14 +808,14 @@ tryrule(struct rule *rp, Expr *e)
 		 * it by the template.
 		 */
 		if (dest == F_CC)
-			dest = ccflag(oldop, (rp->flags & RF_SIGNL) != 0);
+			dest = ccflag(oldop, (rflags & RF_SIGNL) != 0);
 		n = mkcode(e->width, dest);
 		n->dest = e->dest;
 		freeexpr(e);
 		return n;
 	}
 
-	return changed ? e : NULL;
+	return changed ? e : 0;
 }
 
 /*
@@ -1455,23 +854,15 @@ normalize(Expr *e)
 	/* 0 < x becomes x > 0, 0 > x becomes x < 0, etc */
 	if (e->left->op == NUMBER && e->right->op != NUMBER) {
 		switch (e->op) {
-		case LT:
-			t = e->left; e->left = e->right; e->right = t;
-			e->op = GT;
-			break;
-		case GT:
-			t = e->left; e->left = e->right; e->right = t;
-			e->op = LT;
-			break;
-		case LE:
-			t = e->left; e->left = e->right; e->right = t;
-			e->op = GE;
-			break;
-		case GE:
-			t = e->left; e->left = e->right; e->right = t;
-			e->op = LE;
-			break;
+		case LT: e->op = GT; break;
+		case GT: e->op = LT; break;
+		case LE: e->op = GE; break;
+		case GE: e->op = LE; break;
+		default: return;
 		}
+		t = e->left;
+		e->left = e->right;
+		e->right = t;
 	}
 }
 
@@ -1506,7 +897,7 @@ normtree(Expr *e)
 		Expr *w = e->left;
 
 		e->left = w->left;
-		w->left = NULL;
+		w->left = 0;
 		freeexpr(w);
 		e->width = e->left->width;
 		e->right->width = e->left->width;
@@ -1602,15 +993,7 @@ normtree(Expr *e)
 unsigned char
 flipflag(unsigned char f)
 {
-	switch (f) {
-	case F_Z:  return F_NZ;
-	case F_NZ: return F_Z;
-	case F_C:  return F_NC;
-	case F_NC: return F_C;
-	case F_M:  return F_P;
-	case F_P:  return F_M;
-	}
-	return f;
+	return (f >= F_Z && f <= F_P) ? (f ^ 1) : f;
 }
 
 unsigned char
@@ -1664,17 +1047,17 @@ matflag(unsigned char r)
 
 /*
  * Apply one rewrite step to node (not children)
- * Returns new node if changed, NULL if no change
+ * Returns new node if changed, 0 if no change
  */
 Expr *
 step(Expr *e)
 {
-	struct rule *rp;
+	struct rulep *rp;
 	Expr *n;
 	unsigned short first;
 	unsigned char slot, cnt;
 
-	if (!e) return NULL;
+	if (!e) return 0;
 
 	normalize(e);
 
@@ -1684,7 +1067,7 @@ step(Expr *e)
 		n = e->left;
 		n->u.var.reg = flipflag(n->u.var.reg);
 		n->dest = e->dest;
-		e->left = NULL;
+		e->left = 0;
 		freeexpr(e);
 		return n;
 	}
@@ -1698,7 +1081,7 @@ step(Expr *e)
 	    e->right->op == NUMBER && e->right->u.val == 0) {
 		n = e->left;
 		n->dest = DEST_FLAGS;
-		e->left = NULL;
+		e->left = 0;
 		freeexpr(e);
 		n = mkunary(BANG, 'b', n);
 		n->dest = DEST_FLAGS;
@@ -1738,11 +1121,11 @@ step(Expr *e)
 		 * by 2 with a helper call.
 		 */
 		if (e->left->op == INBC)
-			out("\tld l,c\n\tld h,b\n");
+			out(p2_ldlc);
 		else if (e->left->op == NUMBER)
-			outf("\tld hl,%d\n", (int)e->left->u.val);
+			outf(p2_ldhl, (int)e->left->u.val);
 		if (e->right->op != INA)
-			out("\tld a,e\n");
+			out(p2_ldae);
 		/*
 		 * $ is the address of the instruction it appears in, so the
 		 * displacements below are counted from each jr itself:
@@ -1755,7 +1138,7 @@ step(Expr *e)
 		 *
 		 * Recount both if the body ever changes size.
 		 */
-		out("\tor a\n");
+		out(p2_ora);
 		if (e->op == LSHIFT)
 			out("\tjr z,$+6\n\tadd hl,hl\n");
 		else if (ISSIGNED(e->width))
@@ -1862,9 +1245,9 @@ no_regconv:
 	    e->op < OPMAP_BASE + OPMAP_HI)
 		slot = ruleord_hi[e->op - OPMAP_BASE];
 	else
-		return NULL;
+		return 0;
 	if (!slot)
-		return NULL;
+		return 0;
 	first = rulestart[slot - 1];
 	cnt = rulecount[slot - 1];
 
@@ -1877,7 +1260,7 @@ no_regconv:
 			return n;
 		}
 	}
-	return NULL;  /* no change */
+	return 0;  /* no change */
 }
 
 /*

@@ -37,6 +37,16 @@ toolchain:
 	$(MAKE) -C src/micronix toolchain
 
 #
+# Stage the CP/M half of the compiler (passes, driver, libraries,
+# headers) in the top-level cpm/ directory.  See src/micronix's
+# GNUmakefile: the passes are built in throwaway copies, so the
+# Micronix passes are not overwritten.
+#
+.PHONY: cpmdist
+cpmdist:
+	$(MAKE) -C src/micronix cpmdist
+
+#
 # Build the Z80 tree with that toolchain and install the result into
 # filesystem/.  hwsim provisions from filesystem and needs the built
 # kernel, so a plain make has to leave both ready; "make images" then

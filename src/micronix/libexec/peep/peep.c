@@ -14,11 +14,70 @@
  * holding more line text at once; the footprint guard measures what
  * that leaves on the target.
  */
-#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <stdarg.h>
 #include "peep.h"
+
+#ifdef CCC
+/* no stdio to flush on exit */
+void
+_cleanup(void)
+{
+}
+#endif
+
+/* Shared mnemonic and key strings, one copy across the pass. */
+char pstr0[] = "a"; /* ['regs', 'value'] */
+char pstr1[] = "adc"; /* ['regs', 'value'] */
+char pstr2[] = "add"; /* ['regs', 'value'] */
+char pstr3[] = "af"; /* ['regs', 'value'] */
+char pstr4[] = "and"; /* ['regs', 'rules', 'value'] */
+char pstr5[] = "bc"; /* ['regs', 'rules', 'value'] */
+char pstr6[] = "bc,"; /* ['rules', 'value'] */
+char pstr7[] = "c"; /* ['regs', 'rules'] */
+char pstr8[] = "call"; /* ['regs', 'rules', 'value'] */
+char pstr9[] = "call fentbw"; /* ['peep', 'rules'] */
+char pstr10[] = "call fentbxw"; /* ['peep', 'rules'] */
+char pstr11[] = "call fenterw"; /* ['peep', 'rules'] */
+char pstr12[] = "call fentxw"; /* ['peep', 'rules'] */
+char pstr13[] = "cp"; /* ['regs', 'value'] */
+char pstr14[] = "cpl"; /* ['regs', 'value'] */
+char pstr15[] = "daa"; /* ['regs', 'value'] */
+char pstr16[] = "de"; /* ['regs', 'rules', 'value'] */
+char pstr17[] = "de,"; /* ['rules', 'value'] */
+char pstr18[] = "de,hl"; /* ['rules', 'value'] */
+char pstr19[] = "dec"; /* ['regs', 'value'] */
+char pstr20[] = "djnz"; /* ['regs', 'value'] */
+char pstr21[] = "ex"; /* ['regs', 'value'] */
+char pstr22[] = "exx"; /* ['regs', 'rules', 'value'] */
+char pstr23[] = "hl"; /* ['regs', 'rules', 'value'] */
+char pstr24[] = "hl,"; /* ['rules', 'value'] */
+char pstr25[] = "hl,de"; /* ['rules', 'value'] */
+char pstr26[] = "inc"; /* ['regs', 'value'] */
+char pstr27[] = "ix"; /* ['regs', 'rules'] */
+char pstr28[] = "jp"; /* ['regs', 'value'] */
+char pstr29[] = "jr"; /* ['regs', 'value'] */
+char pstr30[] = "ld"; /* ['regs', 'rules', 'value'] */
+char pstr31[] = "neg"; /* ['regs', 'value'] */
+char pstr32[] = "or"; /* ['regs', 'rules', 'value'] */
+char pstr33[] = "pop"; /* ['regs', 'value'] */
+char pstr34[] = "push"; /* ['regs', 'value'] */
+char pstr35[] = "res"; /* ['rules', 'value'] */
+char pstr36[] = "ret"; /* ['regs', 'rules', 'value'] */
+char pstr37[] = "reti"; /* ['regs', 'value'] */
+char pstr38[] = "retn"; /* ['regs', 'value'] */
+char pstr39[] = "rla"; /* ['regs', 'value'] */
+char pstr40[] = "rlca"; /* ['regs', 'value'] */
+char pstr41[] = "rra"; /* ['regs', 'value'] */
+char pstr42[] = "rrca"; /* ['regs', 'value'] */
+char pstr43[] = "rst"; /* ['regs', 'value'] */
+char pstr44[] = "sbc"; /* ['regs', 'value'] */
+char pstr45[] = "set"; /* ['rules', 'value'] */
+char pstr46[] = "sub"; /* ['regs', 'value'] */
+char pstr47[] = "xor"; /* ['regs', 'value'] */
 
 /*
  * The window is a sliding ring.  win is a pointer into a buffer twice
@@ -44,9 +103,195 @@ compact(void)
 	}
 }
 
-static FILE *in;
-static FILE *out;
+#define IBUF	128
+#define OBUF	128
+int infd = -1;
+int outfd = -1;
+static char ibuf[IBUF];
+static int ipos, ilen;
+static long inpos;
+static char obuf[OBUF];
+static int olen;
+static char *outpath;
+static long outcnt;
 static int ateof = 0;
+
+#ifdef CCC
+extern long seekraw(int, unsigned, int);
+static long
+fseekfd(int fd, long pos)
+{
+	if (pos >> 9) {
+		if (seekraw(fd, (unsigned)(pos >> 9), 3) < 0)
+			return -1;
+		if ((int)pos & 511)
+			if (seekraw(fd, (unsigned)pos & 511, 1) < 0)
+				return -1;
+	} else if (seekraw(fd, (unsigned)pos, 0) < 0)
+		return -1;
+	return pos;
+}
+#else
+static long
+fseekfd(int fd, long pos)
+{
+	return lseek(fd, pos, 0);
+}
+#endif
+
+void
+errout(char *s)
+{
+	write(2, s, strlen(s));
+}
+
+char *
+fmtstr(char *buf, char *fmt, ...)
+{
+	va_list ap;
+	char *p = buf, *s;
+	unsigned int n;
+	int i;
+
+	va_start(ap, fmt);
+	while (*fmt) {
+		if (*fmt != '%') {
+			*p++ = *fmt++;
+			continue;
+		}
+		fmt++;
+		switch (*fmt++) {
+		case 's':
+			s = va_arg(ap, char *);
+			while (*s)
+				*p++ = *s++;
+			break;
+		case 'd':
+			i = va_arg(ap, int);
+			n = i < 0 ? -(unsigned int)i : (unsigned int)i;
+			s = p;
+			do { *p++ = '0' + n % 10; n /= 10; } while (n);
+			if (i < 0)
+				*p++ = '-';
+			for (i = 0; i < (int)(p - s) / 2; i++) {
+				char t = s[i];
+
+				s[i] = p[-1 - i];
+				p[-1 - i] = t;
+			}
+			break;
+		case 'c':
+			*p++ = (char)va_arg(ap, int);
+			break;
+		}
+	}
+	va_end(ap);
+	*p = 0;
+	return p;
+}
+
+char *
+fmtlong(char *buf, long v)
+{
+	char *p = buf, *s;
+	int i;
+
+	s = p;
+	do { *p++ = '0' + (int)(v % 10); v /= 10; } while (v);
+	for (i = 0; i < (int)(p - s) / 2; i++) {
+		char t = s[i];
+
+		s[i] = p[-1 - i];
+		p[-1 - i] = t;
+	}
+	*p = 0;
+	return p;
+}
+
+static void
+errpath(char *pre, char *path)
+{
+	errout(pre);
+	errout(path);
+	errout("\n");
+}
+
+/* the logical input position: the next byte ingets will return */
+long
+intell(void)
+{
+	return inpos;
+}
+
+void
+inseek(long pos)
+{
+	fseekfd(infd, pos);
+	inpos = pos;
+	ipos = ilen = 0;
+}
+
+/* fgets for a raw descriptor, with the seek position kept in inpos */
+char *
+ingets(char *buf, int size)
+{
+	int n = 0, c;
+
+	while (n < size - 1) {
+		if (ipos >= ilen) {
+			ilen = read(infd, ibuf, sizeof(ibuf));
+			if (ilen <= 0) {
+				ilen = 0;
+				break;
+			}
+			ipos = 0;
+		}
+		c = (unsigned char)ibuf[ipos++];
+		inpos++;
+		buf[n++] = c;
+		if (c == '\n')
+			break;
+	}
+	buf[n] = 0;
+	return n ? buf : 0;
+}
+
+static void
+outfail(void)
+{
+	errpath("peep: write failed on ", outpath);
+	exit(1);
+}
+
+static void
+outflush(void)
+{
+	if (olen) {
+		if (write(outfd, obuf, olen) != olen)
+			outfail();
+		olen = 0;
+	}
+}
+
+static void
+outs(char *s)
+{
+	int n = strlen(s);
+
+	outcnt += n;
+	while (n > 0) {
+		int k = OBUF - olen;
+
+		if (k > n)
+			k = n;
+		memcpy(obuf + olen, s, k);
+		olen += k;
+		s += k;
+		n -= k;
+		if (olen == OBUF)
+			outflush();
+	}
+}
 
 /* the poolmap scratch area, reused across lines (see main) */
 static char *mapped;
@@ -59,7 +304,6 @@ static int mapped_sz;
  * wanting - it padded a flush out with a block of zeros - and peep is
  * the only writer, so the count is both cheap and beyond argument.
  */
-static long outcnt;
 
 /*
  * Squeeze a line down to what the rules match against: no comment, no
@@ -134,10 +378,19 @@ sdup(char *s)
 	char *p = malloc(strlen(s) + 1);
 
 	if (!p) {
-		fprintf(stderr, "peep: out of memory\n");
+		errout("peep: out of memory\n");
 		exit(1);
 	}
 	return strcpy(p, s);
+}
+
+static void
+setslot(int i, char *text, char *kbuf)
+{
+	freeline(i);
+	win[i].text = text;
+	win[i].key = sdup(kbuf);
+	win[i].kind = classify(win[i].key);
 }
 
 /*
@@ -151,11 +404,8 @@ putline(int i, char *s)
 {
 	char kbuf[KLEN];
 
-	freeline(i);
 	normalise(s, kbuf);
-	win[i].text = sdup(s);
-	win[i].key = sdup(kbuf);
-	win[i].kind = classify(win[i].key);
+	setslot(i, sdup(s), kbuf);
 }
 
 /*
@@ -177,12 +427,12 @@ readtext(void)
 	int len = 0, n;
 
 	for (;;) {
-		if (!fgets(chunk, sizeof(chunk), in))
+		if (!ingets(chunk, sizeof(chunk)))
 			break;
 		n = strlen(chunk);
 		q = p ? realloc(p, len + n + 1) : malloc(n + 1);
 		if (!q) {
-			fprintf(stderr, "peep: out of memory\n");
+			errout("peep: out of memory\n");
 			exit(1);
 		}
 		p = q;
@@ -220,15 +470,11 @@ readline(int i)
 		}
 		normalise(s, kbuf);
 		if (!kbuf[0]) {
-			fputs(s, out);
-			outcnt += strlen(s);
+			outs(s);
 			free(s);
 			continue;
 		}
-		freeline(i);
-		win[i].text = s;		/* readtext already allocated it */
-		win[i].key = sdup(kbuf);
-		win[i].kind = classify(win[i].key);
+		setslot(i, s, kbuf);	/* readtext already allocated it */
 		return 1;
 	}
 }
@@ -292,7 +538,7 @@ insline(int i, char *s)
 	int j;
 
 	if (nwin >= WINDOW) {
-		fprintf(stderr, "peep: window overflow - a rule grew its match\n");
+		errout("peep: window overflow - a rule grew its match\n");
 		exit(1);
 	}
 	for (j = nwin; j > i; j--) {
@@ -449,19 +695,19 @@ static struct nf {
 	char *pop;		/* what is emitted in place of the exit */
 	char nsaved;		/* text bytes the rewrite buys */
 } nftab[] = {
-	{ "call fenterw", 1, "jp fexitw", 1, 0,
+	{ pstr11, 1, "jp fexitw", 1, 0,
 	  0, 0, "\tret\n", 5 },
 	{ "call fenter", 1, "jp fexit", 1, 0,
 	  0, 0, "\tret\n", 5 },
-	{ "call fentbw", 2, "call fexbw", 2, ".dw -2",
+	{ pstr9, 2, "call fexbw", 2, ".dw -2",
 	  "\tpush\tbc\n", 0, "\tpop\tbc\n\tret\n", 7 },
 	{ "call fentb", 2, "call fexb", 2, ".dw -2",
 	  "\tpush\tbc\n", 0, "\tpop\tbc\n\tret\n", 7 },
-	{ "call fentxw", 2, "call fexxw", 2, ".dw -2",
+	{ pstr12, 2, "call fexxw", 2, ".dw -2",
 	  "\tpush\tix\n", 0, "\tpop\tix\n\tret\n", 5 },
 	{ "call fentx", 2, "call fexx", 2, ".dw -2",
 	  "\tpush\tix\n", 0, "\tpop\tix\n\tret\n", 5 },
-	{ "call fentbxw", 2, "call fexbxw", 2, ".dw -4",
+	{ pstr10, 2, "call fexbxw", 2, ".dw -4",
 	  "\tpush\tbc\n", "\tpush\tix\n", "\tpop\tix\n\tpop\tbc\n\tret\n", 3 },
 	{ "call fentbx", 2, "call fexbx", 2, ".dw -4",
 	  "\tpush\tbc\n", "\tpush\tix\n", "\tpop\tix\n\tpop\tbc\n\tret\n", 3 },
@@ -470,12 +716,6 @@ static struct nf {
 
 #define NFPAT	64		/* a line longer than this is left alone */
 
-static void
-outs(char *s)
-{
-	fputs(s, out);
-	outcnt += strlen(s);
-}
 
 static struct nf *nfent;	/* the armed entry's table row */
 static long nfpos1, nfpos2;	/* where its two lines begin */
@@ -508,10 +748,10 @@ nfover(long pos, int len, char *body)
 	 * overwritten are bytes already flushed or just flushed, and
 	 * stdio never learns the offset moved.
 	 */
-	fflush(out);
-	lseek(fileno(out), pos, 0);
-	write(fileno(out), buf, p);
-	lseek(fileno(out), outcnt, 0);
+	outflush();
+	fseekfd(outfd, pos);
+	write(outfd, buf, p);
+	fseekfd(outfd, outcnt);
 }
 
 static void
@@ -613,7 +853,7 @@ nfemit(char *text, char *key)
 void
 usage(void)
 {
-	fprintf(stderr, "usage: peep [-v] input.s output.s\n");
+	errout("usage: peep [-v] input.s output.s\n");
 	exit(1);
 }
 
@@ -657,34 +897,28 @@ main(int argc, char **argv)
 	if (!inf || !outf)
 		usage();
 
-	in = fopen(inf, "r");
-	if (!in) {
-		fprintf(stderr, "peep: cannot open %s\n", inf);
+	infd = open(inf, O_RDONLY);
+	if (infd < 0) {
+		errpath("peep: cannot open ", inf);
 		exit(1);
 	}
-	out = fopen(outf, "w");
-	if (!out) {
-		fprintf(stderr, "peep: cannot create %s\n", outf);
+#ifdef linux
+	outfd = creat(outf, 0600);
+#else
+	outfd = creat(outf, 0644);
+#endif
+	if (outfd < 0) {
+		errpath("peep: cannot create ", outf);
 		exit(1);
 	}
-	/*
-	 * The target's stdio has CP/M text mode in it: a \r slipped in
-	 * ahead of every \n on the way out, \r eaten and ctrl-Z taken
-	 * for the end on the way in.  This is a byte-for-byte rewrite
-	 * of an LF-only file, so both streams would want to run binary.
-	 *
-	 * Nothing does that here any more.  _IOBINARY is gone - nothing
-	 * ever tested it, and its bit is _IORW now, so setting it would
-	 * tell fseek these streams were read-write when they are not -
-	 * and what was left was an ifdef around two comments.
-	 */
+	outpath = outf;
 
 	/*
 	 * Before the window starts: find the literal blocks that spell
 	 * the same bytes and elect survivors.  The window then drops the
 	 * losers and rewrites every reference on the way out.
 	 */
-	poolscan(in);
+	poolscan();
 
 	vinit(&vbase);
 	fill();
@@ -699,7 +933,7 @@ main(int argc, char **argv)
 			/* a merged literal: the label and its data go */
 			delline(0, 1);
 			fill();
-			while (nwin > 0 && pooldata(win[0].text)) {
+			while (nwin > 0 && isdata(win[0].text)) {
 				delline(0, 1);
 				fill();
 			}
@@ -722,7 +956,7 @@ main(int argc, char **argv)
 			if (sz > mapped_sz) {
 				mapped = realloc(mapped, sz);
 				if (!mapped) {
-					fprintf(stderr, "peep: out of memory\n");
+					errout("peep: out of memory\n");
 					exit(1);
 				}
 				mapped_sz = sz;
@@ -754,9 +988,10 @@ main(int argc, char **argv)
 		fill();
 	}
 
-	fclose(in);
-	if (fclose(out)) {
-		fprintf(stderr, "peep: write failed on %s\n", outf);
+	outflush();
+	close(infd);
+	if (close(outfd)) {
+		errpath("peep: write failed on ", outf);
 		exit(1);
 	}
 	if (verbose)

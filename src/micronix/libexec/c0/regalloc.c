@@ -1,10 +1,11 @@
 /*
  * Register allocation and frame offset assignment for locals
  */
-#include <stdlib.h>
+#include "p1null.h"
 #include "p1core.h"
+#include "error.h"
 #include "p1type.h"
-#include "p1name.h"
+#include "p1namedef.h"
 #include "p1stmt.h"
 #include "p1lex.h"
 
@@ -23,7 +24,8 @@ assignFrmOff(struct name *func)
 {
 	struct name *p;
 	struct local *n, *locals;
-	int off, maxoff, i;
+	int off, maxoff;
+	unsigned char i;
 	int mark[MAXBLKLVL];
 	unsigned char arrays, prevlvl, prevblk;
 
@@ -174,10 +176,12 @@ assignFrmOff(struct name *func)
 }
 
 /* Check if variable can be allocated to a register */
-int
-canAlloc(struct local *n, int no_arg_regs)
+char
+canAlloc(struct local *n, unsigned char no_arg_regs)
 {
 	if (n->reg != REG_NONE || n->addr_taken)
+		return 0;
+	if (n->type->flags & (TF_ARRAY | TF_AGGREGATE))
 		return 0;
 	/*
 	 * A static local lives at a label, not in the frame and not in
@@ -209,9 +213,6 @@ allocRegs(struct local *locals)
 	/* Allocate register-marked variables first */
 	for (n = locals; n; n = n->next) {
 		if (!(n->sclass & SC_REGISTER) || !canAlloc(n, no_arg_regs))
-			continue;
-		/* an aggregate is its storage, whatever it was asked for */
-		if (n->type->flags & (TF_ARRAY | TF_AGGREGATE))
 			continue;
 		if ((n->type->flags & TF_POINTER) && !(regs & 1)) {
 			n->reg = REG_IX;
@@ -246,8 +247,6 @@ allocRegs(struct local *locals)
 			 * pointer usually takes IX first - which is exactly
 			 * what was hiding it in qsort.
 			 */
-			if (n->type->flags & (TF_ARRAY | TF_AGGREGATE))
-				continue;
 			/* Only use IX if pointer is used for field access */
 			if (n->agg_refs > 0) {
 				if (!best || n->agg_refs > best->agg_refs)
@@ -285,8 +284,6 @@ allocRegs(struct local *locals)
 		for (n = locals; n; n = n->next) {
 			if (!canAlloc(n, no_arg_regs))
 				continue;
-			if (n->type->flags & (TF_ARRAY | TF_AGGREGATE))
-				continue;
 			if (n->type->size == 2 && n->ref_count > 1)
 				if (!best || n->ref_count > best->ref_count)
 					best = n;
@@ -298,8 +295,6 @@ allocRegs(struct local *locals)
 	if (!(regs & 2)) {
 		for (n = locals; n; n = n->next) {
 			if (!canAlloc(n, no_arg_regs))
-				continue;
-			if (n->type->flags & (TF_ARRAY | TF_AGGREGATE))
 				continue;
 			if (n->type->size == 1 && n->ref_count > 1) {
 				if (!(regs & 4)) { n->reg = REG_B; regs |= 4; }

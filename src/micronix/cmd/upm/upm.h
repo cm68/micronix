@@ -172,18 +172,22 @@ struct fcb {
 	char	name[8];	/* 0x01 - filename */
 	char	ft[3];		/* 0x09 - filetype; ft[0] carries R/O */
 	uchar	ex;		/* 0x0c - extent */
-	uchar	s1;		/* 0x0d */
+	uchar	s1;		/* 0x0d - CP/M 3 last record byte count */
 	uchar	s2;		/* 0x0e */
 	uchar	rc;		/* 0x0f - records in this extent */
 	uchar	dm[8];		/* 0x10 - the first eight disk-map bytes */
 	uchar	bc;		/* 0x18 - last record byte count; 0 = full */
 	char	fd;		/* 0x19 - the micronix file descriptor,
 				   -1 (0xff) when closed, so signed */
-	ushort	size;		/* 0x1a - size in bytes */
+	ushort	size;		/* 0x1a - size in (128-byte) records; the
+				   original's nrec/setrc still mask it as
+				   a byte count, which is reproduced */
 	ushort	nrec;		/* 0x1c - number of 128-byte records */
 	ushort	currec;		/* 0x1e - current record number; 0 means uncertain */
 	uchar	cr;		/* 0x20 - current record in a sequential op,
-				   filled in by the user, normally zero */
+				   filled in by the user, normally zero; on
+				   F_OPEN it is 0xff to ask for the last
+				   record byte count, which comes back here */
 	uchar	r0;		/* 0x21 - CP/M random record, low */
 	uchar	r1;		/* 0x22 - CP/M random record, mid */
 	uchar	r2;		/* 0x23 - CP/M random record, high */
@@ -195,7 +199,7 @@ extern int lc(int);
 
 extern int uniqize(struct fcb *);
 extern int name(struct fcb *, char *);
-extern int fsize(char *);
+extern int fsize(char *, int *);
 extern int openfile(char *);
 extern int setrc(struct fcb *);
 extern int closefile(int);

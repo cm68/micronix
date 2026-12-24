@@ -40,7 +40,7 @@ CFLAGS	= -O
 LIBEXEC	= /libexec
 PROG	= pass0
 COBJS	= arena.o cfold.o cpp.o emit.o filtutil.o flt.o io.o knr.o kw.o \
-	kwtab.o lex.o lexdata.o macro.o norm.o tdsrc.o util.o
+	kwtab.o lex.o lexdata.o macro.o norm.o normdecl.o normdecl2.o tdsrc.o util.o
 AOBJS	= asmkw.o
 OBJS	= $(COBJS) $(AOBJS)
 

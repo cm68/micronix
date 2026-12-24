@@ -3,11 +3,13 @@
  * prices and emits one initializer value at a time.
  */
 
-#include <stdlib.h>
+#include "p1null.h"
 #include "p1core.h"
+#include "lexeme.h"
+#include "error.h"
 #include "p1expr.h"
 #include "p1type.h"
-#include "p1name.h"
+#include "p1namedef.h"
 #include "p1lex.h"
 
 extern unsigned short curFuncId;	/* outast.c */
@@ -56,7 +58,7 @@ static int
 leadWidth(struct type *t)
 {
     struct name *m;
-    int guard = 16;		/* a type cannot nest forever */
+    unsigned char guard = 16;		/* a type cannot nest forever */
 
     while (t && guard--) {
         if (t->flags & TF_ARRAY) {
@@ -185,6 +187,82 @@ streamElided(struct type *t)
     }
 }
 
+static void
+symName(char *buf, struct name *m)
+{
+    if (m->sclass & SC_STATIC)
+        staticName(buf, m->id, m->level > 1 ? curFuncId : 0,
+            m->static_id);
+    else
+        fmtName(buf, m->id);
+}
+
+static int
+streamScalar(struct type *type)
+{
+    int size = type ? type->size : 2;
+    int totalsz, leadsz, emitted;
+    char buf[20];
+    struct expr *e;
+    long val;
+    struct name *member;
+
+    totalsz = 0;
+    leadsz = size;
+    if (type && (type->flags & (TF_ARRAY | TF_AGGREGATE)) &&
+        !((type->flags & TF_ARRAY) && type->count < 0)) {
+        totalsz = typesize(type);
+        leadsz = leadWidth(type);
+    }
+    emitted = 0;
+    e = foldTree(parseExpr(OP_PRI_COMMA));
+    if (e) {
+        if (e->op == CONST) {
+            val = (long)e->v;
+            emitted = leadsz;
+            if (leadsz == 1)
+                asmDb((int)val);
+            else if (leadsz == 4) {
+                asmDw((int)((val >> 16) & 0xffffL));
+                asmDw((int)(val & 0xffffL));
+            } else {
+                asmDw((int)val);
+                emitted = 2;
+            }
+        } else if (e->op == SYM) {
+            member = (struct name *)e->var;
+            symName(buf, member);
+            asmDwSym(buf);
+            emitted = 2;
+        } else if (e->op == PLUS && e->left->op == SYM &&
+                   e->right && (e->right->flags & E_CONST)) {
+            member = (struct name *)e->left->var;
+            {
+                char nb[32];
+
+                symName(nb, member);
+                fmtstr(buf, "%s+%d", nb, (int)e->right->v);
+            }
+            asmDwSym(buf);
+            emitted = 2;
+        } else {
+            if (leadsz == 1) {
+                asmDb(0);
+                emitted = 1;
+            } else {
+                asmDw(0);
+                emitted = 2;
+            }
+        }
+        FreeExpr(e);
+    }
+    while (emitted < totalsz) {
+        asmDb(0);
+        emitted++;
+    }
+    return 1;
+}
+
 /*
  * Stream an initializer value directly to assembly output
  * Used for static/global initializers to avoid building expression trees
@@ -193,7 +271,6 @@ streamElided(struct type *t)
 int
 streamInitVal(struct type *type)
 {
-    int size = type ? type->size : 2;
     int count = 0;
     struct type *elem_type;
     struct name *member;       /* also used as np in expr branch */
@@ -206,11 +283,9 @@ streamInitVal(struct type *type)
     unsigned short member_offset;
     unsigned char is_struct;
     cstring str;
-    int slen, arrlen, i, b;
-    int totalsz, leadsz, emitted;
-    char buf[20];              /* used as strname in STRING, buf in expr */
-    struct expr *e;
-    long val;
+    unsigned char slen;
+    int arrlen, i, b;
+    char buf[20];              /* used as strname in STRING */
 
     if (cur.type == BEGIN) {
         /* Nested initializer list */
@@ -311,151 +386,14 @@ streamInitVal(struct type *type)
             count = slen + 1;  /* Array size for char[] = "..." */
         } else {
             /* Pointer to string - just emit reference (data emitted in phase 1) */
-            fmtstr(buf, "str%d", globalStrCtr++);
+            strLabel(buf);
             asmDwSym(buf);
             count = 1;
         }
         cur.v.str = NULL;
         gettoken();
     } else {
-        /*
-         * Parse single expression, emit, free.
-         *
-         * Folded first.  This streams straight to assembly instead of
-         * building an AST, so it never reached foldTree, and the test
-         * just below asks for a CONST node - which an unfolded "a | b"
-         * is not.  Every constant expression in a static initialiser
-         * took the unsupported branch and was written as zero, at both
-         * widths, while the same expression anywhere else folded fine.
-         *
-         * cpp's keyword tables are built out of "c | HI" entries, so
-         * every skip byte in its trie was nought and only the one
-         * directive spelled without them still matched.
-         */
-        /*
-         * An AGGREGATE initialised with a scalar - "union u a = 0;",
-         * "char image[512] = 0;", "struct cmd bad[128] = 0;".
-         *
-         * This is not C in any edition.  K&R's own book does not allow
-         * a union to be initialized at all, and ANSI, which does, wants
-         * a brace-enclosed initializer for the union's first member; a
-         * bare scalar for an array or a struct is a constraint
-         * violation everywhere.  Whitesmiths accepted it and read it as
-         * "zero fill the object", and because it accepted it the idiom
-         * is through every source of that period - including this
-         * tree's own boot loader, where "union diskbuf disk0 = 0;" is a
-         * 512 byte sector buffer.
-         *
-         * So it is accepted here and the object is filled.  What could
-         * not stand was the SIZE: the value was emitted at the width of
-         * a register and that was the whole object, so a 512 byte
-         * buffer occupied two bytes and everything declared after it
-         * was laid down inside it.  Nothing was said, the program
-         * linked, and the first write through the buffer landed on the
-         * next variable.  The Micronix boot loader read one inode block
-         * and wrote 19 bytes of it over the disk spec it had just
-         * range-checked against, so the read that passed the check
-         * destroyed the limit the next one used.
-         *
-         * The same width bug reached VALID C through the braced form:
-         * "{ 0 }" on a union streams the member, and a member that is
-         * itself an array came through here and got two bytes.
-         */
-        totalsz = 0;
-        leadsz = size;
-        if (type && (type->flags & (TF_ARRAY | TF_AGGREGATE)) &&
-            !((type->flags & TF_ARRAY) && type->count < 0)) {
-            totalsz = typesize(type);
-            leadsz = leadWidth(type);
-        }
-        emitted = 0;
-        e = foldTree(parseExpr(OP_PRI_COMMA));
-        if (e) {
-            if (e->op == CONST) {
-                val = (long)e->v;  /* e->v IS the value, not a pointer */
-                emitted = leadsz;
-                if (leadsz == 1)
-                    asmDb((int)val);
-                else if (leadsz == 4) {
-                    /*
-                     * Four bytes, HIGH word first, which is how
-                     * everything that reads one expects to find it -
-                     * see QLONG.md and NUXI.  A word was emitted for
-                     * anything that was not a byte, so an initialised
-                     * long global was half a long - the next variable
-                     * sat where its other word belonged, and reading it
-                     * back gave that variable in the top half.
-                     */
-                    asmDw((int)((val >> 16) & 0xffffL));
-                    asmDw((int)(val & 0xffffL));
-                } else {
-                    asmDw((int)val);
-                    emitted = 2;
-                }
-            } else if (e->op == SYM) {
-                member = (struct name *)e->var;
-                if (member->sclass & SC_STATIC)
-                    staticName(buf, member->id,
-                        member->level > 1 ? curFuncId : 0,
-                        member->static_id);
-                else
-                    fmtstr(buf, "_%s", nameOf(member->id));
-                asmDwSym(buf);
-                emitted = 2;
-            } else if (e->op == PLUS && e->left->op == SYM &&
-                       e->right && (e->right->flags & E_CONST)) {
-                /*
-                 * The address of an element other than the first.
-                 * "&arr[0]" folds to the bare symbol and was taken by
-                 * the branch above; "&arr[n]" keeps the offset and is
-                 * a PLUS, which matched neither and was written as
-                 * zero.  The assembler takes label+offset, so say it.
-                 *
-                 * pass1's own type table is built this way:
-                 *
-                 *	{ 2, 0, 0, 0, 0, &basictypes[0] },
-                 *	{ 4, 0, 0, 0, 0, &basictypes[1] },
-                 *
-                 * so every link past the first was null and inttype,
-                 * longtype and voidtype were all zero.  The c0 that
-                 * ccc built could not name a type it had not been
-                 * given by a typedef.
-                 */
-                member = (struct name *)e->left->var;
-                if (member->sclass & SC_STATIC)
-                    {
-                        char nb[32];
-                        staticName(nb, member->id,
-                            member->level > 1 ? curFuncId : 0,
-                            member->static_id);
-                        fmtstr(buf, "%s+%d", nb, (int)e->right->v);
-                    }
-                else
-                    fmtstr(buf, "_%s+%d", nameOf(member->id),
-                        (int)e->right->v);
-                asmDwSym(buf);
-                emitted = 2;
-            } else {
-                /* Unsupported initializer - emit zero */
-                if (leadsz == 1) {
-                    asmDb(0);
-                    emitted = 1;
-                } else {
-                    asmDw(0);
-                    emitted = 2;
-                }
-            }
-            FreeExpr(e);
-        }
-        /*
-         * and the rest of the object.  totalsz is 0 for a plain scalar,
-         * so this costs nothing where nothing is needed.
-         */
-        while (emitted < totalsz) {
-            asmDb(0);
-            emitted++;
-        }
-        count = 1;
+        count = streamScalar(type);
     }
     return count;
 }

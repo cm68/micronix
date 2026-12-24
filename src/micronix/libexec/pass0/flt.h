@@ -21,7 +21,7 @@ extern unsigned char flt_decl_guard;	/* a declarator is being read */
 
 void fltinit(void);
 void flt_try(struct token *t);
-int flt_pull(struct token *t);
+unsigned char flt_pull(struct token *t);
 
 /* Parameters of the function whose body is about to start. */
 void fmadd(char *name);

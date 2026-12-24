@@ -32,6 +32,9 @@
 # links and then does the wrong system calls.
 #
 CCFLAGS	= -m cpm -O
+# The CP/M stdio.h, not lib/include's Micronix one: the FILE layout
+# and _IOBINARY are the CP/M layer's, and stdio.c is that layer.
+INC	= -i$(DEPTH)/cpm/include
 
 DEPTH	= ../..
 DIR	= libcpm
@@ -39,29 +42,31 @@ CLASS	= lib
 TARGET	= libcpm.a
 
 #
-# getargs.s did not come across from ccc's copy of this library.  It
-# was compiler output left beside getargs.c - "ld hl,(iy+4)", which
-# is not a Z80 instruction - and since %.o from %.s is preferred to
-# %.o from %.c, make built the stale one and the assembler refused
-# it.  Filtering it out of ASSRCS does not help: the rule matches the
-# file, not the list.
+# The compiler passes need a runtime, not a general CP/M C library.
+# Only the calls a pass makes are here: regular-file open/create/read/
+# write/seek/close, sbrk, exit and the signal/alarm stubs.  No stdio,
+# no device names, no user areas.  The old general library's sources
+# are still in this directory but are not built; the pass surface is
+# p1cpm.c and p1cpm.s.
 #
+CSRCS	= p1cpm.c p1drv.c stdio.c
+ASSRCS	= p1cpm_s.s
+TARGETS	= crtcpm.o libcpmp.a
+
 #
-# fakecpcl.s is the OTHER _cpm_clean: a bare ret, for a program that
-# wants no file cleanup at exit and would rather not drag the _fcb
-# table in with it.  cleanup.c is the real one.  Both in the archive
-# is a duplicate symbol as soon as anything exits, so the stub stays
-# out of it - a program that wants it names the object.
+# The code generators (c0 and c1) open only the driver's CCCn files on
+# the current drive.  They do not need the drive/user idiom, and on a
+# 62K TPA the few hundred bytes it costs are the difference between
+# c1 building fold.c and not.  libcpmp.a is the same file layer with
+# that part compiled out; libcpm.a stays the full runtime for the
+# driver, the tools and pass0, which do handle include drives.
 #
-CSRCS	= abort.c buf.c chmod.c cleanup.c close.c convtime.c creat.c dup.c \
-	 fcbname.c fclose.c fflush.c filbuf.c flsbuf.c fopen.c fprintf.c \
-	 fputc.c fread.c freopen.c fscanf.c fseek.c fwrite.c getargs.c getch.c \
-	 getfcb.c gets.c isatty.c open.c perror.c printf.c putchar.c puts.c \
-	 read.c rename.c rewind.c scanf.c seek.c seekraw.c setbuf.c signal.c \
-	 stat.c stdclean.c sys_err.c time.c ungetc.c unlink.c write.c
-ASSRCS	= _exit.s bdos.s bdoshl.s exec.s execl.s exit.s fgetc.s getuid.s \
-	 sbrk.s
-TARGETS	= crtcpm.o fakecpcl.o
+libcpmp.a: p1cpmp.o p1cpm_s.o
+	rm -f $@
+	$(LIB) cr $@ p1cpmp.o p1cpm_s.o
+
+p1cpmp.o: p1cpm.c
+	$(CCC) $(CCFLAGS) -DCPM_NOUSER $(INC) -c -o $@ $<
 
 include $(DEPTH)/GNUmakefile.inc
 

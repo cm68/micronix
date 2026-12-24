@@ -29,7 +29,7 @@ OBJS	= ld.o
 all: $(PROG)
 
 $(PROG): $(OBJS)
-	$(CC) $(CFLAGS) -o $@ $(OBJS) /lib/libutil.a
+	$(CC) $(CFLAGS) -o $@ $(OBJS)
 
 install: $(PROG)
 	mkdir -p $(BIN)

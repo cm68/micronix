@@ -1,6 +1,8 @@
-#include <stdlib.h>
+#include "p1mem.h"
 #include "p1core.h"
-#include "p1expr.h"
+#include "lexeme.h"
+#include "error.h"
+#include "p1const.h"
 #include "p1type.h"
 #include "p1name.h"
 #include "p1lex.h"
@@ -14,46 +16,7 @@ static struct dnode *dparse(int, unsigned short *, struct name **, int,
     struct type *);
 static struct type *dapply(struct type *, struct dnode *, struct name **);
 static void dfree(struct dnode *, struct name *);
-
-/*
- * Create function parameter name entry for type signature
- *
- * Allocates and initializes a name structure to represent a function parameter
- * in the function type's elem list. These entries serve dual purposes:
- *   1. Store parameter types in function type signature
- *   2. Provide names for parsefunc() to create namespace entries
- *
- * Parameter name handling:
- *   - Always duplicates name string to prevent dangling pointers
- *   - Anonymous parameters get empty string "" (not NULL)
- *   - compatFnTyp() ignores names when comparing signatures
- *
- * Level and scope:
- *   - Sets level to lexlevel+1 (function body scope)
- *   - Parameters become visible when parsefunc() processes function body
- *   - Temporary entries in type->elem, real namespace entries created later
- *
- * Parameters:
- *   name - Parameter name (can be NULL for anonymous, will be duplicated)
- *   type - Parameter type
- *
- * Returns:
- *   Newly allocated name entry with funarg kind
- *
- * Side effects:
- *   - Allocates memory for name structure and duplicates name string
- */
-struct name *
-createPrmEnt(unsigned short id, struct type *type)
-{
-    struct name *arg = (struct name *)galloc(sizeof(*arg));
-    arg->id = id;
-    arg->type = type;
-    arg->level = lexlevel + 1;
-    arg->is_tag = 0;
-    arg->kind = kfunarg;
-    return arg;
-}
+static void dparams(struct name **, unsigned char *);
 
 /*
  * A function type is its signature: the return type, the parameter
@@ -86,39 +49,6 @@ freeNameList(struct name *p)
     }
 }
 
-static int
-fargsSame(struct farg *a, struct farg *b)
-{
-    while (a && b) {
-        if (a->type != b->type)
-            return 0;
-        a = a->next;
-        b = b->next;
-    }
-    return a == b;
-}
-
-static struct type *
-fnAlloc(struct type *ret, struct farg *params, unsigned char variadic)
-{
-    struct type *t;
-    unsigned char vf;
-
-    vf = variadic ? TF_VARIADIC : 0;
-    for (t = fntypes; t; t = t->next)
-        if (t->sub == ret && (t->flags & TF_VARIADIC) == vf &&
-            fargsSame((struct farg *)t->elem, params))
-            return t;
-    t = (struct type *)permalloc(sizeof(*t));
-    t->flags = TF_FUNC | vf;
-    t->sub = ret;
-    t->count = 1;               /* elem is a farg list */
-    t->elem = (struct name *)params;
-    t->next = fntypes;
-    fntypes = t;
-    return t;
-}
-
 /*
  * The canonical type for a signature spelled as a parameter name
  * list.  The table is searched first, so a repeated signature does
@@ -129,7 +59,7 @@ fnType(struct type *ret, struct name *params, unsigned char variadic)
 {
     struct type *t;
     struct name *p;
-    struct farg *fa, *tail;
+    struct farg *fa;
     unsigned char vf;
 
     vf = variadic ? TF_VARIADIC : 0;
@@ -145,18 +75,26 @@ fnType(struct type *ret, struct name *params, unsigned char variadic)
         if (!fa && !p)
             return t;
     }
-    fa = tail = NULL;
-    for (p = params; p; p = p->next) {
-        struct farg *f = (struct farg *)permalloc(sizeof(*f));
-        f->type = p->type;
-        f->next = NULL;
-        if (tail)
-            tail->next = f;
-        else
-            fa = f;
-        tail = f;
+    fa = NULL;
+    {
+        struct farg **tailp = &fa;
+
+        for (p = params; p; p = p->next) {
+            struct farg *f = (struct farg *)permalloc(sizeof(*f));
+            f->type = p->type;
+            f->next = NULL;
+            *tailp = f;
+            tailp = &f->next;
+        }
     }
-    return fnAlloc(ret, fa, vf);
+    t = (struct type *)permalloc(sizeof(*t));
+    t->flags = TF_FUNC | vf;
+    t->sub = ret;
+    t->count = 1;
+    t->elem = (struct name *)fa;
+    t->next = fntypes;
+    fntypes = t;
+    return t;
 }
 
 /*
@@ -405,7 +343,12 @@ prmDecl(void)
     else if (param_type->flags & TF_FUNC)
         param_type = getType(TF_POINTER, param_type, 0);
 
-    arg = createPrmEnt(nameid, param_type);
+    arg = (struct name *)galloc(sizeof(*arg));
+    arg->id = nameid;
+    arg->type = param_type;
+    arg->level = lexlevel + 1;
+    arg->is_tag = 0;
+    arg->kind = kfunarg;
     if (psclass & SC_REGISTER)
         arg->sclass = SC_REGISTER;
     return arg;
@@ -420,11 +363,11 @@ prmDecl(void)
 static void
 dparams(struct name **paramsp, unsigned char *variadic)
 {
-    struct name *arg, *param_tail;
+    struct name *arg, **param_tail;
 
     *paramsp = NULL;
     *variadic = 0;
-    param_tail = NULL;
+    param_tail = paramsp;
     while (cur.type != RPAR && cur.type != E_O_F) {
         if (cur.type == ELLIPSIS) {
             gettoken();
@@ -435,11 +378,8 @@ dparams(struct name **paramsp, unsigned char *variadic)
         if (!arg)
             break;
         arg->next = NULL;
-        if (param_tail)
-            param_tail->next = arg;
-        else
-            *paramsp = arg;
-        param_tail = arg;
+        *param_tail = arg;
+        param_tail = &arg->next;
 
         if (cur.type == COMMA) {
             gettoken();
@@ -604,13 +544,9 @@ declare(struct type **btp, unsigned char struct_elem)
 char
 isCastStart(void)
 {
-    /* Check for type keywords */
-    if (isTypeToken(cur.type)) {
-        return 1;
-    }
-
-    /* typedef names cannot reach here: cpp dissolves them */
-    return 0;
+    /* Type keywords are in range 128-138 (INT, CHAR, ... VOID);
+     * typedef names cannot reach here: cpp dissolves them */
+    return cur.type >= INT && cur.type <= VOID;
 }
 
 /*
@@ -656,17 +592,27 @@ dnew(unsigned char dop)
 }
 
 static struct dnode *
+dnewfun(void)
+{
+    struct name *params;
+    unsigned char variadic;
+    struct dnode *n;
+
+    dparams(&params, &variadic);
+    n = dnew(D_FUN);
+    n->params = params;
+    n->variadic = variadic;
+    return n;
+}
+
+static struct dnode *
 dappend(struct dnode *head, struct dnode *tail)
 {
-    struct dnode *p;
+    struct dnode **pp = &head;
 
-    if (!head)
-        return tail;
-    if (!tail)
-        return head;
-    for (p = head; p->next; p = p->next)
-        ;
-    p->next = tail;
+    while (*pp)
+        pp = &(*pp)->next;
+    *pp = tail;
     return head;
 }
 
@@ -689,19 +635,13 @@ dsuffix(void)
             if (cur.type == RBRACK)
                 n->dim = -1;
             else {
-                parseConst(RBRACK);
+                parseConst();
                 n->dim = (int)constVal;
             }
             expect(RBRACK, ER_D_AD);
         } else {
-            struct name *params;
-            unsigned char variadic;
-
             gettoken();
-            dparams(&params, &variadic);
-            n = dnew(D_FUN);
-            n->params = params;
-            n->variadic = variadic;
+            n = dnewfun();
         }
         n->next = head;
         head = n;
@@ -746,14 +686,9 @@ dparse(int namemode, unsigned short *nameid, struct name **namep,
              * "int (void)".  The '(' is the function suffix; the
              * tokens after it are the parameter list.
              */
-            struct name *params;
-            unsigned char variadic;
             struct dnode *n;
 
-            dparams(&params, &variadic);
-            n = dnew(D_FUN);
-            n->params = params;
-            n->variadic = variadic;
+            n = dnewfun();
             head = dappend(head, n);
             head = dappend(head, dsuffix());
         }

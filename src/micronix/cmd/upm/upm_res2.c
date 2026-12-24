@@ -42,7 +42,7 @@ int closename(char *);
 char * cpystr(char *, char *);
 int cseek(int, struct fcb *);
 int erase(int);
-int fsize(char *);
+int fsize(char *, int *);
 int isdir(char *);
 int openfile(char *);
 int putb(char *, int);
@@ -288,7 +288,8 @@ flushpending()
  *
  * Called by cclose and before a size query.  bc is initialized from stat
  * at open, cleared to "full" when a write passes the old end, and set from
- * cr by setatt when the F6' bit is set; 0 means the record is full.
+ * cr by setatt when F6' (bit 7 of FCB+6) is set; 0 means the record is
+ * full.
  */
 void
 flushbyte(fcb)
@@ -301,7 +302,15 @@ struct fcb *fcb;
 	seek(fcb->fd, pending_rec >> 2, 3);
 	if (pending_rec & 3)
 		seek(fcb->fd, (pending_rec & 3) << 7, 1);
-	nbytes = fcb->bc ? fcb->bc : 0x80;
+
+	/*
+	 * Only the last record of the file can be short.  A write to a
+	 * record in the middle is a full record, whatever bc happens to
+	 * say from the file's last record or an earlier F_ATTRIB.
+	 */
+	nbytes = 0x80;
+	if (fcb->size != 0 && pending_rec == fcb->size - 1)
+		nbytes = fcb->bc ? fcb->bc : 0x80;
 	write(fcb->fd, pending, nbytes);
 	pending_valid = 0;
 }
@@ -314,6 +323,12 @@ struct fcb *fcb;
  * went past the old end.  A short write is an error.  The size field
  * tracks currec rather than bytes here, which is the odd thing the binary
  * does and is reproduced as such.
+ *
+ * cseek comes first, as it does in the original.  It reopens a file a
+ * previous read closed at EOF (the CP/M C library reads the last record
+ * to preserve its tail before rewriting it) and flushes the deferred
+ * record.  Without it a partial record written after a short read would
+ * go to a closed descriptor.
  */
 cwrite(fn, fcb)
 int fn;
@@ -321,13 +336,14 @@ struct fcb *fcb;
 {
 	int rec;
 
+	cseek(fn, fcb);
+
 	rec = (fn == 'S') ? ((fcb->ex << 7) | fcb->cr)
 			  : ((fcb->r1 << 8) | fcb->r0);
 
 	if (rec >= fcb->size)		/* past the old end: new full record */
 		fcb->bc = 0;
 
-	flushpending();
 	memcpy(pending, dma, 0x80);
 	pending_valid = 1;
 	pending_fcb = fcb;
@@ -396,21 +412,37 @@ struct fcb *fcb;
 /*
  * csize - BDOS function 35, compute the file size.
  *
- * Puts the file's size, in 128-byte records, into the three CP/M random
- * record bytes.  fsize does the stat and the division; this just names
- * the file and copies the answer into r0/r1.
+ * Puts the file's size, in 128-byte records (the last record's number
+ * plus one), into the three CP/M random record bytes.  fsize does the
+ * stat and the division; this just names the file and copies the answer
+ * into r0/r1.  The high byte stays zero: a file this TPA can reach is
+ * well inside 16 bits of records.
+ *
+ * This is the virtual size only.  To get the exact byte length, a program
+ * asks F_OPEN for the last record byte count by setting CR to 0FFh, or
+ * reads it from S1 (FCB+13) below, which is where the tree's CP/M C
+ * library (_fsize) looks after this call.  F_SFIRST/F_SNEXT's ENTRY+13
+ * is not built here.
+ *
+ * Returns 0, or -1 when the file is not there (the CP/M 3 error return).
+ * The original _csize has no error path; the -1 is the CP/M 3 addition.
  */
 csize(fcb)
 struct fcb *fcb;
 {
 	int size;
+	int err;
 
 	flushbyte(fcb);		/* a deferred record is part of the size */
 	name(fcb, buf);
-	size = fsize(buf);
+	size = fsize(buf, &err);
+	if (err)
+		return -1;
 	fcb->r0 = size;
 	fcb->r1 = size >> 8;
 	fcb->r2 = 0;
+	fcb->s1 = statbuf[10] & 0x7F;	/* the last record byte count */
+	return 0;
 }
 
 /*
@@ -420,14 +452,20 @@ struct fcb *fcb;
  * up.  The size is a 24-bit little-endian count in the stat buffer at
  * offset 9; the record count is the top byte times 512 plus the bottom
  * two bytes over 128, rounded up when the low seven bits are set.
+ * Returns 0 and sets *err when the file is not there, so an empty file
+ * and a missing one can be told apart without stealing a record value.
  */
-fsize(name)
+fsize(name, err)
 char *name;
+int *err;
 {
 	int nrec;
 
-	if (stat(name, statbuf) < 0)
+	if (stat(name, statbuf) < 0) {
+		*err = 1;
 		return 0;
+	}
+	*err = 0;
 
 	nrec = (statbuf[9] << 9) | ((statbuf[10] | (statbuf[11] << 8)) >> 7);
 	if ((statbuf[10] | (statbuf[11] << 8)) & 0x7F)

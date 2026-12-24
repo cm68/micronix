@@ -5,8 +5,7 @@
  *
  * XXX - maybe use character type bitmask
  */
-#include <stdlib.h>
-#include <string.h>
+#include "sys.h"
 #include "cpp.h"
 
 static unsigned char incomment = 0;
@@ -46,7 +45,7 @@ char strbuf[STRBUFSIZE];
 /* getlit(): out-of-band "terminator after backslash-newline" marker */
 #define GL_END 0x100
 static char bigbuf[BIGBUFSIZE];
-static int bigbuflen;
+static unsigned short bigbuflen;
 
 unsigned long readcppconst();
 char cpppseudofunc();
@@ -78,16 +77,6 @@ unsigned char tflags;
  * Side effects:
  *   - Advances token stream if match succeeds (calls gettoken())
  */
-char
-match(token_t t)
-{
-    if (cur.type == t) {
-        gettoken();
-        return 1;
-    }
-    return 0;
-}
-
 /*
  * Check if current character matches and consume it if so
  *
@@ -241,9 +230,8 @@ getint(unsigned char base)
 {
     long i = 0;
     unsigned int b = base;  /* keep uchar out of long arithmetic (zc3) */
-    unsigned int d;
     unsigned char c;
-    int len = 0;
+    unsigned char any = 0;
 
     while (1) {
         c = curchar;
@@ -258,20 +246,19 @@ getint(unsigned char base)
         } else {
             c -= '0';
         }
-        if ((c+1) > base) {
-            /* decimal digit out of range for this base (e.g. 9 in octal) */
+        if (c >= base) {
+            /* digit out of range for this base (e.g. 9 in octal) */
             if (c < 10) {
                 gripe(ER_C_BD);
             }
             break;
         }
-        d = c;
-        i = i * b + d;
+        i = i * b + c;
         advance();
-        len++;
+        any = 1;
     }
     /* if no characters are consumed, note the error if base 2 or 16 */
-    if ((len == 0) && ((base == 2) || (base == 16))) {
+    if (!any && ((base == 2) || (base == 16))) {
         gripe(ER_C_CD);
     }
     return i;
@@ -292,19 +279,38 @@ getint(unsigned char base)
  * applied one factor of ten at a time; that can be a few units in the
  * last place away from a correctly rounded conversion.
  */
+static int fval_e;
+
+/* Bring m back under 2^24, one rounded bit at a time. */
+static unsigned long
+fnormal(unsigned long m)
+{
+    while (m >= 0x1000000l) {
+        m = (m + 1) >> 1;
+        fval_e++;
+    }
+    return m;
+}
+
+/* m * 10 + digit, the mantissa's decimal accumulate step */
+static unsigned long
+facc(unsigned long m, unsigned char c)
+{
+    return m * 10 + (c - '0');
+}
+
 static long
-floatval(char *s)
+floatval(unsigned char *s)
 {
     unsigned long m = 0;
-    int e = 88;                 /* value is m * 10^e10; m is an integer */
     int e10 = 0;
-    int nd = 0;
+    unsigned char nd = 0;
 
     while (*s == '0')
         s++;
-    while (*s >= '0' && *s <= '9') {
+    while ((unsigned char)(*s - '0') < 10) {
         if (nd < 9) {
-            m = m * 10 + (*s - '0');
+            m = facc(m, *s);
             nd++;
         } else
             e10++;
@@ -312,10 +318,10 @@ floatval(char *s)
     }
     if (*s == '.') {
         s++;
-        while (*s >= '0' && *s <= '9') {
+        while ((unsigned char)(*s - '0') < 10) {
             if (nd < 9) {
                 if (nd || *s != '0') {
-                    m = m * 10 + (*s - '0');
+                    m = facc(m, *s);
                     nd++;
                 }
                 e10--;
@@ -324,12 +330,12 @@ floatval(char *s)
         }
     }
     if ((*s | 0x20) == 'e') {
-        int neg = 0;
+        unsigned char neg = 0;
         int v = 0;
         s++;
         if (*s == '+' || *s == '-')
             neg = *s++ == '-';
-        while (*s >= '0' && *s <= '9') {
+        while ((unsigned char)(*s - '0') < 10) {
             if (v < 1000)
                 v = v * 10 + (*s - '0');
             s++;
@@ -341,41 +347,27 @@ floatval(char *s)
     else if (e10 < -200)
         e10 = -200;
     if (m == 0)
-        return 0;
-    while (m < 0x800000L) {
+        return zret();
+    fval_e = 88;
+    while (m < 0x800000l) {
         m <<= 1;
-        e--;
+        fval_e--;
     }
-    while (m >= 0x1000000L) {
-        m = (m >> 1) + (m & 1);
-        e++;
-    }
+    m = fnormal(m);
     while (e10 > 0) {
-        m *= 10;
-        while (m >= 0x1000000L) {
-            m = (m >> 1) + (m & 1);
-            e++;
-        }
+        m = fnormal(m * 10);
         e10--;
     }
     while (e10 < 0) {
-        unsigned long q, r;
-        m *= 16;
-        q = m / 10;
-        r = m - q * 10;
-        m = q + (r >= 5);
-        e -= 4;
-        if (m >= 0x1000000L) {
-            m = (m >> 1) + (m & 1);
-            e++;
-        }
+        m = fnormal(((m << 4) + 5) / 10);
+        fval_e -= 4;
         e10++;
     }
-    if (e > 127 || e < 0) {
+    if (fval_e > 127 || fval_e < 0) {
         gripe(ER_C_CD);
-        return 0;
+        return zret();
     }
-    return (long)(((unsigned long)e << 24) | m);
+    return (long)(((unsigned long)fval_e << 24) | m);
 }
 
 /*
@@ -526,19 +518,56 @@ top:
  *   - May report error for malformed character literal or a floating
  *     constant outside the seven-bit exponent's range
  */
+static unsigned char
+fltlook(void)
+{
+    unsigned char nc;
+    unsigned char isflt;
+
+    isflt = 0;
+    if (curchar >= '0' && curchar <= '9' && tbtop) {
+        unsigned char *q = (unsigned char *)tbtop->storage + tbtop->offset;
+        int n = tbtop->valid - tbtop->offset;
+
+        while (n && *q >= '0' && *q <= '9')
+            q++, n--;
+        if (n && *q == '.') {
+            nc = --n ? q[1] : 0;
+            if (nc >= '0' && nc <= '9')
+                isflt = 1;
+            else if ((nc | 0x20) == 'e')
+                isflt = 1;
+            else if (nc < 'a' || nc > 'z') {
+                if (nc != '_')
+                    isflt = 1;
+            }
+        } else if (n && (*q | 0x20) == 'e') {
+            q++, n--;
+            if (n && (*q == '+' || *q == '-'))
+                q++, n--;
+            if (n && *q >= '0' && *q <= '9')
+                isflt = 1;
+        }
+    }
+    if (!isflt && curchar == '.' && nextchar >= '0' && nextchar <= '9')
+        isflt = 1;
+    return isflt;
+}
+
 char
 isnumber()
 {
     unsigned char base;
     unsigned char c;
-    unsigned char nc;
     char *p;
-    int isflt;
 
     if (charmatch('\'')) {
+        int ch;
+
         termin = '\'';  /* Tell getlit() what terminates this literal */
-        next.v.numeric = getlit();
-        if (next.v.numeric == GL_END || curchar != '\'') {
+        ch = getlit();
+        next.v.numeric = ch;
+        if (ch == GL_END || curchar != '\'') {
             gripe(ER_C_CD);
         }
         advance();
@@ -554,26 +583,7 @@ isnumber()
      * that straddles a buffer refill falls through to the integer
      * path and is diagnosed there rather than read as a wrong value.
      */
-    isflt = 0;
-    if (curchar >= '0' && curchar <= '9' && tbtop) {
-        char *q = tbtop->storage + tbtop->offset;
-        int n = tbtop->valid - tbtop->offset;
-
-        while (n > 0 && *q >= '0' && *q <= '9')
-            q++, n--;
-        if (n > 0 && *q == '.') {
-            nc = n > 1 ? q[1] : 0;
-            if ((nc >= '0' && nc <= '9') || (nc | 0x20) == 'e' ||
-                !((nc >= 'a' && nc <= 'z') || nc == '_'))
-                isflt = 1;
-        } else if (n > 0 && (*q | 0x20) == 'e') {
-            q++, n--;
-            if (n > 0 && (*q == '+' || *q == '-'))
-                q++, n--;
-            isflt = n > 0 && *q >= '0' && *q <= '9';
-        }
-    }
-    if (isflt || (curchar == '.' && nextchar >= '0' && nextchar <= '9')) {
+    if (fltlook()) {
         p = strbuf;
         if (curchar == '.')
             *p++ = '0';         /* .5 is 0.5 */
@@ -606,7 +616,7 @@ isnumber()
             }
         }
         *p = '\0';
-        next.v.numeric = floatval(strbuf);
+        next.v.numeric = floatval((unsigned char *)strbuf);
         c = curchar | 0x20;
         if (c == 'f' || c == 'l')
             advance();
@@ -696,9 +706,7 @@ issym()
     char *s = strbuf;
 
     /* if not a symbol starter */
-    if (!(((curchar >= 'a') && (curchar <= 'z')) || 
-          ((curchar >= 'A') && (curchar <= 'Z')) ||
-          (curchar == '_'))) {
+    if (!is_id_start(curchar)) {
         return 0;
     }
 
@@ -706,10 +714,7 @@ issym()
         *s++ = curchar;
         *s = 0;
 
-        if (!((nextchar >= 'A' && nextchar <= 'Z') ||
-            (nextchar >= 'a' && nextchar <= 'z') ||
-            (nextchar >= '0' && nextchar <= '9') ||
-            (nextchar == '_'))) {
+        if (!is_id_cont(nextchar)) {
             break;
         }
         advance();
@@ -832,7 +837,7 @@ doCpp(unsigned char t)
     struct cond *c;
     unsigned long v;
 
-
+    c = cond;
     switch (t) {
     case PP_IF:
         v = readcppconst();
@@ -863,73 +868,67 @@ doCpp(unsigned char t)
         skiptoeol();
         return;
     case PP_ENDIF:
-        if (!(tflags & ONELINE)) {
-            skiptoeol();
-        }
-#ifdef DEBUG
-        if (VERBOSE(V_CPP)) {
-            fdprintf(2,"#endif: cond=%p", cond);
-            if (cond) {
-                fdprintf(2," flags=0x%02x (C_TRUE=%d)",
-                    cond->flags, !!(cond->flags & C_TRUE));
-            }
-            fdprintf(2,"\n");
-        }
-#endif
-        if (!cond) {
-            gripe(ER_C_CU);
-            return;
-        }
-        c = cond;
-        cond = c->next;
-        free(c);
-#ifdef DEBUG
-        if (VERBOSE(V_CPP)) {
-            fdprintf(2,"After pop: cond=%p", cond);
-            if (cond) {
-                fdprintf(2," flags=0x%02x (C_TRUE=%d)",
-                    cond->flags, !!(cond->flags & C_TRUE));
-            }
-            fdprintf(2,"\n");
-        }
-#endif
-        return;
     case PP_ELSE:
         if (!(tflags & ONELINE)) {
             skiptoeol();
         }
-        if (!cond) {
+#ifdef DEBUG
+        if (VERBOSE(V_CPP)) {
+            fdprintf(2,"#endif: cond=%p", c);
+            if (c) {
+                fdprintf(2," flags=0x%02x (C_TRUE=%d)",
+                    c->flags, !!(c->flags & C_TRUE));
+            }
+            fdprintf(2,"\n");
+        }
+#endif
+        if (!c) {
             gripe(ER_C_CU);
             return;
         }
-        if (cond->flags & C_ELSESEEN) {
+        if (t == PP_ENDIF) {
+            cond = c->next;
+            free(c);
+#ifdef DEBUG
+            if (VERBOSE(V_CPP)) {
+                fdprintf(2,"After pop: cond=%p", cond);
+                if (cond) {
+                    fdprintf(2," flags=0x%02x (C_TRUE=%d)",
+                        cond->flags, !!(cond->flags & C_TRUE));
+                }
+                fdprintf(2,"\n");
+            }
+#endif
+            return;
+        }
+        if (c->flags & C_ELSESEEN) {
             gripe(ER_C_ME);
             return;
         }
-        cond->flags |= C_ELSESEEN;  /* Mark that we've seen #else */
-        if (cond->flags & C_TRUESEEN) {
+        c->flags |= C_ELSESEEN;  /* Mark that we've seen #else */
+        if (c->flags & C_TRUESEEN) {
             /* Already had a true condition, #else block should be false */
-            cond->flags &= ~C_TRUE;
+            c->flags &= ~C_TRUE;
         } else {
             /* Haven't had a true condition yet, #else block should be true */
-            cond->flags |= (C_TRUE | C_TRUESEEN);
+            c->flags |= (C_TRUE | C_TRUESEEN);
         }
         return;
     case PP_ELIF:
-        if (!cond) {
+        if (!c) {
             skiptoeol();
             gripe(ER_C_CU);
             return;
         }
         v = readcppconst();
-        if (cond->flags & C_ELSESEEN) {
+        if (c->flags & C_ELSESEEN) {
             gripe(ER_C_ME);
             return;
         }
-        if (cond->flags & C_TRUESEEN) {
-            cond->flags ^= C_TRUE;
+        if (c->flags & C_TRUESEEN) {
+            c->flags ^= C_TRUE;
         } else {
-            cond->flags |= (v ? (C_TRUE | C_TRUESEEN) : 0);
+            c->flags |= (v ? (C_TRUE | C_TRUESEEN) : 0);
         }
         /*
          * Don't call skiptoeol() - readcppconst() in ONELINE mode
@@ -937,14 +936,6 @@ doCpp(unsigned char t)
          */
         return;
     case PP_DEFINE:
-        skipws1();
-        if (!issym()) {
-            gripe(ER_C_MN);
-            return;
-        }
-        advance();
-        macdefine(strbuf);
-        return;
     case PP_UNDEF:
         skipws1();
         if (!issym()) {
@@ -952,7 +943,10 @@ doCpp(unsigned char t)
             return;
         }
         advance();
-        macundefine(strbuf);
+        if (t == PP_DEFINE)
+            macdefine(strbuf);
+        else
+            macundefine(strbuf);
         return;
     case PP_PRAGMA:
         skiptoeol();
@@ -1095,13 +1089,6 @@ char eqtok[] = {
  *   - Frees cur.v.name if cur.type == SYM
  *   - Sets cur.v.name to NULL
  */
-void
-freetoken()
-{
-    /* SYM names are interned (pool-owned) - nothing to free here.
-     * STRING memory persists; filter buffers may still reference it. */
-}
-
 /*
  * Get next token from input stream
  *
@@ -1182,6 +1169,50 @@ freetoken()
  *   - Updates incomment, lineend, tflags
  *   - Writes to preprocessor output and/or asm buffer
  */
+static void
+readasm(void)
+{
+    unsigned char c;
+    unsigned char depth = 1;
+    char *p;
+    unsigned char asmbig = 0;
+
+    skipallws();
+    if (curchar != '{')
+        return;
+    bigbuflen = 0;
+    advance();
+    while (depth && (c = curchar)) {
+        if (c == '{')
+            depth++;
+        else if (c == '}') {
+            depth--;
+            if (depth == 0)
+                break;
+        }
+        if (bigbuflen < BIGBUFSIZE - 1)
+            bigbuf[bigbuflen++] = c;
+        else
+            asmbig = 1;
+        advance();
+    }
+    bigbuf[bigbuflen] = 0;
+    if (curchar == '}') advance();
+    while (bigbuflen && (bigbuf[bigbuflen-1] == ' ' ||
+           bigbuf[bigbuflen-1] == '\t' ||
+           bigbuf[bigbuflen-1] == '\n'))
+        bigbuf[--bigbuflen] = 0;
+    p = bigbuf;
+    while (*p == ' ' || *p == '\t' || *p == '\n') p++;
+    if (p != bigbuf) {
+        bigbuflen = strlen(p);
+        memcpy(bigbuf, p, bigbuflen + 1);
+    }
+    if (asmbig)
+        error("asm block too long (limit 511)");
+    pendingAsm = bigbuf;
+}
+
 /* Track when newline encountered for asm capture semicolon insertion */
 unsigned char lineend = 0;
 
@@ -1190,8 +1221,6 @@ gettoken()
 {
     token_t t;
     register unsigned char c;
-
-    freetoken();
 
     memcpy(&cur, &next, sizeof(cur));
     /* Track what just became cur for label detection on NEXT token */
@@ -1240,42 +1269,39 @@ gettoken()
             break;
         }
         /* Handle comments before checking for preprocessor directives */
-        if (c == '/') {
-            if (nextchar == '*') {
-                /*
-                 * Always enter comment mode, even if already in one
-                 * (nested comments become single comment)
-                 */
-#ifdef DEBUG
-                if (VERBOSE(V_TOKEN)) {
-                    fdprintf(2,"Found comment start at line %d\n", lineno);
-                }
-#endif
-                incomment = 1;
-                advance();
-                advance();
-                continue;
-            }
-        }
-        if (!incomment && (c == '/') && (nextchar == '/')) {
-            skiptoeol();
-            continue;
-        }
-        if ((incomment) && (c == '*') && (nextchar == '/')) {
+        if (c == '/' && nextchar == '*') {
+            /*
+             * Always enter comment mode, even if already in one
+             * (nested comments become single comment)
+             */
 #ifdef DEBUG
             if (VERBOSE(V_TOKEN)) {
-                fdprintf(2,
-                    "Found comment end at line %d, advancing past */ \n",
-                    lineno);
+                fdprintf(2,"Found comment start at line %d\n", lineno);
             }
 #endif
-            incomment = 0;
+            incomment = 1;
             advance();
             advance();
             continue;
         }
         if (incomment) {
-            advance();
+            if (c == '*' && nextchar == '/') {
+#ifdef DEBUG
+                if (VERBOSE(V_TOKEN)) {
+                    fdprintf(2,
+                        "Found comment end at line %d, advancing past */ \n",
+                        lineno);
+                }
+#endif
+                incomment = 0;
+                advance();
+                advance();
+            } else
+                advance();
+            continue;
+        }
+        if (c == '/' && nextchar == '/') {
+            skiptoeol();
             continue;
         }
         /* Now safe to check for # - we know we're not in a comment */
@@ -1312,8 +1338,7 @@ gettoken()
                      * Skip #include, #define, #undef, etc.
                      */
                     if (cond && !(cond->flags & C_TRUE)) {
-                        if (t != PP_IF && t != PP_IFDEF && t != PP_IFNDEF &&
-                            t != PP_ELIF && t != PP_ELSE && t != PP_ENDIF) {
+                        if (t < PP_IF || t > PP_ELSE) {
                             skiptoeol();
                             continue;
                         }
@@ -1357,14 +1382,14 @@ gettoken()
         c = curchar;	/* the # arm may have moved the stream */
         if (c == '\n') {
             lineend = 1;
-        }
-        if ((tflags & ONELINE) && (c == '\n')) {
-            next.type = SEMI;
-            /*
-             * Don't advance - leave curchar at newline so next
-             * gettoken() stops
-             */
-            break;
+            if (tflags & ONELINE) {
+                next.type = SEMI;
+                /*
+                 * Don't advance - leave curchar at newline so next
+                 * gettoken() stops
+                 */
+                break;
+            }
         }
         if (!(tflags & ONELINE) && cond && !(cond->flags & C_TRUE) &&
             c != '#') {
@@ -1427,55 +1452,8 @@ gettoken()
             if (t != 0xff) {
                 next.type = t;  /* keyword token directly */
                 /* Special handling for asm { } - capture raw text */
-                if (t == ASM) {
-                    /* Skip whitespace to find { */
-                    skipallws();
-                    if (curchar == '{') {
-                        int depth = 1;
-                        char *p;
-                        char asmbig = 0;
-                        bigbuflen = 0;
-                        advance();  /* skip { */
-                        /* Capture until matching } */
-                        while (depth > 0 && (c = curchar)) {
-                            if (c == '{') depth++;
-                            else if (c == '}') {
-                                depth--;
-                                if (depth == 0) break;
-                            }
-                            if (bigbuflen < BIGBUFSIZE - 1)
-                                bigbuf[bigbuflen++] = c;
-                            else
-                                asmbig = 1;
-                            advance();
-                        }
-                        bigbuf[bigbuflen] = 0;
-                        if (curchar == '}') advance();
-                        /* Trim trailing whitespace */
-                        while (bigbuflen > 0 && (bigbuf[bigbuflen-1] == ' ' ||
-                               bigbuf[bigbuflen-1] == '\t' ||
-                               bigbuf[bigbuflen-1] == '\n'))
-                            bigbuf[--bigbuflen] = 0;
-                        /* Trim leading whitespace */
-                        p = bigbuf;
-                        while (*p == ' ' || *p == '\t' || *p == '\n') p++;
-                        if (p != bigbuf) {
-                            bigbuflen = strlen(p);
-                            memcpy(bigbuf, p, bigbuflen + 1);
-                        }
-                        /*
-                         * Saying so, rather than assembling whatever
-                         * fell inside 512 bytes.  It truncated mid
-                         * instruction and the assembler then failed
-                         * on a label it could not see the definition
-                         * of, which says nothing about the cause.
-                         */
-                        if (asmbig)
-                            error("asm block too long (limit 511)");
-                        /* Point to bigbuf for next token */
-                        pendingAsm = bigbuf;
-                    }
-                }
+                if (t == ASM)
+                    readasm();
                 break;
             }
             /*
@@ -1483,18 +1461,12 @@ gettoken()
              * Labels only valid at statement start - after SEMI, BEGIN, COLON,
              * LABEL, or at start. Not valid after ARROW, DOT, operators, etc.
              */
-            {
-                char is_label = 0;
-                char can_be_label = (prevTokType == SEMI || prevTokType == BEGIN ||
-                                   prevTokType == COLON || prevTokType == LABEL ||
-                                   prevTokType == 0 || prevTokType == END);
-                /* Skip whitespace to check for colon */
-                skipws1();
-                if (curchar == ':' && can_be_label) {
-                    is_label = 1;
-                    advance();  /* consume the colon */
-                }
-                next.type = is_label ? LABEL : SYM;
+            t = token_props[prevTokType] & TF_LABELPOS;
+            next.type = SYM;
+            skipws1();
+            if (curchar == ':' && t) {
+                next.type = LABEL;
+                advance();  /* consume the colon */
             }
             /* Enforce symbol length limit with warning */
             if (strlen(strbuf) > MAXSYMLEN) {
@@ -1504,16 +1476,14 @@ gettoken()
             next.v.name = intern(strbuf);
             break;
         }
-        {
-            char numtype = isnumber();
-            if (numtype) {
-                /* 3 is an L suffix, 4 a floating constant.  Both are
-                 * four-byte longs; FNUMBER only tells the walker the
-                 * value is a float bit pattern. */
-                next.type = (numtype == 4) ? FNUMBER :
-                    (numtype == 3) ? LNUMBER : NUMBER;
-                break;
-            }
+        t = isnumber();
+        if (t) {
+            /* 3 is an L suffix, 4 a floating constant.  Both are
+             * four-byte longs; FNUMBER only tells the walker the
+             * value is a float bit pattern. */
+            next.type = (t == 4) ? FNUMBER :
+                (t == 3) ? LNUMBER : NUMBER;
+            break;
         }
         /* String literal - uses bigbuf for concatenation */
         bigbuflen = 0;
@@ -1558,7 +1528,7 @@ gettoken()
         if (t == 0xff) {
             gripe(ER_C_UT);
             curchar= ';';
-            t = lookupc(simpleChars, ';');
+            t = 7;      /* simpleToks index of SEMI */
         }
 
         next.type = simpleToks[t];
@@ -1677,7 +1647,7 @@ gettoken()
 char
 cpppseudofunc()
 {
-    int r = 0;
+    unsigned char r = 0;
 
     if ((strcmp("defined", strbuf) == 0) && (tflags & CPPFUNCS)) {
         advance();
@@ -1772,8 +1742,7 @@ readcppconst()
      * STRING memory needs a real clone (the freetoken call in inner gettoken
      * may reuse the buffer). */
     if (cur.type == STRING && cur.v.str) {
-        int len = (unsigned char)cur.v.str[0] |
-                  ((unsigned char)cur.v.str[1] << 8);
+        int len = cstrlen(cur.v.str);
         saved_cur.v.str = xalloc(len + 3);
         memcpy(saved_cur.v.str, cur.v.str, len + 3);
     }

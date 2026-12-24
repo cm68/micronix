@@ -60,6 +60,20 @@ The structure, from _main down:
                                  the built-ins _dir _type _era _ren
                                  _save _pip, and _system for a "!" line
 
+Exact file sizes are CP/M 3's.  F_OPEN returns the last record byte
+count at FCB+32 when the caller sets that byte to 0FFh on entry;
+F_SIZE (35) returns the record count in the random record field and
+leaves the byte count in S1 (FCB+13); F_ATTRIB (30) takes the byte
+count from FCB+32 when F6' - bit 7 of FCB+6 - is set.  S1 is also the
+form the tree's CP/M C library uses: _fsize reads it after F_SIZE,
+close puts the written length there before F_CLOSE.  The count is kept
+in _fcb+18h (bc), and _cclose writes just those bytes of the deferred
+last record, so the Micronix file is physically exact and a CP/M 3
+program sees the same lengths it would on a real CP/M 3 disk.
+F_SFIRST/F_SNEXT still do not build the 32-byte directory entry at the
+DMA address, so ENTRY+13 is not filled; the compiler's file sizes come
+from the open/size path above.
+
 The reconstruction order that makes sense is the order the symbol table
 sorts by address: the FCB layer (_copen down through _cseek) is one
 sitting-next-to-another block of C, then the CCP, then the console

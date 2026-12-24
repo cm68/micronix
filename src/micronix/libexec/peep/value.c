@@ -29,7 +29,7 @@
 #define C_SET 2
 
 #define VN_UNKNOWN 0
-#define VN_MAX 256
+#define VN_MAX 128
 /* the "not a known constant" marker; -1 cannot serve because -1 (0xff) is a
  * real 8-bit constant, and a value known to be -1 would read as unknown */
 #define VNOTCONST 256
@@ -58,9 +58,9 @@ v8idx(char *name)
 static void
 v16idx(char *name, int *hi, int *lo)
 {
-	if (strncmp(name, "hl", 2) == 0) { *hi = VH; *lo = VL; }
-	else if (strncmp(name, "de", 2) == 0) { *hi = VD; *lo = VE; }
-	else if (strncmp(name, "bc", 2) == 0) { *hi = VB; *lo = VC; }
+	if (strncmp(name, pstr23, 2) == 0) { *hi = VH; *lo = VL; }
+	else if (strncmp(name, pstr16, 2) == 0) { *hi = VD; *lo = VE; }
+	else if (strncmp(name, pstr5, 2) == 0) { *hi = VB; *lo = VC; }
 	else { *hi = *lo = -1; }	/* sp, ix, iy: not tracked */
 }
 
@@ -92,6 +92,23 @@ static void
 setfresh(struct vstate *s, int idx)
 {
 	setconst(s, idx, VNOTCONST);
+}
+
+/* an 8-bit ALU result in A, with the carry unknown */
+static void
+setac(struct vstate *s)
+{
+	setfresh(s, VA);
+	s->c = C_UNK;
+}
+
+/* a 16-bit ALU result in HL, with the carry unknown */
+static void
+sethl(struct vstate *s)
+{
+	setfresh(s, VH);
+	setfresh(s, VL);
+	s->c = C_UNK;
 }
 
 /* parse a constant: decimal, 0x hex, or trailing-h hex; 1 on success */
@@ -186,7 +203,7 @@ vredundant(struct vstate *s, char *insn)
 	int d, src, hi, lo, n;
 
 	mnemof(insn, m, sizeof(m));
-	if (strcmp(m, "ld") != 0)
+	if (strcmp(m, pstr30) != 0)
 		return 0;
 	op = operof(insn);
 	o2 = oper2(op);
@@ -204,9 +221,9 @@ vredundant(struct vstate *s, char *insn)
 			return 0;
 		return vnconst(s->r[d]) == n ? 2 : 0;
 	}
-	if (strncmp(op, "hl,", 3) == 0) { hi = VH; lo = VL; }
-	else if (strncmp(op, "de,", 3) == 0) { hi = VD; lo = VE; }
-	else if (strncmp(op, "bc,", 3) == 0) { hi = VB; lo = VC; }
+	if (strncmp(op, pstr24, 3) == 0) { hi = VH; lo = VL; }
+	else if (strncmp(op, pstr17, 3) == 0) { hi = VD; lo = VE; }
+	else if (strncmp(op, pstr6, 3) == 0) { hi = VB; lo = VC; }
 	else
 		return 0;			/* a store, or an untracked pair */
 	if (!vnumber(o2, &n))
@@ -234,7 +251,7 @@ vnext(struct vstate *s, char *insn)
 	op = operof(insn);
 	o2 = oper2(op);
 
-	if (strcmp(m, "ld") == 0) {
+	if (strcmp(m, pstr30) == 0) {
 		d = v8idx(op);
 		if (d >= 0) {
 			src = v8idx(o2);
@@ -257,9 +274,9 @@ vnext(struct vstate *s, char *insn)
 		}
 		if (*op == '(')
 			return;				/* ld (mem),r: store */
-		if (strncmp(op, "hl,", 3) == 0) { hi = VH; lo = VL; }
-		else if (strncmp(op, "de,", 3) == 0) { hi = VD; lo = VE; }
-		else if (strncmp(op, "bc,", 3) == 0) { hi = VB; lo = VC; }
+		if (strncmp(op, pstr24, 3) == 0) { hi = VH; lo = VL; }
+		else if (strncmp(op, pstr17, 3) == 0) { hi = VD; lo = VE; }
+		else if (strncmp(op, pstr6, 3) == 0) { hi = VB; lo = VC; }
 		else
 			return;				/* sp, ix, iy: not tracked */
 		if (vnumber(o2, &n)) {
@@ -279,11 +296,11 @@ vnext(struct vstate *s, char *insn)
 		return;
 	}
 
-	if (strcmp(m, "push") == 0)
+	if (strcmp(m, pstr34) == 0)
 		return;
 
-	if (strcmp(m, "pop") == 0) {
-		if (strcmp(op, "af") == 0) {
+	if (strcmp(m, pstr33) == 0) {
+		if (strcmp(op, pstr3) == 0) {
 			setfresh(s, VA);
 			s->c = C_UNK;
 		} else {
@@ -296,21 +313,18 @@ vnext(struct vstate *s, char *insn)
 		return;
 	}
 
-	if (strcmp(m, "add") == 0) {
-		if (strncmp(op, "hl,", 3) == 0 || strncmp(op, "ix,", 3) == 0 ||
+	if (strcmp(m, pstr2) == 0) {
+		if (strncmp(op, pstr24, 3) == 0 || strncmp(op, "ix,", 3) == 0 ||
 		    strncmp(op, "iy,", 3) == 0) {
-			setfresh(s, VH);		/* 16-bit add: C changes */
-			setfresh(s, VL);
-			s->c = C_UNK;
+			sethl(s);		/* 16-bit add: C changes */
 		} else {
-			setfresh(s, VA);
-			s->c = C_UNK;
+			setac(s);
 		}
 		return;
 	}
 
-	if (strcmp(m, "adc") == 0 || strcmp(m, "sbc") == 0) {
-		if (strcmp(m, "sbc") == 0 && strcmp(op, "a,a") == 0) {
+	if (strcmp(m, pstr1) == 0 || strcmp(m, pstr44) == 0) {
+		if (strcmp(m, pstr44) == 0 && strcmp(op, "a,a") == 0) {
 			/* sbc a,a: A = -C, and the carry is preserved */
 			if (s->c == C_CLR)
 				setconst(s, VA, 0);
@@ -320,28 +334,25 @@ vnext(struct vstate *s, char *insn)
 				setfresh(s, VA);
 			return;
 		}
-		if (strncmp(op, "hl,", 3) == 0) {
-			setfresh(s, VH);
-			setfresh(s, VL);
-			s->c = C_UNK;
-		} else {
-			setfresh(s, VA);
-			s->c = C_UNK;
-		}
+		if (strncmp(op, pstr24, 3) == 0) {
+			sethl(s);
+		} else
+			setac(s);
 		return;
 	}
 
-	if (strcmp(m, "sub") == 0 || strcmp(m, "cp") == 0) {
-		if (strcmp(m, "sub") == 0)
-			setfresh(s, VA);
-		s->c = C_UNK;
+	if (strcmp(m, pstr46) == 0 || strcmp(m, pstr13) == 0) {
+		if (strcmp(m, pstr46) == 0)
+			setac(s);
+		else
+			s->c = C_UNK;
 		return;
 	}
 
-	if (strcmp(m, "and") == 0 || strcmp(m, "or") == 0 || strcmp(m, "xor") == 0) {
-		if (strcmp(m, "xor") == 0 && strcmp(op, "a") == 0)
+	if (strcmp(m, pstr4) == 0 || strcmp(m, pstr32) == 0 || strcmp(m, pstr47) == 0) {
+		if (strcmp(m, pstr47) == 0 && strcmp(op, pstr0) == 0)
 			setconst(s, VA, 0);	/* xor a: A = 0 */
-		else if (strcmp(op, "a") == 0)
+		else if (strcmp(op, pstr0) == 0)
 			;			/* or a / and a: A unchanged */
 		else
 			setfresh(s, VA);	/* or/and/xor r|n: A = A op x */
@@ -349,7 +360,7 @@ vnext(struct vstate *s, char *insn)
 		return;
 	}
 
-	if (strcmp(m, "inc") == 0 || strcmp(m, "dec") == 0) {
+	if (strcmp(m, pstr26) == 0 || strcmp(m, pstr19) == 0) {
 		d = v8idx(op);
 		if (d >= 0) {
 			setfresh(s, d);		/* 8-bit: flags change, C does not */
@@ -363,20 +374,18 @@ vnext(struct vstate *s, char *insn)
 		return;
 	}
 
-	if (strcmp(m, "neg") == 0) {
-		setfresh(s, VA);
-		s->c = C_UNK;			/* C = (A != 0) */
+	if (strcmp(m, pstr31) == 0) {
+		setac(s);			/* C = (A != 0) */
 		return;
 	}
 
-	if (strcmp(m, "cpl") == 0) {
+	if (strcmp(m, pstr14) == 0) {
 		setfresh(s, VA);		/* C untouched */
 		return;
 	}
 
-	if (strcmp(m, "daa") == 0) {
-		setfresh(s, VA);
-		s->c = C_UNK;
+	if (strcmp(m, pstr15) == 0) {
+		setac(s);
 		return;
 	}
 
@@ -390,10 +399,9 @@ vnext(struct vstate *s, char *insn)
 		return;
 	}
 
-	if (strcmp(m, "rla") == 0 || strcmp(m, "rra") == 0 ||
-	    strcmp(m, "rlca") == 0 || strcmp(m, "rrca") == 0) {
-		setfresh(s, VA);
-		s->c = C_UNK;
+	if (strcmp(m, pstr39) == 0 || strcmp(m, pstr41) == 0 ||
+	    strcmp(m, pstr40) == 0 || strcmp(m, pstr42) == 0) {
+		setac(s);
 		return;
 	}
 
@@ -413,19 +421,19 @@ vnext(struct vstate *s, char *insn)
 		return;
 	}
 
-	if (strcmp(m, "res") == 0 || strcmp(m, "set") == 0) {
+	if (strcmp(m, pstr35) == 0 || strcmp(m, pstr45) == 0) {
 		d = v8idx(oper2(op));
 		if (d >= 0)
 			setfresh(s, d);
 		return;
 	}
 
-	if (strcmp(m, "ex") == 0) {
-		if (strncmp(op, "af", 2) == 0) {
+	if (strcmp(m, pstr21) == 0) {
+		if (strncmp(op, pstr3, 2) == 0) {
 			setfresh(s, VA);
 			s->c = C_UNK;
-		} else if (strncmp(op, "de,hl", 5) == 0 ||
-			   strncmp(op, "hl,de", 5) == 0) {
+		} else if (strncmp(op, pstr18, 5) == 0 ||
+			   strncmp(op, pstr25, 5) == 0) {
 			int t;
 			t = s->r[VD]; s->r[VD] = s->r[VH]; s->r[VH] = t;
 			t = s->r[VE]; s->r[VE] = s->r[VL]; s->r[VL] = t;
@@ -436,20 +444,20 @@ vnext(struct vstate *s, char *insn)
 		return;
 	}
 
-	if (strcmp(m, "exx") == 0) {
+	if (strcmp(m, pstr22) == 0) {
 		vinit(s);			/* bc, de, hl swapped with shadow */
 		return;
 	}
 
-	if (strcmp(m, "call") == 0) {
+	if (strcmp(m, pstr8) == 0) {
 		vinit(s);			/* caller-saved set and the flags */
 		return;
 	}
 
-	if (strcmp(m, "jp") == 0 || strcmp(m, "jr") == 0 ||
-	    strcmp(m, "ret") == 0 || strcmp(m, "djnz") == 0 ||
-	    strcmp(m, "reti") == 0 || strcmp(m, "retn") == 0 ||
-	    strcmp(m, "rst") == 0) {
+	if (strcmp(m, pstr28) == 0 || strcmp(m, pstr29) == 0 ||
+	    strcmp(m, pstr36) == 0 || strcmp(m, pstr20) == 0 ||
+	    strcmp(m, pstr37) == 0 || strcmp(m, pstr38) == 0 ||
+	    strcmp(m, pstr43) == 0) {
 		vreset(s);
 		return;
 	}

@@ -6,11 +6,8 @@
  * including the whole of pass1's world costs cpp the room it needs to
  * hold the source.  See p1expr.h for what the split is for.
  */
-#include <stdlib.h>
-#ifdef CCC
-#include <unixio.h>
-#else
-#endif
+#include "p1mem.h"
+#include "p1io.h"
 #include "debug.h"
 #include "token.h"		/* token_t */
 #undef DEF_ERRMSG
@@ -21,13 +18,11 @@
 
 extern void fatal(error_t e);
 extern char *filename;
-#include <unistd.h>
 
 #define DEF_ERRMSG
 #include "error.h"
 
-int error;
-int exitCode = 0;  /* Global exit code: 0=success, 1=errors occurred */
+char exitCode = 0;  /* Global exit code: 0=success, 1=errors occurred */
 
 static char errbuf[128];
 
@@ -40,7 +35,6 @@ gripe(error_t errcode)
     if (i > ER_WTF - 1) i = ER_WTF - 1;
     p = fmtstr(errbuf, "%s:%d: %s\n", filename, lineno, errmsg[i]);
     write(2, errbuf, p - errbuf);
-    error = errcode;
     exitCode = 1;
 }
 
@@ -91,20 +85,6 @@ recover(error_t errcode, token_t skipto)
     while ((cur.type != skipto) && (cur.type != E_O_F)) {
         gettoken();
     }
-}
-
-/*
- * the next token must be 'check'.  if it isn't, gripe about it and skip
- * until we find 'skipto'
- */
-void
-need(token_t check, token_t skipto, error_t errcode)
-{
-    if (cur.type == check) {
-        gettoken();
-        return;
-    }
-    recover(errcode, skipto);
 }
 
 /*

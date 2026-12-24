@@ -16,48 +16,80 @@
  * drops the duplicate blocks and rewrites references - outside
  * quotes only, because the corpus itself contains "str%d".
  *
- * The tables are sized for the worst file in the tree with room to
- * spare, and small enough that the Z80 build can afford them: six
- * bytes a string plus the remap words.
+ * The state is two fields per string id - a long offset/map and a
+ * one-byte hash - with only the first 256 ids in static storage and
+ * further chunks allocated only when a file reaches them.
  */
-#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include "peep.h"
 
 /*
- * 1024, and it was 3072.  Four arrays are indexed by this - a long,
- * an unsigned short and two shorts - so every entry costs ten bytes
- * of bss, and 3072 of them were 30,720 of peep's 31,422.
- *
- * Measured over every assembly file cpp, c0 and c1 compile to: the
- * high water mark is 586, in c1/rules.s, and the next largest is 141.
- * The old comment here said rules.c holds ~1300, which counts rules
- * and not pool entries.
+ * Sized to the largest file the compiler's sources produce: the
+ * high-water id is 689 in pass2/rules.s (the older uncompressed form
+ * had the same maximum), and the next largest source stays under 141.
  *
  * Overflow is the gentlest kind there is - "too rich for the table:
  * no pooling", a missed optimisation and not an error - so this can
  * be sized to what is seen rather than to what might arrive.
  */
-#define POOLMAX	1024
+#define POOLMAX	704
 
-static long spos[POOLMAX];		/* file offset of the block's data */
-static unsigned short shash[POOLMAX];	/* quick signature */
-static short slen[POOLMAX];		/* data lines in the block */
-static short smap[POOLMAX];		/* survivor this id resolves to */
+/*
+ * spos holds the data offset while scanning; after the scan a merged
+ * label is marked -(survivor + 2) and a label with no data stays -1.
+ * So the offset itself says whether there is a block and where a
+ * duplicate resolves - no separate length or map arrays.
+ *
+ * The first 256 ids live in static storage; only a file with more
+ * labels than that pays for the overflow chunks, and there only for
+ * the chunk it reaches.  Most files stay below 64 labels.
+ */
+#define POOLBASE	256
+static long spos0[POOLBASE];
+static unsigned char shash0[POOLBASE];
+static long *spos_ch[POOLMAX / POOLBASE + 1];
+static unsigned char *shash_ch[POOLMAX / POOLBASE + 1];
+#define SPOS(i) (spos_ch[(i) >> 8][(i) & (POOLBASE - 1)])
+#define SHASH(i) (shash_ch[(i) >> 8][(i) & (POOLBASE - 1)])
 static int nstr;			/* highest id seen + 1 */
+
+static void
+growpool(int id)
+{
+	int base, n, i, c;
+	long *sp;
+	unsigned char *sh;
+
+	if (id < POOLBASE)
+		return;
+	c = id >> 8;
+	if (spos_ch[c])
+		return;
+	base = id & ~(POOLBASE - 1);
+	n = POOLMAX - base;
+	if (n > POOLBASE)
+		n = POOLBASE;
+	sp = malloc(n * sizeof(long));
+	sh = malloc(n);
+	if (!sp || !sh) {
+		errout("peep: out of memory\n");
+		exit(1);
+	}
+	for (i = 0; i < n; i++) {
+		sp[i] = 0;
+		sh[i] = 0;
+	}
+	spos_ch[c] = sp;
+	shash_ch[c] = sh;
+}
 
 static int poolon;			/* tables valid */
 
-long poolsaved;
 long poolmerged;
 
 /* the id when the line is exactly "strN:", else -1 */
 
-/* prototypes for functions defined below */
-#ifndef __GNUC__
-int rewind(FILE *);
-#endif
 int
 strlabel(char *line)
 {
@@ -91,7 +123,7 @@ isdata(char *line)
  * fact rather than a probability.
  */
 int
-sameblock(FILE *f, int a, int b)
+sameblock(int a, int b)
 {
 	/*
 	 * Data lines, not any line: a .db is under KLEN and a comment
@@ -99,22 +131,36 @@ sameblock(FILE *f, int a, int b)
 	 * comparison still answers the question it was asked.
 	 */
 	char la[KLEN], lb[KLEN];
-	long save = ftell(f);
-	long pa = spos[a], pb = spos[b];
-	int i, same = 1;
+	long save = intell();
+	long pa = SPOS(a), pb = SPOS(b);
+	int same = 1, da, db;
 
-	if (slen[a] != slen[b])
-		return 0;
-	for (i = 0; i < slen[a]; i++) {
-		fseek(f, pa, 0);
-		if (!fgets(la, sizeof(la), f)) { same = 0; break; }
-		pa = ftell(f);
-		fseek(f, pb, 0);
-		if (!fgets(lb, sizeof(lb), f)) { same = 0; break; }
-		pb = ftell(f);
-		if (strcmp(la, lb) != 0) { same = 0; break; }
+	for (;;) {
+		inseek(pa);
+		if (!ingets(la, sizeof(la)))
+			da = 0;
+		else {
+			da = isdata(la);
+			pa = intell();
+		}
+		inseek(pb);
+		if (!ingets(lb, sizeof(lb)))
+			db = 0;
+		else {
+			db = isdata(lb);
+			pb = intell();
+		}
+		if (!da || !db) {
+			if (da != db)
+				same = 0;
+			break;
+		}
+		if (strcmp(la, lb) != 0) {
+			same = 0;
+			break;
+		}
 	}
-	fseek(f, save, 0);
+	inseek(save);
 	return same;
 }
 
@@ -123,7 +169,7 @@ sameblock(FILE *f, int a, int b)
  * before the window starts; leaves the stream rewound.
  */
 void
-poolscan(FILE *f)
+poolscan(void)
 {
 	/*
 	 * Only labels and .db lines are looked for, and both are well
@@ -134,36 +180,36 @@ poolscan(FILE *f)
 	char line[KLEN];
 	int id, i, j, n;
 	long at;
-	unsigned short h;
+	unsigned char h;
 	char *p;
 
 	nstr = 0;
 	poolon = 0;
-	for (i = 0; i < POOLMAX; i++)
-		smap[i] = -1;
-
+	spos_ch[0] = spos0;
+	shash_ch[0] = shash0;
 	id = -1;
-	while ((at = ftell(f)), fgets(line, sizeof(line), f)) {
+	while ((at = intell()), ingets(line, sizeof(line))) {
 		i = strlabel(line);
 		if (i >= 0) {
-			if (i >= POOLMAX)
+			if (i >= POOLMAX) {
+				inseek(0);
 				return;		/* too rich for the table: no pooling */
+			}
+			growpool(i);
 			id = i;
 			if (id >= nstr)
 				nstr = id + 1;
-			spos[id] = -1;
-			slen[id] = 0;
-			shash[id] = 0;
+			SPOS(id) = -1;
+			SHASH(id) = 0;
 			continue;
 		}
 		if (id >= 0 && isdata(line)) {
-			if (spos[id] < 0)
-				spos[id] = at;
-			h = shash[id];
+			if (SPOS(id) < 0)
+				SPOS(id) = at;
+			h = SHASH(id);
 			for (p = line; *p; p++)
-				h = (h << 3) + (h >> 13) + (unsigned char)*p;
-			shash[id] = h;
-			slen[id]++;
+				h = (h << 3) + (unsigned char)*p;
+			SHASH(id) = h;
 		} else {
 			id = -1;
 		}
@@ -172,21 +218,20 @@ poolscan(FILE *f)
 	/* survivors: first block with each content keeps its label */
 	n = 0;
 	for (i = 0; i < nstr; i++) {
-		if (slen[i] == 0)
+		if (SPOS(i) < 0)
 			continue;
-		smap[i] = i;
 		for (j = 0; j < i; j++) {
-			if (smap[j] != j || slen[j] == 0)
+			if (SPOS(j) < 0)
 				continue;
-			if (shash[i] == shash[j] && sameblock(f, i, j)) {
-				smap[i] = j;
+			if (SHASH(i) == SHASH(j) && sameblock(i, j)) {
+				SPOS(i) = -(long)(j + 2);
 				poolmerged++;
 				n++;
 				break;
 			}
 		}
 	}
-	rewind(f);
+	inseek(0);
 	if (n > 0)
 		poolon = 1;
 }
@@ -202,14 +247,7 @@ poolskip(char *line)
 	id = strlabel(line);
 	if (id < 0 || id >= nstr)
 		return 0;
-	return smap[id] >= 0 && smap[id] != id;
-}
-
-/* while skipping: the block's own data lines go too */
-int
-pooldata(char *line)
-{
-	return isdata(line);
+	return SPOS(id) <= -2;
 }
 
 /*
@@ -227,8 +265,7 @@ poolmap(char *line, char *out, int outsz)
 	char *tail;
 
 	if (!poolon) {
-		strncpy(out, line, outsz - 1);
-		out[outsz - 1] = '\0';
+		strcpy(out, line);
 		return;
 	}
 	while (*p && d < end) {
@@ -244,9 +281,9 @@ poolmap(char *line, char *out, int outsz)
 			tail = p + 3;
 			while (*tail >= '0' && *tail <= '9')
 				id = id * 10 + (*tail++ - '0');
-			if (id < nstr && smap[id] >= 0 && smap[id] != id)
-				id = smap[id];
-			d += sprintf(d, "str%d", id);
+			if (id < nstr && SPOS(id) <= -2)
+				id = (int)(-SPOS(id) - 2);
+			d = fmtstr(d, "str%d", id);
 			p = tail;
 			continue;
 		}

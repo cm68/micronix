@@ -78,7 +78,7 @@ OWN_UPDATE = 1
 
 include $(DEPTH)/GNUmakefile.inc
 
-.PHONY: hostcc hostrt toolchain bootstrap sysinstall sysrt install-man-host install-host footprint
+.PHONY: hostcc hostrt toolchain bootstrap sysinstall sysrt install-man-host install-host footprint cpmdist
 
 #
 # The librarian, built for the HOST.
@@ -278,6 +278,15 @@ hostrt:
 	cp lib/libc/libc.a lib/libunix/libunix.a lib/libunix/crt0.o \
 	   lib/libccc/libccc.a lib/libfloat/libfloat.a $(HOSTROOT)/ccc/lib
 	#
+	# The CP/M runtime is the pass-only one: a target directory keeps
+	# its own libc.a and its own crtcpm.o, and -m cpm reads them from
+	# here.  hostrt used to leave cpm empty because nothing built -m
+	# cpm in the tree except formatmw, with its own -i.
+	#
+	@mkdir -p $(HOSTROOT)/ccc/lib/cpm
+	cp lib/libc/libc.a lib/libcpm/libcpm.a lib/libcpm/libcpmp.a \
+	   lib/libcpm/crtcpm.o $(HOSTROOT)/ccc/lib/cpm
+	#
 	# No micronix headers go here any more, and that is the change.
 	# The compiler resolves <sys/...> out of this directory when a
 	# build does not say otherwise, so filling it meant a second
@@ -308,6 +317,80 @@ hostrt:
 			$(HOSTROOT)/ccc/include/cpm/$${f##*/}; \
 	done
 	@echo "runtime in $(HOSTROOT)/ccc/lib"
+
+# ---------------------------------------------------------------------
+# cpmdist - the CP/M distribution in one top-level directory.
+#
+# The compiler is built twice, and the CP/M half has its own shape:
+# .COM files, 8.3 library names, flat headers.  This gathers them in
+# $(HOSTROOT)/cpm, beside the ccc/ runtime tree, so a CP/M disk can be
+# populated from one place.
+#
+# The passes are built in throwaway copies under cpm/.build: building
+# with -m cpm in the source directories would overwrite the Micronix
+# passes the rest of the tree links and the footprint gate measures.
+# The copies are cleaned first, or make would keep the Micronix binary
+# it finds already newer than its sources.
+#
+# asz and ld use fopen/printf/fgetc, which the pass-only libcpm does
+# not have.  They are attempted and left out with a message when the
+# link fails; the compiler passes themselves need no stdio.
+# ---------------------------------------------------------------------
+CPMDIST	= $(HOSTROOT)/cpm
+CPMBUILD = $(CPMDIST)/.build
+CPMPASSES = pass0 c0 c1
+
+cpmdist: toolchain
+	rm -rf $(CPMDIST)
+	mkdir -p $(CPMDIST) $(CPMBUILD)
+	cp lib/libc/libc.a $(CPMDIST)/libc.a
+	cp lib/libcpm/libcpm.a $(CPMDIST)/libcpm.a
+	cp lib/libcpm/libcpmp.a $(CPMDIST)/libcpmp.a
+	cp lib/libcpm/crtcpm.o $(CPMDIST)/crtcpm.o
+	cp lib/libccc/libccc.a $(CPMDIST)/libccc.a
+	cp lib/libfloat/libfloat.a $(CPMDIST)/libfloat.a
+	cp lib/libutil/libutil.a $(CPMDIST)/libutil.a
+	for f in lib/include/*.h cpm/include/*.h; do \
+		b=$$(basename $$f); \
+		cp $$f $(CPMDIST)/$$b; \
+	done
+	for d in $(CPMPASSES); do \
+		cp -a libexec/$$d $(CPMBUILD)/$$d; \
+		$(MAKE) -C $(CPMBUILD)/$$d DEPTH=$(CURDIR) clean >/dev/null 2>&1 || true; \
+		libs='$(CURDIR)/lib/libccc/libccc.a'; \
+		case $$d in c0|c1) libs="$$libs $(CURDIR)/lib/libcpm/libcpmp.a";; esac; \
+		$(MAKE) -C $(CPMBUILD)/$$d DEPTH=$(CURDIR) \
+			CCFLAGS='-m cpm -O' TREELIBS= LIBS="$$libs" \
+			INC='-I$(CURDIR)/include' all || exit 1; \
+		cp $(CPMBUILD)/$$d/$$d $(CPMDIST)/$$d.com; \
+	done
+	$(MAKE) -C cmd/ccc cpm
+	cp cmd/ccc/ccc.com $(CPMDIST)/ccc.com
+	for d in peep astpp; do \
+		cp -a libexec/$$d $(CPMBUILD)/$$d; \
+		$(MAKE) -C $(CPMBUILD)/$$d DEPTH=$(CURDIR) clean >/dev/null 2>&1 || true; \
+		if $(MAKE) -C $(CPMBUILD)/$$d DEPTH=$(CURDIR) \
+			CCFLAGS='-m cpm -O' TREELIBS= INC='-I$(CURDIR)/include' all \
+			>$(CPMBUILD)/$$d.log 2>&1; then \
+			cp $(CPMBUILD)/$$d/$$d $(CPMDIST)/$$d.com; \
+		else \
+			echo "cpmdist: $$d needs a stdio runtime; not included"; \
+		fi; \
+	done
+	for d in asz ld; do \
+		cp -a cmd/$$d $(CPMBUILD)/$$d; \
+		$(MAKE) -C $(CPMBUILD)/$$d DEPTH=$(CURDIR) clean >/dev/null 2>&1 || true; \
+		if $(MAKE) -C $(CPMBUILD)/$$d DEPTH=$(CURDIR) \
+			CCFLAGS='-m cpm -O' TREELIBS= INC='-I$(CURDIR)/include' all \
+			>$(CPMBUILD)/$$d.log 2>&1; then \
+			cp $(CPMBUILD)/$$d/$$d $(CPMDIST)/$$d.com; \
+		else \
+			echo "cpmdist: $$d needs a stdio runtime; not included"; \
+		fi; \
+	done
+	rm -rf $(CPMBUILD)
+	chmod 644 $(CPMDIST)/*
+	@echo "CP/M distribution in $(CPMDIST)"
 
 #
 # The same runtime, for an installed host compiler: under $(PREFIX)/ccc

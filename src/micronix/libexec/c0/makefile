@@ -31,9 +31,9 @@ LIBS	= /lib/libccc.a
 CFLAGS	= -O
 LIBEXEC	= /libexec
 PROG	= c0
-OBJS	= decl.o declare.o error.o eutil.o expr.o fold.o init.o \
+OBJS	= decl.o declparse.o declare.o error.o eutil.o expr.o fold.o init.o \
 	istream.o lexread.o name.o outast.o outfn.o outh.o parse.o \
-	pass1.o pblock.o pfx.o post.o pstmt2.o regalloc.o swcnt.o \
+	pass1.o pblock.o pfx.o post.o pstmt2.o regalloc.o skip.o swcnt.o \
 	tparse.o type.o util.o
 
 all: $(PROG)

@@ -177,5 +177,8 @@ char *errmsg[] = {
 #define ER_S_BLK 79
 #define ER_E_IC 80
 #define ER_WTF 81
+#ifndef _ERROR_T
 typedef int error_t;
+#define _ERROR_T
+#endif
 #endif

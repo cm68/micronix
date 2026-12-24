@@ -1,12 +1,14 @@
 #define	BUFSIZ		512
 /*
- * Six FILE slots: stdin, stdout and stderr hold the first three for
- * the life of the program, and three are left over for the files it
- * opens.  The FCB table underneath is cpm.h's MAXFILE (twelve), so
- * this is not the limit on files - a descriptor opened directly with
- * open() and read/written without a FILE does not use one of these.
+ * Ten FILE slots: stdin, stdout and stderr hold the first three for
+ * the life of the program, and seven are left over for the files it
+ * opens.  The assembler needs five at once (source, listing, two
+ * temporaries and the object), so the old three were not enough.  The
+ * FCB table underneath is p1cpm.c's NF, which keeps the console slot
+ * out of the file descriptors and the rest for open() and
+ * read/written without a FILE.
  */
-#define	_NFILE		6
+#define	_NFILE		10
 # ifndef FILE
 #define	uchar	unsigned char
 
@@ -24,12 +26,17 @@ extern uchar _setup;
 
 #define	_IOREAD		01	/* 0x01 */
 #define	_IOWRT		02	/* 0x02 */
-#define	_IORW		03	/* 0x03, _IOREAD|_IOWRT */
+/*
+ * _IORW is its own bit, not the OR of the two above.  fseek asks
+ * "may this stream go either way" and then clears _IOREAD and _IOWRT
+ * to leave the direction for the next read or write to claim; using
+ * the answer as the question destroyed it on the first seek.
+ */
+#define	_IORW		0100	/* 0x40 */
 #define	_IONBF		04	/* 0x04 */
 #define	_IOMYBUF	010	/* 0x08 */
 #define	_IOEOF		020	/* 0x10 */
 #define	_IOERR		040	/* 0x20 */
-#define	_IOSTRG		0100	/* 0x40 */
 /*
  * _IOBINARY records the "b" of a mode string.  Text is CP/M's default:
  * fgetc drops the \r of a \r\n pair and stops at a ctrl-Z, and fputc
@@ -46,6 +53,9 @@ extern uchar _setup;
 
 #define	FILE		struct _iobuf
 #define	EOF		(-1)
+#define	SEEK_SET	0
+#define	SEEK_CUR	1
+#define	SEEK_END	2
 
 /*
  * stdin/stdout/stderr are the first three FILE slots, spelled as
@@ -80,8 +90,17 @@ char *		fgets();
 char *		_bufallo();
 int fgetc();
 int fputc();
-int printf(char *, ...);
-int fprintf(FILE *, char *, ...);
+int fclose();
+int fflush();
+int fputs();
+int puts();
+int fread();
+int fwrite();
+int ungetc();
+int rewind();
+void perror();
+int printf();
+int fprintf();
 int sprintf(char *, char *, ...);
 
 /* vim: set tabstop=4 shiftwidth=4 noexpandtab: */

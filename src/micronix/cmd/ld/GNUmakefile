@@ -16,10 +16,9 @@ DIR	= ld
 CLASS	= cmd
 
 #
-# wsobj.c, shared with asz and nm, lives in libutil.
+# The relocation writer is local to the linker; wsobj.c is only
+# needed by nm now.
 #
-LIBS	= $(DEPTH)/lib/libutil/libutil.a
-
 CSRCS	= ld.c
 
 MANSRCS	= ld.1
@@ -31,8 +30,6 @@ include $(DEPTH)/GNUmakefile.inc
 # everything else in the tree is compiled by.  See libexec/host.mk.
 # c99 and -Dlinux, not the pass defaults (gnu89, -DDEBUG).
 #
-# wsobj is shared; the host build compiles the copy in libutil.
-HOSTSRCS = $(CSRCS) $(DEPTH)/lib/libutil/wsobj.c
 HOSTCFLAGS = -m32 -std=c99 -g -O0 -Dlinux -Wall -I. -idirafter $(DEPTH)/include
 HOSTPROG = mxld
 HOSTBIN  = bin

@@ -4,27 +4,14 @@
  * it does all semantic processing: type resolution, operator precedence,
  * expression parsing, and symbol table management.
  */
-#include <stdlib.h>
-#include <string.h>
+#include "p1sys.h"
 #include "p1core.h"
+#include "lexeme.h"
+#include "error.h"
 #include "p1expr.h"
 #include "p1name.h"
 #include "p1lex.h"
 #include "p1swcnt.h"
-/* see lexread.c: system headers are charged per file that names
- * them, and an alarm and a creat are all these three provided */
-#ifdef CCC
-#define SIGALRM 14
-extern int (*signal())();
-extern int creat(char *, int);
-extern int close(int);
-extern int write(int, char *, int);
-#else
-#include <fcntl.h>
-#include <signal.h>
-#include <unistd.h>
-#endif
-
 extern void namWrite(char *o1);	/* util.c */
 
 #ifdef DEBUG
@@ -159,13 +146,13 @@ process(char *f, char *o1, char *o2)
      * strN phase 1 emitted are the ones phase 2 refers to - the same
      * lockstep the file-wide code kept by resetting it to zero.
      */
-    pushScope("global");
+    pushScope();
     for (;;) {
-        long spanBase = lexTell();
+        long spanBase = curStart;
         unsigned short spanStr = globalStrCtr;
-        int hitEof;
+        unsigned char hitEof;
 
-        resetSpanCnts();
+        resetSwitch();
         phase = 1;
         parseSpan();
         hitEof = cur.type == E_O_F;

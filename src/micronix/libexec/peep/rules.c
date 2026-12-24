@@ -31,15 +31,12 @@
  *	ld de,-1 / or a / sbc hl,de	 38 sites	  76 bytes
  */
 #include <string.h>
-#include <stdio.h>
 #include "peep.h"
 
 int n_incsp = 0;
 int n_pushpop = 0;
 int n_pushswap = 0;
 int n_pushsave = 0;
-int n_bytestore = 0;
-int n_astore = 0;
 int n_bounce = 0;
 int n_and0 = 0;
 int n_frame = 0;
@@ -111,23 +108,6 @@ popreg(int i)
 	return regat(win[i].key + 4);
 }
 
-/*
- * The one-character operand of "ld r,c", or 0.  A key is normalised, so
- * a single-character operand is the whole operand and the line ends.
- */
-static int
-ldchar(int i, int r)
-{
-	char *k;
-
-	if (i >= nwin || win[i].kind != L_INSN)
-		return 0;
-	k = win[i].key;
-	if (k[0] != 'l' || k[1] != 'd' || k[2] != ' ' || k[3] != r ||
-	    k[4] != ',' || k[5] == '\0' || k[6] != '\0')
-		return 0;
-	return k[5];
-}
 
 /*
  * The next instruction after line i, skipping comments and blanks, or
@@ -149,7 +129,7 @@ nextinsn(i)
 }
 
 /* delete n lines at the head of the window and put s there */
-static
+static void
 replace(int n, char *s)
 {
 	delline(0, n);
@@ -157,7 +137,7 @@ replace(int n, char *s)
 }
 
 /* delete line j and the head line, then put s at the head */
-static
+static void
 replace2(int j, char *s)
 {
 	delline(j, 1);
@@ -189,7 +169,7 @@ r_incsp(void)
 		return 0;
 
 	k = n / 2;
-	sprintf(buf, "\t%s\n", win[n].key);
+	fmtstr(buf, "\t%s\n", win[n].key);
 	delline(0, n - (n & 1));
 	for (i = 0; i < k; i++)
 		insline(0, buf);
@@ -308,118 +288,6 @@ r_pushsave(void)
 }
 
 /*
- * Is A dead from line from, with a frame-exit call counted as not
- * reading it?  The fex* helpers unwind a frame off the stack; their
- * inputs are there, not in A.  The fent* helpers do read A - they pop
- * the caller's return address through AF - so they are not exempt.
- */
-static
-int
-adead(from)
-	int from;
-{
-	int i;
-
-	for (i = from; i < nwin; i++) {
-		if (win[i].kind == L_LABEL) {
-			/*
-			 * X<name> is ccc's end-of-function alias, not an
-			 * entry: A is caller-saved and is not live past
-			 * the function's last instruction.
-			 */
-			if (win[i].key[0] == 'X')
-				return 1;
-			return 0;
-		}
-		if (win[i].kind != L_INSN)
-			continue;
-		if (reads(win[i].key) & R_A) {
-			if (!starts(i, "call fex") && !starts(i, "call _fex"))
-				return 0;
-		}
-		if (writes(win[i].key) & R_A)
-			return 1;
-		if (isbranch(win[i].key))
-			return 0;
-	}
-	return 0;
-}
-
-/*
- * push hl / ld l,X / ld h,0 / ld a,l / pop hl / ld (hl),a - a byte
- * value X is zero-extended through hl only to be put back into a and
- * stored through the pointer the push saved.  The store can name X
- * directly: ld (hl),X.  The push and pop go with the zero extension.
- *
- * A is left alone by the rewrite and was set to X by the original, so
- * it has to be dead afterwards.
- *
- * c1 puts an expression dump between the statements, so the six lines
- * are found past the comments; the whole range goes, comments and all.
- */
-int
-r_bytestore(void)
-{
-	char buf[KLEN];
-	int x;
-	int i1, i2, i3, i4, i5;
-
-	if (!is(0, "push hl"))
-		return 0;
-	i1 = nextinsn(0);
-	i2 = i1 < 0 ? -1 : nextinsn(i1);
-	i3 = i2 < 0 ? -1 : nextinsn(i2);
-	i4 = i3 < 0 ? -1 : nextinsn(i3);
-	i5 = i4 < 0 ? -1 : nextinsn(i4);
-	if (i5 < 0)
-		return 0;
-	x = ldchar(i1, 'l');
-	if (x < 'b' || x > 'e')
-		return 0;
-	if (!is(i2, "ld h,0") || !is(i3, "ld a,l") ||
-	    !is(i4, "pop hl") || !is(i5, "ld (hl),a"))
-		return 0;
-	if (!adead(i5 + 1))
-		return 0;
-
-	sprintf(buf, "\tld (hl),%c\n", x);
-	replace(i5 + 1, buf);
-	n_bytestore++;
-	saved += 6;				/* seven bytes become one */
-	return 1;
-}
-
-/*
- * ld a,X / ld (hl),a - X can be stored directly, and a is not needed
- * afterwards.  The store through a is the shape the byte-value code
- * uses before it knows the value came from a register.
- *
- * Comments are skipped between the pair: c1 puts its expression dumps
- * there, and they are not instructions.
- */
-int
-r_astore(void)
-{
-	char buf[KLEN];
-	int x, j;
-
-	x = ldchar(0, 'a');
-	if (x < 'b' || x > 'e')
-		return 0;
-	j = nextinsn(0);
-	if (j < 0 || !is(j, "ld (hl),a"))
-		return 0;
-	if (!adead(j + 1))
-		return 0;
-
-	sprintf(buf, "\tld (hl),%c\n", x);
-	replace(j + 1, buf);
-	n_astore++;
-	saved += 1;
-	return 1;
-}
-
-/*
  * ld a,<something> then ld r,a - the Z80 can load most things straight
  * into r, and going through a costs the extra ld.  Absolute addresses
  * are the exception: only a can be loaded from (nn), so those stay.
@@ -448,7 +316,7 @@ r_bounce(void)
 	if (!isdead(R_A, 2))
 		return 0;
 
-	sprintf(buf, "\tld %c,%s\n", dst, src);
+	fmtstr(buf, "\tld %c,%s\n", dst, src);
 	replace(2, buf);
 	n_bounce++;
 	saved += 1;
@@ -515,7 +383,7 @@ r_fenter(void)
 int
 r_fexit(void)
 {
-	if (!is(0, "ld sp,iy") || !is(1, "pop iy") || !is(2, "ret"))
+	if (!is(0, "ld sp,iy") || !is(1, "pop iy") || !is(2, pstr36))
 		return 0;
 
 	replace(3, "\tjp\tfexit\n");
@@ -538,7 +406,7 @@ r_fexit(void)
  * label stays: anything else may target it.
  */
 static char *ccinv[] = {
-	"z", "nz", "nz", "z", "c", "nc", "nc", "c",
+	"z", "nz", "nz", "z", pstr7, "nc", "nc", pstr7,
 	"m", "p", "p", "m", "pe", "po", "po", "pe", 0
 };
 
@@ -633,7 +501,7 @@ r_invjp(void)
 	if (i < 0)
 		return 0;
 
-	sprintf(buf, "\tjp %s,%s\n", ccinv[i + 1], win[j1].key + 3);
+	fmtstr(buf, "\tjp %s,%s\n", ccinv[i + 1], win[j1].key + 3);
 	replace2(j1, buf);
 	n_invjp++;
 	saved += 3;
@@ -712,7 +580,7 @@ r_ccall(void)
 	    strcmp(ccinv[i + 1], "p") == 0)
 		return 0;
 
-	sprintf(buf, "\tcall %s,%s\n", ccinv[i + 1], win[j1].key + 5);
+	fmtstr(buf, "\tcall %s,%s\n", ccinv[i + 1], win[j1].key + 5);
 	replace2(j1, buf);
 	n_ccall++;
 	saved += 3;
@@ -741,7 +609,7 @@ r_cret(void)
 	if (!starts(0, "jp "))
 		return 0;
 	j1 = nextsig(0);
-	if (j1 < 0 || win[j1].kind != L_INSN || strcmp(win[j1].key, "ret") != 0)
+	if (j1 < 0 || win[j1].kind != L_INSN || strcmp(win[j1].key, pstr36) != 0)
 		return 0;
 	j2 = nextsig(j1);
 	if (j2 < 0 || win[j2].kind != L_LABEL)
@@ -750,7 +618,7 @@ r_cret(void)
 	if (i < 0)
 		return 0;
 
-	sprintf(buf, "\tret %s\n", ccinv[i + 1]);
+	fmtstr(buf, "\tret %s\n", ccinv[i + 1]);
 	replace2(j1, buf);
 	n_cret++;
 	saved += 3;
@@ -808,7 +676,7 @@ r_outi(void)
 	    strcmp(win[j1].key, "call _out") != 0)
 		return 0;
 
-	sprintf(buf, "\t.dw %s\n", win[0].key + 6);
+	fmtstr(buf, "\t.dw %s\n", win[0].key + 6);
 	/* back to front, so the indices stay true */
 	delline(j1, 1);
 	delline(0, 1);
@@ -864,9 +732,9 @@ r_hlarg(void)
 	char buf[10];
 	int j, k, lo, hi;
 
-	if (!is(0, "call fentbw") && !is(0, "call fentxw") &&
-	    !is(0, "call fentbxw") && !is(0, "call fentnw") &&
-	    !is(0, "call fenterw"))
+	if (!is(0, pstr9) && !is(0, pstr12) &&
+	    !is(0, pstr10) && !is(0, "call fentnw") &&
+	    !is(0, pstr11))
 		return 0;
 
 	for (j = 1; j < nwin; j++) {
@@ -886,33 +754,27 @@ r_hlarg(void)
 			saved += 6;
 			return 1;
 		}
-		if (lo == 'c' || lo == 'e') {
-			hi = lo - 1;			/* b, d */
-			k = nextsig(j);
-			if (k >= 0 && iyarg(k, ",(iy+5)") == hi) {
-				sprintf(buf, "\tld %c,h\n", hi);
-				delline(k, 1);
-				insline(k, buf);
-				saved += 4;
-			} else {
+		if (lo == 'c' || lo == 'e' || lo == 'b' || lo == 'a') {
+			if (lo == 'c' || lo == 'e') {
+				hi = lo - 1;		/* b, d */
+				k = nextsig(j);
+				if (k >= 0 && iyarg(k, ",(iy+5)") == hi) {
+					fmtstr(buf, "\tld %c,h\n", hi);
+					delline(k, 1);
+					insline(k, buf);
+					saved += 4;
+				} else
+					saved += 2;
+			} else
 				saved += 2;
-			}
-			sprintf(buf, "\tld %c,l\n", lo);
+			fmtstr(buf, "\tld %c,l\n", lo);
 			delline(j, 1);
 			insline(j, buf);
 			n_hlarg++;
-			return 1;
-		}
-		if (lo == 'b' || lo == 'a') {
-			sprintf(buf, "\tld %c,l\n", lo);
-			delline(j, 1);
-			insline(j, buf);
-			n_hlarg++;
-			saved += 2;
 			return 1;
 		}
 
-		if (starts(j, "ld (") || starts(j, "call") ||
+		if (starts(j, "ld (") || starts(j, pstr8) ||
 		    isbranch(win[j].key))
 			return 0;
 		if (writes(win[j].key) & (R_HL | R_IY))
@@ -969,7 +831,7 @@ r_hlarg(void)
  *
  * 38 sites, two bytes each.
  */
-static char *ccm1[] = { "z", "c", "nz", "nc", 0 };
+static char *ccm1[] = { "z", pstr7, "nz", "nc", 0 };
 
 int
 r_m1cmp(void)
@@ -1022,8 +884,16 @@ r_m1cmp(void)
 	if (i < 0)
 		return 0;			/* branches on a flag the add does not set */
 
-	/* %.2s keeps the mnemonic: jr c and jr nc are both encodable */
-	sprintf(buf, "\t%.2s %s,%s\n", win[j3].key, ccm1[i + 1], comma + 1);
+	/* keep the mnemonic: jr c and jr nc are both encodable */
+	{
+		char *bp = buf;
+
+		*bp++ = '\t';
+		*bp++ = win[j3].key[0];
+		*bp++ = win[j3].key[1];
+		*bp++ = ' ';
+		fmtstr(bp, "%s,%s\n", ccm1[i + 1], comma + 1);
+	}
 	/* back to front, so the indices stay true */
 	delline(j3, 1);
 	delline(j2, 1);
@@ -1052,7 +922,7 @@ r_m1cmp(void)
 int
 r_exx(void)
 {
-	if (!is(0, "exx") || !is(1, "exx"))
+	if (!is(0, pstr22) || !is(1, pstr22))
 		return 0;
 
 	delline(0, 2);
@@ -1106,13 +976,13 @@ r_reuse(void)
 	int hi, lo, ohi, olo, n, j;
 
 	mnemof(win[0].key, m, sizeof(m));
-	if (strcmp(m, "ld") != 0)
+	if (strcmp(m, pstr30) != 0)
 		return 0;
 	op = operof(win[0].key);
 	o2 = oper2(op);
 
-	if (strncmp(op, "de,", 3) == 0) { hi = VD; lo = VE; ohi = VB; olo = VC; }
-	else if (strncmp(op, "bc,", 3) == 0) { hi = VB; lo = VC; ohi = VD; olo = VE; }
+	if (strncmp(op, pstr17, 3) == 0) { hi = VD; lo = VE; ohi = VB; olo = VC; }
+	else if (strncmp(op, pstr6, 3) == 0) { hi = VB; lo = VC; ohi = VD; olo = VE; }
 	else
 		return 0;
 
@@ -1125,7 +995,7 @@ r_reuse(void)
 	if (j < 0 || win[j].kind != L_INSN)
 		return 0;
 	jop = operof(win[j].key);
-	if (strncmp(win[j].key, "add ", 4) != 0 || strncmp(jop, "hl,", 3) != 0)
+	if (strncmp(win[j].key, "add ", 4) != 0 || strncmp(jop, pstr24, 3) != 0)
 		return 0;
 	if (strncmp(jop + 3, op, 2) != 0)	/* the add consumes this pair */
 		return 0;
@@ -1134,7 +1004,7 @@ r_reuse(void)
 	if (!isdead(hi | lo, j + 1))
 		return 0;
 
-	sprintf(buf, "\tadd hl,%s\n", (hi == VD) ? "bc" : "de");
+	fmtstr(buf, "\tadd hl,%s\n", (hi == VD) ? pstr5 : pstr16);
 	replace2(j, buf);
 	n_reuse++;
 	saved += 3;
@@ -1142,13 +1012,13 @@ r_reuse(void)
 }
 
 /*
- * ld l,c / ld h,b / push hl copies BC into HL only to push it.  push
- * bc does the same thing directly, two bytes shorter.  HL has to be
- * dead after the push - the rewrite leaves it holding whatever it held
- * before the copy.
+ * ld l,c / ld h,b / <third> copies BC into HL only for a single
+ * use through it.  push hl becomes push bc, and ld a,(hl) becomes
+ * ld a,(bc); HL has to be dead after the third line, because the
+ * rewrite leaves it holding whatever it held before the copy.
  */
-int
-r_pushsrc(void)
+static int
+bc_copy(char *third, char *repl, int *count)
 {
 	int j, k;
 
@@ -1158,48 +1028,29 @@ r_pushsrc(void)
 	if (j < 0 || !is(j, "ld h,b"))
 		return 0;
 	k = nextsig(j);
-	if (k < 0 || !is(k, "push hl"))
+	if (k < 0 || !is(k, third))
 		return 0;
 	if (!isdead(R_HL, k + 1))
 		return 0;
 
 	delline(k, 1);
 	delline(j, 1);
-	replace(1, "\tpush bc\n");
-	n_pushsrc++;
+	replace(1, repl);
+	(*count)++;
 	saved += 2;
 	return 1;
 }
 
-/*
- * ld l,c / ld h,b / ld a,(hl) copies a pointer from BC into HL only to
- * dereference it once.  ld a,(bc) reads through BC directly, two bytes
- * shorter - the Z80 keeps the 8080's LDAX B.  As with r_pushsrc, HL has
- * to be dead after the load, because the rewrite leaves it holding
- * whatever it held before the copy.
- */
+int
+r_pushsrc(void)
+{
+	return bc_copy("push hl", "\tpush bc\n", &n_pushsrc);
+}
+
 int
 r_ptrload(void)
 {
-	int j, k;
-
-	if (!is(0, "ld l,c"))
-		return 0;
-	j = nextsig(0);
-	if (j < 0 || !is(j, "ld h,b"))
-		return 0;
-	k = nextsig(j);
-	if (k < 0 || !is(k, "ld a,(hl)"))
-		return 0;
-	if (!isdead(R_HL, k + 1))
-		return 0;
-
-	delline(k, 1);
-	delline(j, 1);
-	replace(1, "\tld a,(bc)\n");
-	n_ptrload++;
-	saved += 2;
-	return 1;
+	return bc_copy("ld a,(hl)", "\tld a,(bc)\n", &n_ptrload);
 }
 
 /*
@@ -1214,13 +1065,13 @@ r_ixcopy(void)
 	char buf[KLEN + 8];
 	char *src, *dst;
 
-	if (is(0, "ld c,ixl") && is(1, "ld b,ixh")) { src = "ix"; dst = "bc"; }
-	else if (is(0, "ld e,ixl") && is(1, "ld d,ixh")) { src = "ix"; dst = "de"; }
-	else if (is(0, "ld l,ixl") && is(1, "ld h,ixh")) { src = "ix"; dst = "hl"; }
+	if (is(0, "ld c,ixl") && is(1, "ld b,ixh")) { src = pstr27; dst = pstr5; }
+	else if (is(0, "ld e,ixl") && is(1, "ld d,ixh")) { src = pstr27; dst = pstr16; }
+	else if (is(0, "ld l,ixl") && is(1, "ld h,ixh")) { src = pstr27; dst = pstr23; }
 	else
 		return 0;
 
-	sprintf(buf, "\tpush %s\n\tpop %s\n", src, dst);
+	fmtstr(buf, "\tpush %s\n\tpop %s\n", src, dst);
 	replace(2, buf);
 	n_ixcopy++;
 	saved += 1;
@@ -1315,7 +1166,7 @@ r_autozero(void)
 		p = strrchr(buf, ',');
 		p[1] = 'a';
 		p[2] = 0;				/* "ld (iy+d),a" */
-		sprintf(full, "\t%s\n", buf);
+		fmtstr(full, "\t%s\n", buf);
 		delline(i, 1);
 		insline(i, full);
 	}
@@ -1356,10 +1207,10 @@ r_exde(void)
 {
 	if (!starts(0, "ex ") || !starts(1, "ex "))
 		return 0;
-	if ((strcmp(win[0].key + 3, "de,hl") != 0 &&
-	     strcmp(win[0].key + 3, "hl,de") != 0) ||
-	    (strcmp(win[1].key + 3, "de,hl") != 0 &&
-	     strcmp(win[1].key + 3, "hl,de") != 0))
+	if ((strcmp(win[0].key + 3, pstr18) != 0 &&
+	     strcmp(win[0].key + 3, pstr25) != 0) ||
+	    (strcmp(win[1].key + 3, pstr18) != 0 &&
+	     strcmp(win[1].key + 3, pstr25) != 0))
 		return 0;
 
 	delline(0, 2);
@@ -1448,7 +1299,7 @@ r_bitset(void)
 	if (!starts(0, "ld a,(") || !starts(2, "ld ("))
 		return 0;
 	mnemof(win[1].key, m, sizeof(m));
-	if (strcmp(m, "or") != 0 && strcmp(m, "and") != 0)
+	if (strcmp(m, pstr32) != 0 && strcmp(m, pstr4) != 0)
 		return 0;
 	op0 = oper2(operof(win[0].key));	/* "(ix+d)" */
 	if (!memok(op0))
@@ -1460,7 +1311,7 @@ r_bitset(void)
 	if (!vnumber(o2, &n))
 		return 0;
 
-	if (strcmp(m, "or") == 0) {
+	if (strcmp(m, pstr32) == 0) {
 		if (n <= 0 || n > 255 || (n & (n - 1)) != 0)
 			return 0;			/* not a single bit */
 		k = bitindex(n);
@@ -1477,7 +1328,7 @@ r_bitset(void)
 		return 0;
 
 	saved += (strncmp(op0, "(hl", 3) == 0) ? 2 : 4;
-	sprintf(buf, "\t%s %d,%s\n", set ? "set" : "res", k, op0);
+	fmtstr(buf, "\t%s %d,%s\n", set ? pstr45 : pstr35, k, op0);
 	replace(3, buf);
 	n_bitset++;
 	return 1;
@@ -1745,7 +1596,7 @@ r_idxbase(void)
 	if (pop < 0 || !rh || !rl)
 		return 0;
 
-	sprintf(buf, "\tld de,%s\n", op);
+	fmtstr(buf, "\tld de,%s\n", op);
 	delline(pop, 1);
 	delline(1, 1);			/* push hl */
 	replace(1, buf);		/* ld hl,BASE -> ld de,BASE */
@@ -1811,7 +1662,7 @@ r_ldhla(void)
 	if (!isdead(R_HL, nxt + 1))
 		return 0;
 	/* "ld hl,(M)" -> "ld a,(M)" */
-	sprintf(buf, "\tld a,%s\n", win[0].key + 6);
+	fmtstr(buf, "\tld a,%s\n", win[0].key + 6);
 	replace2(nxt, buf);
 	n_ldhla++;
 	saved += 1;
@@ -1851,8 +1702,6 @@ applyrules(void)
 			return 1;
 		if (r_pushswap())
 			return 1;
-		if (0 && r_bytestore())
-			return 1;
 		if (r_pushsave())
 			return 1;
 		return r_pushpop();
@@ -1882,8 +1731,6 @@ applyrules(void)
 		if (k[3] == 'd' && r_m1cmp())	/* ld de,-1 */
 			return 1;
 		if (k[3] == 'a') {
-			if (0 && r_astore())		/* ld a,x ; ld (hl),a */
-				return 1;
 			if (r_bounce())		/* ld a,x then ld r,a */
 				return 1;
 			if (r_and0())		/* ld a,x then and 0 */
@@ -1913,31 +1760,37 @@ applyrules(void)
 void
 report(void)
 {
-	/*
-	 * Two calls, not one.  A string literal is bounded at 126
-	 * characters here - past that c0 says "expr paren" or, spliced,
-	 * "unknown error" - and the one line this used to be was 125,
-	 * so the counters added since would have run it off the end.
-	 */
-	fprintf(stderr, "peep: frame %d  incsp %d  pushpop %d"
+	char buf[256];
+	char *p;
+
+	p = fmtstr(buf, "peep: frame %d  incsp %d  pushpop %d"
 		"  bounce %d  and0 %d  invjp %d  oarg %d\n",
 		n_frame, n_incsp, n_pushpop, n_bounce, n_and0, n_invjp,
 		n_outi);
-	fprintf(stderr, "peep: exx %d  m1cmp %d  ccall %d  cret %d"
-		"  jpnext %d  hlarg %d  noframe %d  pool %ld = %ld bytes\n",
+	errout(buf);
+	p = fmtstr(buf, "peep: exx %d  m1cmp %d  ccall %d  cret %d"
+		"  jpnext %d  hlarg %d  noframe %d  pool ",
 		n_exx, n_m1cmp, n_ccall, n_cret, n_jpnext, n_hlarg,
-		n_noframe, poolmerged, saved);
-	fprintf(stderr, "peep: constdup %d  orclr %d  reuse %d  pushsrc %d"
+		n_noframe);
+	p = fmtlong(p, poolmerged);
+	p = fmtstr(p, " = ");
+	p = fmtlong(p, saved);
+	fmtstr(p, " bytes\n");
+	errout(buf);
+	p = fmtstr(buf, "peep: constdup %d  orclr %d  reuse %d  pushsrc %d"
 		"  ptrload %d  ixcopy %d  autozero %d  xordup %d\n",
 		n_constdup, n_orclr, n_reuse, n_pushsrc, n_ptrload, n_ixcopy,
 		n_autozero, n_xordup);
-	fprintf(stderr, "peep: exde %d  ldazero %d  bitset %d  pushswap %d"
-		"  pushsave %d  bytestore %d  astore %d  reload %d"
+	errout(buf);
+	p = fmtstr(buf, "peep: exde %d  ldazero %d  bitset %d  pushswap %d"
+		"  pushsave %d  bytestore 0  astore 0  reload %d"
 		"  shiftrun %d\n",
 		n_exde, n_ldazero, n_bitset, n_pushswap, n_pushsave,
-		n_bytestore, n_astore, n_reload, n_shiftrun);
-	fprintf(stderr, "peep: masknoop %d  ldhla %d  idxbase %d  exadd %d\n",
+		n_reload, n_shiftrun);
+	errout(buf);
+	p = fmtstr(buf, "peep: masknoop %d  ldhla %d  idxbase %d  exadd %d\n",
 		n_masknoop, n_ldhla, n_idxbase, n_exadd);
+	errout(buf);
 }
 
 /* vim: set tabstop=4 shiftwidth=4 noexpandtab: */

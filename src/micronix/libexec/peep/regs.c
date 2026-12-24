@@ -27,8 +27,8 @@
  */
 static char *regname[] = {
 	"ixh", "ixl", "iyh", "iyl",
-	"af", "bc", "de", "hl", "ix", "iy", "sp",
-	"a", "b", "c", "d", "e", "h", "l",
+	pstr3, pstr5, pstr16, pstr23, pstr27, "iy", "sp",
+	pstr0, "b", pstr7, "d", "e", "h", "l",
 	0
 };
 
@@ -51,8 +51,9 @@ static int regmask[] = {
 int
 isalnum_(char c)
 {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-		(c >= '0' && c <= '9') || c == '_';
+	unsigned char u = c | 32;
+
+	return (u >= 'a' && u <= 'z') || (c >= '0' && c <= '9') || c == '_';
 }
 
 /*
@@ -188,10 +189,10 @@ isbranch(char *insn)
 	char m[8];
 
 	mnemof(insn, m, sizeof(m));
-	return strcmp(m, "jp") == 0 || strcmp(m, "jr") == 0 ||
-		strcmp(m, "ret") == 0 || strcmp(m, "djnz") == 0 ||
-		strcmp(m, "reti") == 0 || strcmp(m, "retn") == 0 ||
-		strcmp(m, "rst") == 0;
+	return strcmp(m, pstr28) == 0 || strcmp(m, pstr29) == 0 ||
+		strcmp(m, pstr36) == 0 || strcmp(m, pstr20) == 0 ||
+		strcmp(m, pstr37) == 0 || strcmp(m, pstr38) == 0 ||
+		strcmp(m, pstr43) == 0;
 }
 
 /*
@@ -210,8 +211,8 @@ branchoffset(char *insn, int *off)
 	char *op, *t;
 
 	mnemof(insn, m, sizeof(m));
-	if (strcmp(m, "jr") != 0 && strcmp(m, "jp") != 0 &&
-	    strcmp(m, "djnz") != 0)
+	if (strcmp(m, pstr29) != 0 && strcmp(m, pstr28) != 0 &&
+	    strcmp(m, pstr20) != 0)
 		return 0;
 	op = operof(insn);
 	t = strchr(op, ',');
@@ -224,6 +225,29 @@ branchoffset(char *insn, int *off)
 	if (*t != '$')
 		return 0;
 	return vnumber(t + 1, off);
+}
+
+/* the accumulator-only flag-writing instructions */
+static int
+isaflag(char *m)
+{
+	return strcmp(m, pstr31) == 0 || strcmp(m, pstr14) == 0 ||
+	    strcmp(m, pstr15) == 0 || strcmp(m, pstr39) == 0 ||
+	    strcmp(m, pstr41) == 0 || strcmp(m, pstr40) == 0 ||
+	    strcmp(m, pstr42) == 0;
+}
+
+static int
+isbitop(char *m)
+{
+	return strcmp(m, pstr46) == 0 || strcmp(m, pstr4) == 0 ||
+	    strcmp(m, pstr32) == 0 || strcmp(m, pstr47) == 0;
+}
+
+static int
+isincdec(char *m)
+{
+	return strcmp(m, pstr26) == 0 || strcmp(m, pstr19) == 0;
 }
 
 /*
@@ -240,17 +264,17 @@ reads(char *insn)
 	op = operof(insn);
 	o2 = oper2(op);
 
-	if (strcmp(m, "ld") == 0) {
+	if (strcmp(m, pstr30) == 0) {
 		int rd;
 
 		dstregs(op, &rd);
 		return rd | allregs(o2);
 	}
-	if (strcmp(m, "push") == 0)
+	if (strcmp(m, pstr34) == 0)
 		return allregs(op);
-	if (strcmp(m, "pop") == 0)
+	if (strcmp(m, pstr33) == 0)
 		return 0;
-	if (strcmp(m, "call") == 0) {
+	if (strcmp(m, pstr8) == 0) {
 		/*
 		 * c1 prefixes a direct call with its reserved calling
 		 * convention marker: "call po,name", "call pe,name" or
@@ -264,9 +288,9 @@ reads(char *insn)
 			return 0;
 		return iscfn(op) ? 0 : R_CALL;
 	}
-	if (strcmp(m, "ret") == 0)
+	if (strcmp(m, pstr36) == 0)
 		return R_HL | R_F;		/* the return value, and the condition */
-	if (strcmp(m, "ex") == 0)
+	if (strcmp(m, pstr21) == 0)
 		return allregs(op) | allregs(o2);
 	/*
 	 * exx reads all three pairs, because their values are not lost -
@@ -279,27 +303,22 @@ reads(char *insn)
 	 * both index registers became invisible past the first exx of a
 	 * 32-bit sequence.  None of the four is banked.
 	 */
-	if (strcmp(m, "exx") == 0)
+	if (strcmp(m, pstr22) == 0)
 		return R_BC | R_DE | R_HL;
-	if (strcmp(m, "add") == 0 || strcmp(m, "adc") == 0 ||
-		strcmp(m, "sbc") == 0) {
+	if (strcmp(m, pstr2) == 0 || strcmp(m, pstr1) == 0 ||
+		strcmp(m, pstr44) == 0) {
 		int r = allregs(op) | allregs(o2);
-		if (strcmp(m, "adc") == 0 || strcmp(m, "sbc") == 0)
+		if (strcmp(m, pstr1) == 0 || strcmp(m, pstr44) == 0)
 			r |= R_F;
 		return r;
 	}
-	if (strcmp(m, "sub") == 0 || strcmp(m, "and") == 0 ||
-		strcmp(m, "or") == 0 || strcmp(m, "xor") == 0 ||
-		strcmp(m, "cp") == 0)
+	if (isbitop(m) || strcmp(m, pstr13) == 0)
 		return R_A | allregs(op);
-	if (strcmp(m, "inc") == 0 || strcmp(m, "dec") == 0)
+	if (isincdec(m))
 		return allregs(op);
-	if (strcmp(m, "jp") == 0 || strcmp(m, "jr") == 0)
+	if (strcmp(m, pstr28) == 0 || strcmp(m, pstr29) == 0)
 		return allregs(op) | R_F;
-	if (strcmp(m, "neg") == 0 || strcmp(m, "cpl") == 0 ||
-		strcmp(m, "daa") == 0 || strcmp(m, "rla") == 0 ||
-		strcmp(m, "rra") == 0 || strcmp(m, "rlca") == 0 ||
-		strcmp(m, "rrca") == 0)
+	if (isaflag(m))
 		return R_A | R_F;
 	if (strcmp(m, "nop") == 0)
 		return 0;
@@ -323,13 +342,13 @@ writes(char *insn)
 	op = operof(insn);
 	o2 = oper2(op);
 
-	if (strcmp(m, "ld") == 0)
+	if (strcmp(m, pstr30) == 0)
 		return dstregs(op, &rd);
-	if (strcmp(m, "pop") == 0)
+	if (strcmp(m, pstr33) == 0)
 		return allregs(op);
-	if (strcmp(m, "push") == 0)
+	if (strcmp(m, pstr34) == 0)
 		return 0;
-	if (strcmp(m, "call") == 0) {
+	if (strcmp(m, pstr8) == 0) {
 		/*
 		 * fenter is ours and touches only hl and iy.  Claiming the
 		 * whole caller-saved set for it would be the dangerous
@@ -340,25 +359,24 @@ writes(char *insn)
 			return R_HL | R_IY;
 		return R_CALL;
 	}
-	if (strcmp(m, "ex") == 0)
+	if (strcmp(m, pstr21) == 0)
 		return allregs(op) | allregs(o2);
 	/* and it writes all three: what comes back is not what went in */
-	if (strcmp(m, "exx") == 0)
+	if (strcmp(m, pstr22) == 0)
 		return R_BC | R_DE | R_HL;
-	if (strcmp(m, "add") == 0 || strcmp(m, "adc") == 0 ||
-		strcmp(m, "sbc") == 0) {
+	if (strcmp(m, pstr2) == 0 || strcmp(m, pstr1) == 0 ||
+		strcmp(m, pstr44) == 0) {
 		int w = 0;
 		if (*op == '(')
 			return R_F;
 		w = regat(op);
 		return w | R_F;
 	}
-	if (strcmp(m, "sub") == 0 || strcmp(m, "and") == 0 ||
-		strcmp(m, "or") == 0 || strcmp(m, "xor") == 0)
+	if (isbitop(m))
 		return R_A | R_F;
-	if (strcmp(m, "cp") == 0)
+	if (strcmp(m, pstr13) == 0)
 		return R_F;
-	if (strcmp(m, "inc") == 0 || strcmp(m, "dec") == 0) {
+	if (isincdec(m)) {
 		int w;
 		if (*op == '(')
 			return R_F;
@@ -369,10 +387,7 @@ writes(char *insn)
 			return w;
 		return w | R_F;
 	}
-	if (strcmp(m, "neg") == 0 || strcmp(m, "cpl") == 0 ||
-		strcmp(m, "daa") == 0 || strcmp(m, "rla") == 0 ||
-		strcmp(m, "rra") == 0 || strcmp(m, "rlca") == 0 ||
-		strcmp(m, "rrca") == 0)
+	if (isaflag(m))
 		return R_A | R_F;
 
 	return 0;					/* unknown: nothing is proved overwritten */

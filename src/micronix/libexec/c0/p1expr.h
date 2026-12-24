@@ -71,9 +71,9 @@ extern struct expr *mkexpr(unsigned char op, struct expr *left);
 extern struct expr *mkexprI(unsigned char op, struct expr *left,
     struct type *type, unsigned long v, int flags);
 extern struct expr *parseExpr(unsigned char priority);
-extern int isTypeToken(unsigned char t);
 extern struct expr *mkbin(unsigned char op, struct expr *l,
     struct expr *r, struct type *t);
+extern struct expr *mkconst(unsigned long v, struct type *t, unsigned char f);
 extern void freeNode(struct expr *e);
 extern struct expr *narrowidx(struct expr *e);
 extern struct type *unwrapDeref(struct expr **ep);
@@ -83,7 +83,8 @@ extern void hlOpen(void);
 extern void hlClose(void);
 extern struct expr *mkIncDec(struct expr *operand,
     unsigned char inc_op, unsigned char is_postfix);
-extern int isaggr(struct type *t);
+extern char isaggr(struct type *t);
+extern char fnCompatExpr(struct type *dst, struct expr *src, unsigned char relax);
 extern int ptrcompat(struct type *lt, struct type *rt);
 extern unsigned char binopPri(unsigned char t);
 /*
@@ -94,9 +95,10 @@ extern unsigned char binopPri(unsigned char t);
  * finished with it before the outer one stores its own.
  */
 extern unsigned long constVal;
-void parseConst(unsigned char priority);
+void parseConst(void);
 extern void FreeExpr(struct expr *e);
 extern struct expr *foldTree(struct expr *e);
+extern void wrapconst(struct expr *n);
 extern unsigned short globalStrCtr;  /* string literal counter ("str") */
 
 extern char statement(void);
@@ -106,15 +108,12 @@ extern struct type *redeclOld;	/* type a reused entry already had */
 extern struct local *capLocals(void);
 extern struct local *mklocal(struct name *n);
 extern void emitFuncPre(struct name *func);
-extern void emitGlobalAsm(char *text);
 extern void emitAsmStmt(char *text);
 extern char *getAsmText(void);
 extern void emitGv(struct name *var);
 extern void emitExpr(struct expr *e);
 extern void emitOperand(struct expr *e, struct type *t);
 extern int cntCondLbls(struct expr *e);
-extern void emitLabel(char *base, char *suffix);
-extern void emitGoto(char *base, char *suffix);
 
 /*
  * Moved out of p1stmt.h, where they sat beside the switch

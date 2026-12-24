@@ -1,0 +1,35 @@
+libcpm file names - drive and user areas
+=========================================
+
+CP/M has no directories.  The closest thing it has is a drive letter and
+sixteen user areas per drive.  libcpm makes both part of a file name, so
+a compiler pass or a tool can treat them as a directory:
+
+	FILE		current drive and the user the program started in
+	D:FILE		drive D, the user the program started in
+	D7:FILE		drive D, user 7
+	7:FILE		current drive, user 7
+
+The user number is global BDOS state, not part of the FCB.  CP/M 3
+re-applies the current user to the FCB at the start of every file call,
+so an open file is only in its user area for as long as the program
+keeps that user selected.  In particular, a new extent written while a
+different user is selected is allocated under that different user.
+
+libcpm therefore keeps the user with each open file and switches the
+BDOS user before a file operation only when the file in hand is not the
+one last used.  A run of reads on one file issues no BDOS 32 after the
+first.  File names with no user number use the user the program started
+in, not whichever user the last D7: file selected, and exit restores
+that starting user so the CCP's session is left where it was.
+
+The drive is different: CP/M 3 keeps it in FCB byte 0 and reselects it
+on every call, so libcpm leaves the drive there.
+
+Include paths use the same spelling.  On CP/M the ccc wrapper maps
+
+	-I<drive>[<user>]	user includes, "file.h"
+	-S<drive>[<user>]	system includes, <file.h>
+
+so `-ID7:` and `-SD7:` search drive D, user 7.  A bare `-ID`/`-SD` is
+the current user on drive D.

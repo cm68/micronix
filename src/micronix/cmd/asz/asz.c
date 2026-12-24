@@ -30,8 +30,21 @@
 #include <unistd.h>
 #include <signal.h>
 #endif
+#include <fcntl.h>
+#include <stdarg.h>
+#ifdef CPM
+extern int bdos(int, int);
+#endif
 
 #include "asm.h"
+
+#ifdef CCC
+/* no stdio to flush on exit */
+void
+_cleanup(void)
+{
+}
+#endif
 
 #ifdef DEBUG
 char verbose;
@@ -45,11 +58,163 @@ char *progname;
 
 int lineNum;
 
-FILE *outfp;
-FILE *tmpfp;
-FILE *relfp;            /* relocation scratch - see add_reloc in asm.c */
-FILE *infp;
-FILE *inbuffp;
+int outfd = -1;
+int tmpfd = -1;
+int relfd = -1;         /* relocation scratch - see add_reloc in asm.c */
+int infd = -1;
+int inbuffd = -1;
+char std_in;
+
+/*
+ * write a whole block to a descriptor
+ */
+void
+wrall(fd, buf, n)
+int fd;
+char *buf;
+int n;
+{
+    int k;
+
+    while (n > 0) {
+        k = write(fd, buf, n);
+        if (k <= 0)
+            return;
+        buf += k;
+        n -= k;
+    }
+}
+
+#ifdef CPM
+#define OUTFD 2
+#else
+#define OUTFD 1
+#endif
+
+void
+say(s)
+char *s;
+{
+    wrall(OUTFD, s, strlen(s));
+}
+
+void
+errs(s)
+char *s;
+{
+    wrall(2, s, strlen(s));
+}
+
+void
+fail(msg, arg)
+char *msg;
+char *arg;
+{
+    say(msg);
+    say(arg);
+    say("\n");
+    exit(1);
+}
+
+#ifdef CCC
+extern long seekraw(int, unsigned, int);
+#endif
+
+void
+seek0(fd)
+int fd;
+{
+#ifdef CCC
+    seekraw(fd, 0, 0);
+#else
+    lseek(fd, 0L, SEEK_SET);
+#endif
+}
+
+char *
+putdecw(p, n, w)
+char *p;
+int n;
+int w;
+{
+    char tmp[8];
+    int i = 0;
+
+    do {
+        tmp[i++] = '0' + n % 10;
+        n /= 10;
+    } while (n);
+    while (i < w)
+        tmp[i++] = '0';
+    while (i > 0)
+        *p++ = tmp[--i];
+    *p = 0;
+    return p;
+}
+
+char *
+putdec(p, n)
+char *p;
+int n;
+{
+    return putdecw(p, n, 0);
+}
+
+char *
+puthex(p, n, w)
+char *p;
+unsigned n;
+int w;
+{
+    char *d = "0123456789abcdef";
+    int i;
+
+    for (i = w - 1; i >= 0; i--) {
+        p[i] = d[n & 15];
+        n >>= 4;
+    }
+    p += w;
+    *p = 0;
+    return p;
+}
+
+void
+sayint(n)
+int n;
+{
+    char b[12];
+    char *p;
+
+    p = putdec(b, n);
+    wrall(OUTFD, b, p - b);
+}
+
+void
+saywhere()
+{
+    say(infile);
+    say(":");
+    sayint(lineNum);
+    say(" ");
+}
+
+static char outb[128];
+static char tmpb[128];
+static int olen;
+static int tlen;
+
+void
+flushout()
+{
+    if (olen) {
+        wrall(outfd, outb, olen);
+        olen = 0;
+    }
+    if (tlen) {
+        wrall(tmpfd, tmpb, tlen);
+        tlen = 0;
+    }
+}
 
 /*
  * outputs a byte onto output file
@@ -66,7 +231,11 @@ char out;
         printf("outbyte: 0x%x\n", out);
 #endif
 
-    fputc(out, outfp);
+    outb[olen++] = out;
+    if (olen == sizeof(outb)) {
+        wrall(outfd, outb, olen);
+        olen = 0;
+    }
 }
 
 /*
@@ -82,7 +251,11 @@ char tmp;
     if (verbose > 4)
         printf("outtmp: 0x%x\n", tmp);
 #endif
-    fputc(tmp, tmpfp);
+    tmpb[tlen++] = tmp;
+    if (tlen == sizeof(tmpb)) {
+        wrall(tmpfd, tmpb, tlen);
+        tlen = 0;
+    }
 }
 
 /*
@@ -96,7 +269,7 @@ char tmp;
 void
 timeoutHdlr(int sig)
 {
-    fprintf(stderr, "\n\n*** TIMEOUT after 5 seconds ***\n");
+    errs("\n\n*** TIMEOUT after 5 seconds ***\n");
     exit(1);
 }
 #endif
@@ -107,24 +280,23 @@ timeoutHdlr(int sig)
 void
 usage()
 {
-	fprintf(stderr, "usage: %s [-vmn98l] [ -o <objectfile> ] [<sourcefile>]\n", progname);
-	fprintf(stderr, "\t-v\tincrease verbosity\n");
-	fprintf(stderr, "\t-l\twrite a listing (<source>.lst): address, bytes, source, symbols\n");
-	fprintf(stderr, "\t-9\t9 character symbol names (default 15)\n");
-	fprintf(stderr, "\t-8\t8080 mode (no jp->jr relaxation)\n");
-	fprintf(stderr, "\t-n\tno timeout\n");
+	errs("usage: ");
+	errs(progname);
+	errs(" [-vmn98l] [ -o <objectfile> ] [<sourcefile>]\n\t-v\tincrease verbosity\n");
+	errs("\t-l\twrite a listing (<source>.lst): address, bytes, source, symbols\n");
+	errs("\t-9\t9 character symbol names (default 15)\n\t-8\t8080 mode (no jp->jr relaxation)\n\t-n\tno timeout\n");
 	exit(1);
 }
 
 char *infile;
 char *outfile;
-char tmpbuf[256];
+char tmpbuf[128];
 
 #define T_BIAS  0x80
 #define T_EOF   (T_BIAS + 42)
-#define FILEBUFSIZE 512
+#define FILEBUFSIZE 256
 
-unsigned char *lineptr = (unsigned char *)"";
+
 /*
  * Long enough for the longest data line the compiler emits: the
  * string pool writes whole pooled literals as one .db, and rewrite.c
@@ -146,8 +318,9 @@ unsigned char *lineptr = (unsigned char *)"";
  * can grow; 512 is most of twice the largest ever seen.
  */
 unsigned char linebuf[512];
+unsigned char *lineptr = linebuf;
 char l_flag;                    /* -l: write a listing file */
-FILE *lstfp;
+int lstfd = -1;
 unsigned char filebuf[FILEBUFSIZE+1];
 unsigned char *limit = 0;
 unsigned char *inptr = 0;
@@ -165,7 +338,22 @@ fillbuf()
     if (saw_eof)
         return 0;
 
-    i = fread(filebuf, 1, FILEBUFSIZE, infp);
+#ifdef CPM
+    if (std_in && pass == 0) {
+        int c;
+
+        i = 0;
+        while (i < FILEBUFSIZE) {
+            c = bdos(1, 0) & 0xff;
+            if (c == 0x1a)
+                break;
+            if (c == '\r')
+                continue;
+            filebuf[i++] = c;
+        }
+    } else
+#endif
+    i = read(infd, (char *)filebuf, FILEBUFSIZE);
     if (i < 0) {
         gripe("io error on read");
     } else if (i == 0) {
@@ -174,8 +362,8 @@ fillbuf()
         inptr = filebuf;
         limit = &filebuf[i];
     }
-    if (pass == 0 && infp == stdin) {
-        fwrite(filebuf, 1, i, inbuffp);
+    if (pass == 0 && std_in) {
+        wrall(inbuffd, (char *)filebuf, i);
     }
     return i;
 }
@@ -311,18 +499,6 @@ consume()
 }
 
 /*
- * reset input state for new pass
- */
-void
-io_reset()
-{
-    saw_eof = 0;
-    lineptr = (unsigned char *)"";
-    inptr = 0;
-    limit = 0;
-}
-
-/*
  * if looking at whitespace, skip it
  */
 unsigned char
@@ -451,49 +627,37 @@ char *s;
         if (c == 'x') {
             base = 16;
             s += 2;
-        } else if (c == 'b') {
+            goto digits;
+        }
+        if (c == 'b') {
             base = 2;
             s += 2;
-        } else {
-            /* Leading 0 but not 0x/0b - check for trailing radix or octal */
-            c = s[i-1];
-            if (c == 'h' || c == 'H') {
-                base = 16;
-                s[i-1] = '\0';
-            } else if (c == 'o' || c == 'O') {
-                base = 8;
-                s[i-1] = '\0';
-            } else if (c == 'B') {
-                /* uppercase B only - lowercase b reserved for local labels */
-                base = 2;
-                s[i-1] = '\0';
-            } else {
-                base = 8;
-                s++;
-            }
-        }
-    } else {
-        /* No leading 0 - check for trailing radix marker */
-        c = s[i-1];
-        if (c == 'h' || c == 'H') {
-            base = 16;
-            s[i-1] = '\0';
-        } else if (c == 'o' || c == 'O') {
-            base = 8;
-            s[i-1] = '\0';
-        } else if (c == 'B') {
-            /* uppercase B only - lowercase b reserved for local labels */
-            base = 2;
-            s[i-1] = '\0';
+            goto digits;
         }
     }
+    c = s[i-1];
+    if (c == 'h' || c == 'H') {
+        base = 16;
+        s[i-1] = '\0';
+    } else if (c == 'o' || c == 'O') {
+        base = 8;
+        s[i-1] = '\0';
+    } else if (c == 'B') {
+        /* uppercase B only - lowercase b reserved for local labels */
+        base = 2;
+        s[i-1] = '\0';
+    } else if (*s == '0') {
+        base = 8;
+        s++;
+    }
+digits:
 
     while (*s) {
         int d;
         val *= base;
         c = *s | 0x20;
         d = c - '0';
-        if ((base == 16) && (d > 9))
+        if (d > 9)
             d -= ('a' - '0') - 10;
         if ((d >= base) || (d < 0)) {
             gripe("numeric digit out of range");
@@ -508,13 +672,13 @@ char *s;
 /*
  * prints out an error message and exits
  */
+void gripe2(char *, char *);
+
 void
 gripe(msg)
 char *msg;
 {
-	printf("%s:%d %s\n%s",
-        infile, lineNum, msg, linebuf);
-	exit(1);
+	gripe2(msg, "");
 }
 
 void
@@ -522,9 +686,77 @@ gripe2(msg, arg)
 char *msg;
 char *arg;
 {
-	printf("%s:%d %s%s\n%s",
-        infile, lineNum, msg, arg, linebuf);
+	saywhere();
+	say(msg);
+	say(arg);
+	say("\n");
+	say((char *)linebuf);
 	exit(1);
+}
+
+static int
+mktmp(name)
+char *name;
+{
+    int fd;
+
+    fd = creat(name, 0666);
+    if (fd < 0)
+        return -1;
+    close(fd);
+    return open(name, O_RDWR);
+}
+
+static char *
+repl_ext(name, ext)
+char *name;
+char *ext;
+{
+    char *d = malloc(strlen(name) + 5);
+    char *s;
+
+    strcpy(d, name);
+    s = strrchr(d, '.');
+    if (!s)
+        s = &d[strlen(d)];
+    strcpy(s, ext);
+    return d;
+}
+
+#ifdef CPM
+#define TMPI "ASZ$$$I.TMP"
+#define TMPM "ASZ$$$M.TMP"
+#define TMPR "ASZ$$$R.TMP"
+#else
+#define TMPI "/tmp/atmi"
+#define TMPM "/tmp/atm"
+#define TMPR "/tmp/arl"
+#endif
+
+static int
+opentmp(name, msg)
+char *name;
+char *msg;
+{
+    int fd;
+
+#ifdef CPM
+    strcpy(tmpbuf, name);
+#else
+    {
+        char *p = tmpbuf;
+
+        while (*name)
+            *p++ = *name++;
+        putdec(p, getpid());
+    }
+#endif
+    if ((fd = mktmp(tmpbuf)) < 0)
+        fail(msg, tmpbuf);
+#ifndef CPM
+    unlink(tmpbuf);
+#endif
+    return fd;
 }
 
 int
@@ -555,6 +787,7 @@ char **argv;
             switch (*s++) {
 
             case 'n':
+            case 'N':
                 n_flag++;
                 break;
 
@@ -564,21 +797,25 @@ char **argv;
 
 			case '9':
 			case 'm':
+			case 'M':
 				m_flag++;
 				break;
 
 #ifdef DEBUG
 			case 'v':
+			case 'V':
 				verbose++;
 				break;
 #endif
 
             case 'o':
+            case 'O':
                 outfile = *argv++;
                 argc--;
                 break;
 
             case 'l':
+            case 'L':
                 l_flag++;
                 break;
 
@@ -595,93 +832,62 @@ char **argv;
 #endif
 
     if (infile) {
-        infp = fopen(infile, "rb");
-		if (infp == NULL) {
-            printf("cannot open source file %s\n", infile);
-            exit(1);
-        }
-        if (!outfile) {
-            outfile = malloc(strlen(infile)+2);
-            strcpy(outfile, infile);
-            s = strrchr(outfile, '.');
-            if (!s) {
-                s = &outfile[strlen(outfile)];
-            }
-            strcpy(s, ".o");
-        }
+        infd = open(infile, O_RDONLY);
+		if (infd < 0)
+            fail("cannot open source file ", infile);
+        if (!outfile)
+            outfile = repl_ext(infile, ".o");
         if (l_flag) {
-            char *lst = malloc(strlen(infile) + 5);
-            strcpy(lst, infile);
-            s = strrchr(lst, '.');
-            if (!s)
-                s = &lst[strlen(lst)];
-            strcpy(s, ".lst");
-            lstfp = fopen(lst, "w");
-            if (lstfp == NULL) {
-                printf("cannot open listing file %s\n", lst);
-                exit(1);
-            }
+            char *lst = repl_ext(infile, ".lst");
+            lstfd = creat(lst, 0666);
+            if (lstfd < 0)
+                fail("cannot open listing file ", lst);
         }
     } else {
         /* no filename specified - use stdin */
-        infp = stdin;
+        std_in = 1;
+        infd = 0;
         if (!outfile)
             outfile = "a.out";
-        sprintf(tmpbuf, "/tmp/atmi%d", getpid());
-        if ((inbuffp = fopen(tmpbuf, "w+b")) == NULL) {
-            printf("cannot open tmp input buffer file %s\n", tmpbuf);
-            exit(1);
-        }
-        unlink(tmpbuf);
+        inbuffd = opentmp(TMPI, "cannot open tmp input buffer file ");
     }
 
 
 #ifdef linux
-    if (infp != stdin && !n_flag) {
+    if (!std_in && !n_flag) {
 	    /* Set up timeout handler to catch infinite loops */
 	    signal(SIGALRM, timeoutHdlr);
 	    alarm(5);  /* 5 second timeout */
 	}
 #endif
 
-	sprintf(tmpbuf, "/tmp/atm%d", getpid());
-    if ((tmpfp = fopen(tmpbuf, "w+b")) == NULL) {
-        printf("cannot open tmp file %s\n", tmpbuf);
-        exit(1);
-    }
-    unlink(tmpbuf);
+	tmpfd = opentmp(TMPM, "cannot open tmp file ");
+    relfd = opentmp(TMPR, "cannot open tmp file ");
 
-    sprintf(tmpbuf, "/tmp/arl%d", getpid());
-    if ((relfp = fopen(tmpbuf, "w+b")) == NULL) {
-        printf("cannot open tmp file %s\n", tmpbuf);
-        exit(1);
-    }
-    unlink(tmpbuf);
-
-    if ((outfp = fopen(outfile, "wb")) == NULL) {
-        printf("cannot create output file %s\n", outfile);
-        exit(1);
-    }
+    if ((outfd = creat(outfile, 0666)) < 0)
+        fail("cannot create output file ", outfile);
 
     assemble();
 
-    fseek(tmpfp, 0L, SEEK_SET);
+    flushout();
+    seek0(tmpfd);
     do {
-        i = fread(tmpbuf, 1, sizeof(tmpbuf), tmpfp);
+        i = read(tmpfd, tmpbuf, sizeof(tmpbuf));
         if (i < 0) {
             perror("cannot read tmp file");
             exit(1);
         }
-        if (i > 0 && fwrite(tmpbuf, 1, i, outfp) != i) {
+        if (i > 0 && write(outfd, tmpbuf, i) != i) {
             perror("cannot write object file");
             exit(1);
         }
     } while (i == sizeof(tmpbuf));
-    fclose(outfp);
-    if (infp != stdin)
-        fclose(infp);
-    fclose(tmpfp);
-    fclose(relfp);
+    close(outfd);
+    close(infd);
+    close(tmpfd);
+    close(relfd);
+    if (lstfd >= 0)
+        close(lstfd);
     return 0;
 }
 

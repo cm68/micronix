@@ -16,28 +16,12 @@
  *   NEWLINE (117): 117 (line increment by 1)
  *   ASMSTR (118):  118 + 2-byte LE length + bytes
  */
-#include <stdlib.h>
-#include <string.h>
+#include "p1sys.h"
 #include "p1core.h"
+#include "lexeme.h"
+#include "error.h"
 #include "p1name.h"
 #include "p1lex.h"
-/*
- * two constants are all fcntl.h and unistd.h were bought for, and
- * on the 64K machine a header's macro and intern load is charged
- * to every file that names it - see the footprint gate.
- */
-#ifdef CCC
-#define O_RDONLY 0
-#define SEEK_SET 0
-extern long lseek(unsigned char, long, int);
-extern int read(int, char *, int);
-extern int write(int, char *, int);
-extern int close(int);
-extern int open(char *, int, ...);
-#else
-#include <fcntl.h>
-#include <unistd.h>
-#endif
 
 #ifdef DEBUG
 unsigned long lexTokenCount = 0;  /* Token counter for debugging */
@@ -65,8 +49,8 @@ int lineno = 0;
 static char filenameBuf[128];
 
 /* Input buffer */
-static int lexFd = -1;
-static unsigned char lexBuf[128];
+static char lexFd = -1;
+static unsigned char lexBuf[64];
 static int lexPos = 0;
 static int lexValid = 0;
 /*
@@ -188,7 +172,7 @@ readLE4(void)
 char *
 nameOf(unsigned short id)
 {
-	static char nbuf[2][16];
+	static char nbuf[2][9];
 	static unsigned char flip;
 	char *b;
 
@@ -360,12 +344,6 @@ shifttok(void)
  * lexSeek re-primes, so on return cur is the token that started there
  * and next is the one after it, exactly as when the mark was taken.
  */
-long
-lexTell(void)
-{
-	return curStart;
-}
-
 void
 lexSeek(long off)
 {
@@ -404,7 +382,8 @@ loadScores(char *fn)
 	char nf[128];
 	char *dot;
 	unsigned char b[2];
-	int fd, nb, n;
+	char fd;
+	int nb, n;
 
 	n = strlen(fn);
 	if (n < 3 || n + 3 > (int)sizeof(nf))
@@ -438,7 +417,7 @@ loadScores(char *fn)
 /*
  * Is this name mentioned exactly once in the whole stream?
  */
-int
+char
 idOnce(unsigned short id)
 {
 	if (!scoreMap || id == 0 || id > scoreN)
@@ -482,20 +461,6 @@ lexClose(void)
 		close(lexFd);
 		lexFd = -1;
 	}
-}
-
-/*
- * Rewind lexeme file to start for phase 2
- */
-void
-lexRewind(void)
-{
-	/* Reset line tracking */
-	filename = "(unknown)";
-	lineno = 0;
-
-	/* the start of the file is just a position like any other */
-	lexSeek(0);
 }
 
 /*

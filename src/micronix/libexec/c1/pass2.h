@@ -101,6 +101,56 @@ extern short verbose;
 #define VERBOSE(x) (0)
 #endif
 
+
+/* Shared assembly-output strings, defined once in astio.c */
+#ifdef RULEGEN
+#define p2_ldlc "\tld l,c\n\tld h,b\n"
+#define p2_ldde "\tld de,%d\n\tadd hl,de\n"
+#define p2_pushreg "\tpush %s\n\tpop hl\n"
+#define p2_ldlah0 "\tld l,a\n\tld h,0\n"
+#define p2_lde "\tld e,a\n\tld d,0\n"
+#define p2_ora "\tor a\n"
+#define p2_ldahl "\tld a,(hl)\n"
+#define p2_ldhla "\tld (hl),a\n"
+#define p2_exdehl "\tex de,hl\n"
+#define p2_ldhl "\tld hl,%d\n"
+#define p2_pushhl "\tpush hl\n"
+#define p2_lda "\tld a,%d\n"
+#define p2_pushbc "\tpush bc\n"
+#define p2_ldel "\tld e,l\n"
+#define p2_pophl "\tpop hl\n"
+#define p2_ldal "\tld a,l\n"
+#define p2_popde "\tpop de\n"
+#define p2_incbc "\tinc bc\n"
+#define p2_decbc "\tdec bc\n"
+#define p2_popbc "\tpop bc\n"
+#define p2_ldae "\tld a,e\n"
+#define p2_xora "\txor a\n"
+#else
+extern char p2_ldlc[];
+extern char p2_ldde[];
+extern char p2_pushreg[];
+extern char p2_ldlah0[];
+extern char p2_lde[];
+extern char p2_ora[];
+extern char p2_ldahl[];
+extern char p2_ldhla[];
+extern char p2_exdehl[];
+extern char p2_ldhl[];
+extern char p2_pushhl[];
+extern char p2_lda[];
+extern char p2_pushbc[];
+extern char p2_ldel[];
+extern char p2_pophl[];
+extern char p2_ldal[];
+extern char p2_popde[];
+extern char p2_incbc[];
+extern char p2_decbc[];
+extern char p2_popbc[];
+extern char p2_ldae[];
+extern char p2_xora[];
+#endif
+
 #endif /* PASS2_H */
 
 /* vim: set tabstop=4 shiftwidth=4 noexpandtab: */

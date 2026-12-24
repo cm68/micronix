@@ -30,7 +30,7 @@ OBJS	= asm.o asmz80.o asz.o
 all: $(PROG)
 
 $(PROG): $(OBJS)
-	$(CC) $(CFLAGS) -o $@ $(OBJS) /lib/libutil.a
+	$(CC) $(CFLAGS) -o $@ $(OBJS)
 
 $(OBJS): $(HDRS)
 

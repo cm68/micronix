@@ -5,9 +5,9 @@
 #include "expr.h"
 #include "opcodes.h"
 #include "lexeme.h"
-#include <stdio.h>
 
 #ifdef DEBUG
+#include <stdio.h>
 #include "debug.h"
 
 char *
@@ -29,7 +29,11 @@ stmtname(int op)
 }
 #endif
 
+#ifdef CPM
+static char buf[48];
+#else
 static char buf[64];
+#endif
 
 /*
  * What a label the programmer wrote is spelled as.
@@ -148,12 +152,22 @@ static short bcoff, ixoff;	/* IY-relative offsets for saved regs */
  * with every switch in a function rather than with the nesting: it is
  * a space property, not a correctness one, which is why no test here
  * can catch its absence.  The peak is about the widest single switch
- * plus whatever arms its enclosing switches had already recorded, so
- * 384 holds a full 256-arm dispatch nested inside a switch with 128
- * arms ahead of it.  Running out is not silent - see the case below,
- * which emits a .error the assembler then refuses.
+ * plus whatever arms its enclosing switches had already recorded.
+ *
+ * 256 is the memory-first setting for the host and Micronix builds.
+ * On CP/M, where the image is the whole TPA, 160 is enough: the widest
+ * switch in this tree has 63 arms and the deepest concurrent use
+ * measured over the whole self-host is 93, so 160 covers it with room.
+ * A case above 255 makes its switch store two bytes an arm, so a wide
+ * inner switch would double its slice - the tree has none.  Running
+ * out is not silent: see the case below, which emits a .error the
+ * assembler then refuses.
  */
-#define SWPOOL 384
+#ifdef CPM
+#define SWPOOL 160
+#else
+#define SWPOOL 256
+#endif
 /*
  * The case values live OUTSIDE the context struct, on purpose: a
  * struct type's size is a byte in pass1, so "long val[256]" inside
@@ -425,11 +439,6 @@ bcinuse(void)
  * imul.s.  This is what makes fenter, fentn and fentx reachable at
  * all - they had been dead code, unreachable through this test.
  */
-int
-savesbc(void)
-{
-	return bcinuse();
-}
 
 void
 emitprolog(void)
@@ -491,7 +500,7 @@ emitprolog(void)
 	noframe = (nparams == 0 && framesize == 0 && savebase == 0);
 	if (noframe) {
 		/* the saves are still owed - just no frame around them */
-		if (savesbc())
+		if (bcinuse())
 			out("\tpush\tbc\n");
 		if (regsused & REGBIT(R_IX))
 			out("\tpush\tix\n");
@@ -537,7 +546,7 @@ emitprolog(void)
 		 * call, and leaving it to the peephole to substitute meant
 		 * paying the eight in every build that does not run it.
 		 */
-		h = savesbc() ?
+		h = bcinuse() ?
 		      ((regsused & REGBIT(R_IX)) ? "fentbx" : "fentb") :
 		      ((regsused & REGBIT(R_IX)) ? "fentx" : "fentn");
 
@@ -561,13 +570,13 @@ emitprolog(void)
 		 * the tree's own and takes no flags, and "%-3d" put the
 		 * number down followed by a literal d.
 		 */
-		if (!savesbc() && !(regsused & REGBIT(R_IX)) && savebase == 0)
+		if (!bcinuse() && !(regsused & REGBIT(R_IX)) && savebase == 0)
 			outf("\tcall\tfenter%s\n", sfx);
 		else
 			outf("\tcall\t%s%s\n\t.dw\t%d  \n", h, sfx, -savebase);
 
 		off = -savebase;
-		if (savesbc()) {
+		if (bcinuse()) {
 			off -= 2;
 			bcoff = off;
 			if (bcoff < -128)
@@ -643,7 +652,7 @@ emitepilog(void)
 	if (noframe) {
 		if (regsused & REGBIT(R_IX))
 			out("\tpop\tix\n");
-		if (savesbc())
+		if (bcinuse())
 			out("\tpop\tbc\n");
 		out("\tret\n");
 		return;
@@ -674,11 +683,11 @@ emitepilog(void)
 	{
 	char *sfx = nparams == 0 ? "" : (ISLONG(arg1w) ? "q" : "w");
 
-	if (savesbc() || (regsused & REGBIT(R_IX))) {
+	if (bcinuse() || (regsused & REGBIT(R_IX))) {
 		char *h;
 		short off;
 
-		if (!savesbc()) {
+		if (!bcinuse()) {
 			h = "fexx";
 			off = ixoff;
 		} else if (!(regsused & REGBIT(R_IX))) {
@@ -902,7 +911,7 @@ parseStmt(void)
 		 * ret from the middle of one would return through the
 		 * saved register.
 		 */
-		if (noframe && !savesbc() && !(regsused & REGBIT(R_IX))) {
+		if (noframe && !bcinuse() && !(regsused & REGBIT(R_IX))) {
 			out("\tret\n");
 			return;
 		}
@@ -1017,7 +1026,7 @@ parseStmt(void)
 			 * worth hearing about, not guessing around.
 			 */
 			if (e && e->op == INBC) {
-				out("\tld l,c\n\tld h,b\n");
+				out(p2_ldlc);
 			} else if (e && !isbyte && e->op != INHL) {
 				out("\t.error switch control unreduced\n");
 			}
@@ -1062,7 +1071,7 @@ parseStmt(void)
 			 * it gets here - so the high half is zero.
 			 */
 			if (sw->isbyte)
-				out("\tld l,a\n\tld h,0\n");
+				out(p2_ldlah0);
 		} else if (!sw->isbyte) {
 			out("\tld a,h\n\tor a\n\tjp nz,");
 			swlabel('N', sw->id, -1);

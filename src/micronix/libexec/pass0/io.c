@@ -8,12 +8,8 @@
  * not our job; except nulls.  those are dirty; the first null is eof.
  */
 #define _XOPEN_SOURCE 500   /* for mkstemp */
-#include <stdlib.h>
-#include <string.h>
+#include "sys.h"
 #include "cpp.h"
-
-#include <fcntl.h>
-#include <unistd.h>
 
 /*
  * the incoming character stream interface
@@ -51,6 +47,27 @@ static void
 joinpath(char *out, char *dir, char *name)
 {
     int n = strlen(dir);
+
+#ifdef CPM
+    /*
+     * On CP/M there are no directories: a one-letter -I is a drive,
+     * so -Ib and -Ib: both mean "look on B:".  The user-area idiom
+     * adds a digit, so -Ib7 means user 7 of drive B.  Anything longer
+     * is a path that libcpm will reduce to its last component, which
+     * is the current drive.
+     */
+    if (n == 1 || n == 2) {
+        unsigned char d0 = (unsigned char)dir[0];
+        unsigned char d1 = (unsigned char)dir[1];
+
+        if (((d0 >= 'A' && d0 <= 'P') ||
+             (d0 >= 'a' && d0 <= 'p')) &&
+            (n == 1 || (d1 >= '0' && d1 <= '9'))) {
+            fmtstr(out, "%s:%s", dir, name);
+            return;
+        }
+    }
+#endif
 
     if (n && (dir[n - 1] == '/' || dir[n - 1] == ':'))
         fmtstr(out, "%s%s", dir, name);
@@ -123,7 +140,7 @@ die(char *fmt, char *arg)
 {
     char buf[140];
     fmtstr(buf, fmt, arg);
-    write(2, buf, strlen(buf));
+    errout(buf);
     exit(1);
 }
 
@@ -201,20 +218,15 @@ addInclude(char *s)
 #endif
 }
 
-/*
- * Push a source file onto the input stack (main file, no path search)
- */
-void
-pushfile(char *name)
+static struct textbuf *
+tbnew(unsigned char fd, char *name)
 {
-    struct textbuf *t;
+    struct textbuf *t = (struct textbuf *)xalloc(sizeof(*t));
 
-    t = (struct textbuf *)xalloc(sizeof(*t));
-    t->fd = open(name, 0);
-    if (t->fd < 0)
-        die("cannot open: %s\n", name);
+    t->fd = fd;
     t->name = intern(name);
-    t->offset = t->valid = 0;
+    t->offset = 0;
+    t->valid = 0;
     t->lineno = 1;
     t->storage = xalloc(TBSIZE);
     t->saved_column = column;
@@ -222,6 +234,20 @@ pushfile(char *name)
     tbtop = t;
     filename = t->name;
     lineno = 1;
+    return t;
+}
+
+/*
+ * Push a source file onto the input stack (main file, no path search)
+ */
+void
+pushfile(char *name)
+{
+    char fd = open(name, 0);
+
+    if (fd < 0)
+        die("cannot open: %s\n", name);
+    tbnew(fd, name);
 }
 
 /*
@@ -257,10 +283,11 @@ pushfile(char *name)
  *   sys  - 1 for <file.h> (system), 0 for "file.h" (user)
  */
 void
-insertfile(char *name, int sys)
+insertfile(char *name, unsigned char sys)
 {
 	struct textbuf *t;
     struct include *i;
+    char fd;
 
 
 #ifdef DEBUG
@@ -276,16 +303,14 @@ insertfile(char *name, int sys)
     }
 #endif
 
-	t = (struct textbuf *)xalloc(sizeof(*t));
-    t->fd = -1;  /* Initialize to indicate "not opened yet" */
-
+	fd = -1;
     /*
      * For system includes (<foo.h>), try system include path first
      */
     if (sys && sysIncPath) {
         joinpath(namebuf, sysIncPath, name);
-        t->fd = open(namebuf, 0);
-        if (t->fd > 0)
+        fd = open(namebuf, 0);
+        if (fd >= 0)
             goto found;
     }
 
@@ -297,29 +322,21 @@ insertfile(char *name, int sys)
             joinpath(namebuf, i->path, name);
         else
             strcpy(namebuf, name);
-        t->fd = open(namebuf, 0);
-        if (t->fd > 0)
+        fd = open(namebuf, 0);
+        if (fd >= 0)
             break;
     }
-    if (t->fd == -1)
+    if (fd < 0)
         die("cannot find include file: %s\n", name);
 found:
 #ifdef DEBUG
     if (VERBOSE(V_IO))
         fdprintf(2, "resolved: %s\n", namebuf);
 #endif
-	t->name = intern(namebuf);
-	t->offset = 0;
-	t->lineno = 1;  /* New file starts at line 1 */
-	t->storage = xalloc(TBSIZE);
-	t->saved_column = column;  /* Save parent's column */
-	t->prev = tbtop;
-	tbtop = t;
+	t = tbnew(fd, namebuf);
 #ifdef DEBUG
 	if (++tbdepth > tbpeak) tbpeak = tbdepth;
 #endif
-    filename = t->name;  /* Use resolved path */
-    lineno = 1;  /* Start at line 1 for new file */
     /* Read first chars from new file directly into curchar/nextchar */
     t->valid = read(t->fd, t->storage, TBSIZE);
     if (t->valid > 0) {
@@ -370,7 +387,7 @@ found:
  *   macbuf - Expanded macro text (parameter substitutions already done)
  */
 void
-insertmacro(char *name, char *macbuf)
+insertmacro(char *macbuf)
 {
 	struct textbuf *t;
     int l;
@@ -379,7 +396,7 @@ insertmacro(char *name, char *macbuf)
     l = strlen(macbuf);         /* our macro without the terminating null */
 #ifdef DEBUG
     if (VERBOSE(V_MACRO)) {
-        fdprintf(2,"insert macro %s %d $%s$\n", name, l, macbuf);
+        fdprintf(2,"insert macro %d $%s$\n", l, macbuf);
     }
 #endif
     /*
@@ -652,54 +669,55 @@ again:
         goto done;  /* Return current char, pop on next call */
     }
     /* closed file or empty macro buffer - pop */
-    tbtop = t->prev;
-    if (tbtop) {
 #ifdef DEBUG
-        if (VERBOSE(V_IO)) {
-            fdprintf(2,"Popping from %s, restoring column from %d to %d\n",
-                   t->name, column, t->saved_column);
-        }
+    if (VERBOSE(V_IO) && t->prev) {
+        fdprintf(2,"Popping from %s, restoring column from %d to %d\n",
+               t->name, column, t->saved_column);
+    }
 #endif
+    tbtop = t->prev;
+    free(t->storage);
+    /* t->name is interned (pool-owned) - tokens may still reference it. */
+    free(t);
+    t = tbtop;
+#ifdef DEBUG
+    tbdepth--;
+#endif
+    if (t) {
         /* Restore parent's state - reset column to 0 so next # is recognized */
         column = 0;
         nextcol = 0;
-        lineno = tbtop->lineno;
-        filename = tbtop->name;
+        lineno = t->lineno;
+        filename = t->name;
 
         /*
          * Read nextchar from parent buffer WITHOUT doing
          * curchar=nextchar again.
          */
-        if (tbtop->offset < tbtop->valid) {
-            nextchar = tbtop->storage[tbtop->offset];
-        } else if (tbtop->fd != -1) {
+        if (t->offset < t->valid) {
+            nextchar = t->storage[t->offset];
+        } else if (t->fd != -1) {
             /* Need to read more from parent file */
-            tbtop->valid = read(tbtop->fd, tbtop->storage, TBSIZE);
-            tbtop->offset = 0;
-            if (tbtop->valid > 0) {
-                nextchar = tbtop->storage[0];
+            t->valid = read(t->fd, t->storage, TBSIZE);
+            t->offset = 0;
+            if (t->valid > 0) {
+                nextchar = t->storage[0];
             } else {
                 nextchar = 0;
             }
         } else {
             nextchar = 0;
         }
-    }
-    free(t->storage);
-    /* t->name is interned (pool-owned) - tokens may still reference it. */
-    free(t);
-#ifdef DEBUG
-    tbdepth--;
-#endif
-    if (!tbtop) {
+        if (curchar == 0) {
+            /*
+             * curchar became 0 from end of macro buffer.
+             * Re-run advance with parent buffer to get proper curchar.
+             */
+            goto again;
+        }
+    } else {
         /* No parent textbuf, we're at EOF */
         nextchar = 0;
-    } else if (curchar == 0) {
-        /*
-         * curchar became 0 from end of macro buffer.
-         * Re-run advance with parent buffer to get proper curchar.
-         */
-        goto again;
     }
 done:
     column = nextcol;

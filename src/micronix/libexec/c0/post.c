@@ -4,11 +4,13 @@
  * same frame-per-arm argument that split parsePrefix.
  */
 
-#include <string.h>
+#include "p1null.h"
 #include "p1core.h"
+#include "lexeme.h"
+#include "error.h"
 #include "p1expr.h"
 #include "p1type.h"
-#include "p1name.h"
+#include "p1namedef.h"
 #include "p1lex.h"
 
 /*
@@ -74,16 +76,8 @@ argcvt(struct expr *a, struct type *pt)
 		 * what a cast to the same type would have built.
 		 */
 		if (a->flags & E_CONST) {
-			if (pt->size == 1) {
-				a->v &= 0xff;
-				if (!(pt->flags & TF_UNSIGNED) && (a->v & 0x80))
-					a->v |= 0xffffff00L;
-			} else {
-				a->v &= 0xffff;
-				if (!(pt->flags & TF_UNSIGNED) && (a->v & 0x8000L))
-					a->v |= 0xffff0000L;
-			}
 			a->type = pt;
+			wrapconst(a);
 			return a;
 		}
 
@@ -122,7 +116,7 @@ pfxIndex(struct expr *e)
 {
     struct expr *e1, *e2, *e3, *e4;
     struct type *tp, *sub;
-    unsigned short tf;
+    unsigned char tf;
     int elem_size;
 
     gettoken();  // consume '['
@@ -178,8 +172,7 @@ pfxIndex(struct expr *e)
     if (elem_size == 1) {
         e2 = e1;  /* scaled = index */
     } else {
-        e4 = mkexprI(CONST, 0, inttype,
-					elem_size, E_CONST);  /* size_expr */
+        e4 = mkconst(elem_size, inttype, E_CONST);  /* size_expr */
         e2 = mkbin(STAR, e1, e4, inttype);  /* scaled */
     }
 
@@ -241,9 +234,12 @@ pfxCall(struct expr *e)
      * which nothing minded until the result was used.
      */
     ft = e->type;
-    if (!(ft->flags & TF_FUNC) && (ft->flags & TF_POINTER) &&
-        ft->sub && (ft->sub->flags & TF_FUNC))
-        ft = ft->sub;
+    {
+        struct type *f = fnUnder(ft);
+
+        if (f)
+            ft = f;
+    }
 
     // Set return type from function type
     if ((ft->flags & TF_FUNC) && ft->sub) {
@@ -297,28 +293,10 @@ pfxCall(struct expr *e)
                     gripe(ER_E_AG);
                 if (ft->flags & TF_FUNC) {
                     {
-                        struct type *pt, *fa, *fb;
-                        int nullp, intscalar;
+                        struct type *pt = fnArgType(ft, argi);
 
-                        pt = fnArgType(ft, argi);
-                        fa = fnUnder(pt);
-                        fb = e2 ? fnUnder(e2->type) : 0;
-                        nullp = e2 && (e2->flags & E_CONST) &&
-                            e2->v == 0;
-                        intscalar = pt && pt->size > 0 &&
-                            !(pt->flags & (TF_POINTER | TF_ARRAY |
-                              TF_FUNC | TF_AGGREGATE));
-                        /*
-                         * A function pointer argument is a promise
-                         * about the callee's convention.  Check it
-                         * where the prototype states the parameter
-                         * type; the variadic tail states none.
-                         */
-                        if (pt && (fa || fb)) {
-                            if (!nullp && !(fb && !fa && intscalar) &&
-                                (!fa || !fb || !fnCompatible(fa, fb)))
-                                gripe(ER_E_FT);
-                        }
+                        if (pt && !fnCompatExpr(pt, e2, 1))
+                            gripe(ER_E_FT);
                         e2 = argcvt(e2, pt);
                     }
                 }
@@ -378,21 +356,23 @@ pfxMember(struct expr *e, unsigned char *stop)
 
     // For s.x: e is DEREF(SYM s), unwrap to get SYM s
     // For p->x: e is DEREF(SYM p), keep as-is (pointer value)
-    if (is_arrow) {
-        e1 = e;  /* base - pointer value */
-        /* Track aggregate ref for register allocation */
-        if (e1->op == DEREF && e1->left->op == SYM) {
-            struct name *vn = (struct name *)e1->left->var;
-            if (vn->level > 1 && vn->w.r.agg_refs < 255)
-                vn->w.r.agg_refs++;
+    {
+        struct expr *ve = 0;
+
+        if (is_arrow) {
+            e1 = e;  /* base - pointer value */
+            if (e1->op == DEREF && e1->left->op == SYM)
+                ve = e1->left;
+        } else {
+            // Unwrap DEREF to get address
+            unwrapDeref(&e);
+            e1 = e;  /* base */
+            if (e1->op == SYM)
+                ve = e1;
         }
-    } else {
-        // Unwrap DEREF to get address
-        unwrapDeref(&e);
-        e1 = e;  /* base */
         /* Track aggregate ref for register allocation */
-        if (e1->op == SYM) {
-            struct name *vn = (struct name *)e1->var;
+        if (ve) {
+            struct name *vn = (struct name *)ve->var;
             if (vn->level > 1 && vn->w.r.agg_refs < 255)
                 vn->w.r.agg_refs++;
         }
@@ -438,7 +418,7 @@ pfxMember(struct expr *e, unsigned char *stop)
          * said "no member".  Every other CONST built in this tree
          * carries inttype; this was the one that did not.
          */
-        return mkexprI(CONST, 0, inttype, 0, 0);
+        return mkconst(0, inttype, 0);
     }
 
     /*
@@ -447,8 +427,7 @@ pfxMember(struct expr *e, unsigned char *stop)
      * the direct uchar -> ulong argument promotion.
      */
     uofs = np->w.m.offset;
-    e2 = mkexprI(CONST, 0, inttype,
-				uofs, E_CONST);  /* offset_expr */
+    e2 = mkconst(uofs, inttype, E_CONST);  /* offset_expr */
 
     // addr is pointer to member, not pointer to base struct
     e3 = mkbin(PLUS, e1, e2, getType(TF_POINTER, np->type, 0));

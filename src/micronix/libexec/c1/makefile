@@ -31,7 +31,7 @@ LIBS	= /lib/libccc.a
 CFLAGS	= -O
 LIBEXEC	= /libexec
 PROG	= c1
-OBJS	= astio.o expr.o lower.o parseast.o pass2.o rewrite.o rules.o ruleidx.o
+OBJS	= astio.o expr.o label.o lower.o match.o parseast.o pass2.o rewrite.o rules.o ruleidx.o
 
 all: $(PROG)
 

@@ -14,6 +14,7 @@
  * for the whole translation unit.
  */
 #include "pass2.h"
+#include "label.h"
 #include "expr.h"
 #include "opcodes.h"
 #include "lexeme.h"
@@ -189,15 +190,9 @@ reduced(Expr *e)
 		return 0;
 	if (e->left || e->right)
 		return 0;
-	switch (e->op) {
-	case CODE:
-	case INHL:
-	case INDE:
-	case INBC:
-	case INA:
-	case INE:
+	if (e->op >= INHL && e->op <= INE && e->op != SYMREF)
 		return 1;
-	case REGVAR:
+	if (e->op == REGVAR)
 		/*
 		 * A register variable needs no code: the value is in the
 		 * register already.  This is valtohl's set - the homes a
@@ -206,7 +201,6 @@ reduced(Expr *e)
 		 * a CODE node.
 		 */
 		return e->u.var.reg == R_IX || e->u.var.reg == R_BC;
-	}
 	return 0;
 }
 
@@ -222,16 +216,7 @@ isdestreg(Expr *e)
 {
 	if (!e)
 		return 0;
-	switch (e->op) {
-	case INHL:
-	case INDE:
-	case INBC:
-	case INA:
-	case INE:
-	case CODE:
-		return 1;
-	}
-	return 0;
+	return e->op >= INHL && e->op <= INE && e->op != SYMREF;
 }
 
 /*
@@ -241,18 +226,13 @@ isdestreg(Expr *e)
 unsigned char
 baseop(unsigned char op)
 {
-	switch (op) {
-	case PLUSEQ:   return PLUS;
-	case SUBEQ:    return MINUS;
-	case MULTEQ:   return STAR;
-	case DIVEQ:    return DIV;
-	case MODEQ:    return MOD;
-	case RSHIFTEQ: return RSHIFT;
-	case LSHIFTEQ: return LSHIFT;
-	case ANDEQ:    return AND;
-	case OREQ:     return OR;
-	case XOREQ:    return XOR;
-	}
+	static unsigned char bop[] = {
+		PLUS, MINUS, STAR, DIV, MOD,
+		RSHIFT, LSHIFT, AND, OR, XOR
+	};
+
+	if (op >= PLUSEQ && op <= XOREQ)
+		return bop[op - PLUSEQ];
 	return 0;
 }
 
@@ -264,16 +244,8 @@ sideeffect(Expr *e)
 {
 	if (!e)
 		return 0;
-	switch (e->op) {
-	case CALL:
-	case ASSIGN:
-	case PREINC:
-	case POSTINC:
-	case PREDEC:
-	case POSTDEC:
-		return 1;
-	}
-	if (baseop(e->op))
+	if ((e->op >= PREINC && e->op <= POSTDEC) ||
+	    e->op == CALL || e->op == ASSIGN || baseop(e->op))
 		return 1;
 	return sideeffect(e->left) || sideeffect(e->right);
 }
@@ -504,7 +476,7 @@ constflag(Expr *e)
 {
 	if (!e || e->op != NUMBER)
 		return 0;
-	out("\txor a\n");
+	out(p2_xora);
 	if (e->u.val)
 		out("\tinc a\n");
 	return 1;
@@ -564,6 +536,31 @@ ccguard(Expr *e)
 #endif
 }
 
+static void
+zerotest(Expr *e)
+{
+	switch (e ? e->u.var.reg : 0) {
+	case R_A:
+		out(p2_ora);
+		break;
+	case R_HL:
+		/*
+		 * A long answers in HL':HL and all four bytes vote - the
+		 * pair test alone read only half of it, and "if (n & 1)"
+		 * was false for every odd long.  A is not banked, so the
+		 * fold just carries on across the exx.
+		 */
+		if (ISLONG(e->width))
+			out("\tld a,l\n\tor h\n\texx\n"
+			    "\tor l\n\tor h\n\texx\n");
+		else
+			out("\tld a,l\n\tor h\n");
+		break;
+	case R_DE: out("\tld a,e\n\tor d\n"); break;
+	case R_BC: out("\tld a,c\n\tor b\n"); break;
+	}
+}
+
 char *
 falsecc(Expr *e)
 {
@@ -577,23 +574,8 @@ falsecc(Expr *e)
 	case F_NC: return "c";
 	case F_M:  return "p";
 	case F_P:  return "m";
-	case R_A:  out("\tor a\n"); return "z";
-	case R_HL:
-		/*
-		 * A long answers in HL':HL and all four bytes vote - the
-		 * pair test alone read only half of it, and "if (n & 1)"
-		 * was false for every odd long.  A is not banked, so the
-		 * fold just carries on across the exx.
-		 */
-		if (ISLONG(e->width))
-			out("\tld a,l\n\tor h\n\texx\n"
-			    "\tor l\n\tor h\n\texx\n");
-		else
-			out("\tld a,l\n\tor h\n");
-		return "z";
-	case R_DE: out("\tld a,e\n\tor d\n"); return "z";
-	case R_BC: out("\tld a,c\n\tor b\n"); return "z";
 	}
+	zerotest(e);
 	return "z";
 }
 
@@ -615,17 +597,8 @@ truecc(Expr *e)
 	case F_NC: return "nc";
 	case F_M:  return "m";
 	case F_P:  return "p";
-	case R_A:  out("\tor a\n"); return "nz";
-	case R_HL:
-		if (ISLONG(e->width))
-			out("\tld a,l\n\tor h\n\texx\n"
-			    "\tor l\n\tor h\n\texx\n");
-		else
-			out("\tld a,l\n\tor h\n");
-		return "nz";
-	case R_DE: out("\tld a,e\n\tor d\n"); return "nz";
-	case R_BC: out("\tld a,c\n\tor b\n"); return "nz";
 	}
+	zerotest(e);
 	return "nz";
 }
 
@@ -664,7 +637,7 @@ bytepair(Expr *e)
 	} else if (e->right->op == INHL && ISBYTE(e->right->width)) {
 		/* a call's byte result sits in L, not A */
 		w = e->right->width;
-		out("\tld e,l\n");
+		out(p2_ldel);
 		freeexpr(e->right);
 		e->right = mkcode(w, R_E);
 		e->right->op = INE;
@@ -684,16 +657,16 @@ wordpair(Expr *e)
 {
 	char w;
 
-	out("\tpush hl\n");
+	out(p2_pushhl);
 	e->right = rewrite1(e->right);
 	if (e->right->op == INHL) {
 		w = e->right->width;
-		out("\tex de,hl\n");
+		out(p2_exdehl);
 		freeexpr(e->right);
 		e->right = mkcode(w, R_DE);
 		e->right->op = INDE;
 	}
-	out("\tpop hl\n");
+	out(p2_pophl);
 }
 
 /*
@@ -733,11 +706,56 @@ movetotgt(Expr *e, unsigned char tgt)
 		e->op = INE;
 		e->u.var.reg = R_E;
 	} else if (e->op == INHL) {
-		out("\tex de,hl\n");
+		out(p2_exdehl);
 		e->op = INDE;
 		e->u.var.reg = R_DE;
 	}
 	return e;
+}
+
+/*
+ * Reduce e->left to an address in HL, or put it back and say no.
+ * bfaddr's bitfield callers also bring a register home or descriptor
+ * over through valtohl; docompound does not.
+ */
+static int
+hladdr(Expr *e, int conv)
+{
+	Expr *addr;
+
+	setdest(e->left, DEST_VALUE);
+	addr = rewrite1(e->left);
+	e->left = 0;
+	if (conv)
+		addr = valtohl(addr);
+	if (!addr || (addr->op != INHL &&
+	    !(addr->op == CODE && addr->u.var.reg == R_HL))) {
+		e->left = addr;
+		return 0;
+	}
+	freeexpr(addr);
+	return 1;
+}
+
+/*
+ * The bit number and direction of a byte |= single-bit or &= its
+ * complement, or 0 when it is neither.  Returns the one-based bit
+ * number ispow2 produces, so the caller can spell it as '0' + bit - 1.
+ */
+static unsigned char
+bitop(unsigned char op, long m, unsigned char *isres)
+{
+	unsigned char bit;
+
+	if (op == OR && (bit = ispow2(m & 0xff)) > 0) {
+		*isres = 0;
+		return bit;
+	}
+	if (op == AND && (bit = ispow2((~m) & 0xff)) > 0) {
+		*isres = 1;
+		return bit;
+	}
+	return 0;
 }
 
 /*
@@ -757,7 +775,7 @@ docompound(Expr *e)
 	unsigned char op = baseop(e->op);
 	char w = e->width;
 	unsigned char isbyte = ISBYTE(w);
-	Expr *addr, *val, *rhs, *sum, *n;
+	Expr *val, *rhs, *sum, *n;
 	int keep;
 
 	if (!op || !e->left || !e->right)
@@ -770,15 +788,8 @@ docompound(Expr *e)
 	 * that from the destination would otherwise read "discarded" and
 	 * be free to hand back the one after.
 	 */
-	setdest(e->left, DEST_VALUE);
-	addr = rewrite1(e->left);
-	e->left = 0;
-	if (!addr || (addr->op != INHL &&
-	    !(addr->op == CODE && addr->u.var.reg == R_HL))) {
-		e->left = addr;
+	if (!hladdr(e, 0))
 		return 0;
-	}
-	freeexpr(addr);
 
 	/*
 	 * One bit set or cleared in a byte is worked in place: set b,(hl) /
@@ -787,22 +798,15 @@ docompound(Expr *e)
 	 * is read back only when the expression's value is wanted.
 	 */
 	if (isbyte && e->right->op == NUMBER) {
-		long m = e->right->u.val;
-		unsigned char bit;
+		unsigned char bit, isres;
 
-		if (op == OR && (bit = ispow2(m & 0xff)) > 0) {
-			out("\tset ");
-			outc('0' + bit - 1);
-			out(",(hl)\n");
-		} else if (op == AND && (bit = ispow2((~m) & 0xff)) > 0) {
-			out("\tres ");
-			outc('0' + bit - 1);
-			out(",(hl)\n");
-		} else
-			bit = 0;
+		bit = bitop(op, e->right->u.val, &isres);
 		if (bit > 0) {
+			out(isres ? "\tres " : "\tset ");
+			outc('0' + bit - 1);
+			out(",(hl)\n");
 			if (e->dest == DEST_VALUE || e->dest == DEST_STACK)
-				out("\tld a,(hl)\n");
+				out(p2_ldahl);
 			else if (e->dest == DEST_FLAGS)
 				out("\tld a,(hl)\n\tor a\n");
 			n = mkcode(w, R_A);
@@ -824,11 +828,11 @@ docompound(Expr *e)
 	 */
 	keep = !isbyte || e->right->op != NUMBER;
 	if (keep)
-		out("\tpush hl\n");
+		out(p2_pushhl);
 
 	/* read through it */
 	if (isbyte)
-		out("\tld a,(hl)\n");
+		out(p2_ldahl);
 	else
 		out("\tld a,(hl)\n\tinc hl\n\tld h,(hl)\n\tld l,a\n");
 
@@ -847,10 +851,12 @@ docompound(Expr *e)
 	 * situation's tool: park A on the stack, reduce the right into
 	 * E, take A back.
 	 */
-	if (isbyte && rhs->op != NUMBER && !reduced(rhs))
-		bytepair(sum);
-	else if (!isbyte && rhs->op != NUMBER && !reduced(rhs))
-		wordpair(sum);
+	if (rhs->op != NUMBER && !reduced(rhs)) {
+		if (isbyte)
+			bytepair(sum);
+		else
+			wordpair(sum);
+	}
 	sum = rewrite(sum);
 	/*
 	 * The store below asserts the answer landed in A or HL.  When no
@@ -874,7 +880,7 @@ docompound(Expr *e)
 
 	/* store it back through the address that was waiting */
 	if (isbyte) {
-		out(keep ? "\tpop hl\n\tld (hl),a\n" : "\tld (hl),a\n");
+		out(keep ? "\tpop hl\n\tld (hl),a\n" : p2_ldhla);
 		n = mkcode(w, R_A);
 		n->op = INA;
 	} else {
@@ -903,24 +909,6 @@ docompound(Expr *e)
 static char bfetpl[] = "\tcall bfext\n\t.db $B\n";
 static char bfitpl[] = "\tcall bfins\n\t.db $B\n";
 
-/* Reduce the address to HL, or put it back and say no. */
-static int
-bfaddr(Expr *e)
-{
-	Expr *addr;
-
-	setdest(e->left, DEST_VALUE);
-	addr = rewrite1(e->left);
-	e->left = 0;
-	addr = valtohl(addr);
-	if (!addr || (addr->op != INHL &&
-	    !(addr->op == CODE && addr->u.var.reg == R_HL))) {
-		e->left = addr;
-		return 0;
-	}
-	freeexpr(addr);
-	return 1;
-}
 
 /* The field's value ends in HL; a byte-typed field also goes to A. */
 static Expr *
@@ -929,7 +917,7 @@ bfresult(Expr *e, unsigned char w)
 	Expr *n;
 
 	if (ISBYTE(w)) {
-		out("\tld a,l\n");
+		out(p2_ldal);
 		n = mkcode(w, R_A);
 		n->op = INA;
 	} else {
@@ -944,7 +932,7 @@ bfresult(Expr *e, unsigned char w)
 static Expr *
 dobfext(Expr *e)
 {
-	if (!bfaddr(e))
+	if (!hladdr(e, 1))
 		return 0;
 	emitasm(bfetpl, e);
 	return bfresult(e, e->width);
@@ -956,15 +944,15 @@ dobfins(Expr *e)
 	Expr *val, *n;
 	unsigned char w = e->width;
 
-	if (!bfaddr(e))
+	if (!hladdr(e, 1))
 		return 0;
-	out("\tpush hl\n");
+	out(p2_pushhl);
 
 	setdest(e->right, DEST_VALUE);
 	val = rewrite(e->right);
 	e->right = 0;
 	if (val && val->op == INA) {
-		out("\tld l,a\n\tld h,0\n");
+		out(p2_ldlah0);
 		freeexpr(val);
 		val = mkcode(w, R_HL);
 		val->op = INHL;
@@ -980,7 +968,7 @@ dobfins(Expr *e)
 	if (!val || (val->op != INHL &&
 	    !(val->op == CODE && val->u.var.reg == R_HL))) {
 		freeexpr(val);
-		out("\tpop de\n");
+		out(p2_popde);
 		nincomplete++;
 		out("; XXXXXX incomplete: bitfield value\n");
 		n = mkcode(w, R_HL);
@@ -1023,53 +1011,45 @@ trybitset(Expr *e)
 	if (!op || !ISBYTE(w) || !e->right || e->right->op != NUMBER)
 		return 0;
 	m = e->right->u.val;
-	if (op == OR && (bit = ispow2(m & 0xff)) > 0)
-		isres = 0;
-	else if (op == AND && (bit = ispow2((~m) & 0xff)) > 0)
-		isres = 1;
-	else
+	bit = bitop(op, m, &isres);
+	if (!bit)
 		return 0;
 
 	loc = e->left;
 	if (loc->op == INDEX) {
 		reg = loc->u.var.reg;
 		off = loc->u.var.off;
-	} else if (loc->op == DEREF && loc->left && loc->left->op == REGVAR) {
-		unsigned char r = loc->left->u.var.reg;
+	} else {
+		Expr *base;
+		unsigned char r;
+		int plus = 0, o = 0;
 
-		if (r == R_IX || r == R_IY)
-			reg = r;
-		else if (r == R_HL)
-			hl = 1;
-		else if (r == R_BC || r == R_DE) {
-			out(r == R_BC ? "\tpush bc\n\tpop hl\n" :
-			    "\tpush de\n\tpop hl\n");
-			hl = 1;
+		if (loc->op == DEREF && loc->left &&
+		    loc->left->op == REGVAR)
+			base = loc->left;
+		else if (loc->op == PLUS && loc->left && loc->right &&
+		    loc->left->op == REGVAR && loc->right->op == NUMBER) {
+			/*
+			 * A member of a register pointer - "p->mode" is
+			 * p+8 before it has folded to INDEX.  The index
+			 * registers take the offset as (ix+d); anything
+			 * else lands in HL first.
+			 */
+			base = loc->left;
+			plus = 1;
+			o = (int)loc->right->u.val;
 		} else
 			return 0;
-	} else if (loc->op == PLUS && loc->left && loc->right &&
-	    loc->left->op == REGVAR && loc->right->op == NUMBER) {
-		/*
-		 * A member of a register pointer - "p->mode" is p+8 before
-		 * it has folded to INDEX.  The index registers take the
-		 * offset as (ix+d); anything else lands in HL first.
-		 */
-		unsigned char r = loc->left->u.var.reg;
-		int o = (int)loc->right->u.val;
-
-		if ((r == R_IX || r == R_IY) && o >= -128 && o <= 127) {
+		r = base->u.var.reg;
+		if (r == R_IX || r == R_IY) {
+			if (plus && (o < -128 || o > 127))
+				return 0;
 			reg = r;
 			off = o;
-		} else if (r == R_HL) {
-			if (o != 0) {
-				out("\tld de,");
-				outd(o);
-				out("\n\tadd hl,de\n");
-			}
-			hl = 1;
-		} else if (r == R_BC || r == R_DE) {
-			out(r == R_BC ? "\tpush bc\n\tpop hl\n" :
-			    "\tpush de\n\tpop hl\n");
+		} else if (r == R_HL || r == R_BC || r == R_DE) {
+			if (r != R_HL)
+				out(r == R_BC ? "\tpush bc\n\tpop hl\n" :
+				    "\tpush de\n\tpop hl\n");
 			if (o != 0) {
 				out("\tld de,");
 				outd(o);
@@ -1078,8 +1058,7 @@ trybitset(Expr *e)
 			hl = 1;
 		} else
 			return 0;
-	} else
-		return 0;
+	}
 
 	out(isres ? "\tres " : "\tset ");
 	outc('0' + bit - 1);
@@ -1097,7 +1076,7 @@ trybitset(Expr *e)
 	if (e->dest == DEST_VALUE || e->dest == DEST_STACK ||
 	    e->dest == DEST_FLAGS) {
 		if (hl)
-			out("\tld a,(hl)\n");
+			out(p2_ldahl);
 		else {
 			out("\tld a,(");
 			out(idxregname(reg));
@@ -1107,7 +1086,7 @@ trybitset(Expr *e)
 			out(")\n");
 		}
 		if (e->dest == DEST_FLAGS)
-			out("\tor a\n");
+			out(p2_ora);
 	}
 
 	n = mkcode(w, R_A);
@@ -1191,7 +1170,7 @@ pusharg(Expr *a)
 	if (!a)
 		return 0;
 	if (landarg(a) == 's') {
-		out("\tpush hl\n");
+		out(p2_pushhl);
 		return 2;
 	}
 	/*
@@ -1212,16 +1191,6 @@ pusharg(Expr *a)
  * back as a register node, or as a CODE that has not been converted
  * yet; either way the high word is in HL.
  */
-unsigned char
-islongreg(Expr *e)
-{
-	if (!e)
-		return 0;
-	if (e->op == INHL)
-		return 1;
-	return e->op == CODE && e->u.var.reg == R_HL;
-}
-
 char *longhelper(unsigned char op, int sign);
 
 /*
@@ -1316,63 +1285,6 @@ poplongd(void)
 	out("\texx\n\tpop de\n\texx\n\tpop de\n");
 }
 
-/*
- * Will this operand end up as a 32-bit value in HL:DE?  Asked before
- * any code is emitted, because the first operand of a helper call goes
- * on the stack and there is no backing out after that.
- *
- * A constant is placed directly.  Anything else has to be a shape the
- * long rules cover, or something that reduces to one - a nested long
- * operator, or a widening of something narrower.
- */
-int
-longable(Expr *e)
-{
-	if (!e)
-		return 0;
-	if (e->op == NUMBER || islongreg(e))
-		return 1;
-	if (!ISLONGINT(e->width))
-		return 0;
-	switch (e->op) {
-	case DEREF:
-	case SEXT:
-	case WIDEN:
-	case CALL:
-		return 1;
-	case ASSIGN:
-		/*
-		 * A long assignment used as a value: the store rules'
-		 * value forms leave HL:DE holding what was stored, so
-		 * the operand is as good as any other long.  Without
-		 * this, "if ((pos = off - ftell(f)) == 0)" was declined
-		 * here and nothing else could compare a long - the
-		 * condition never reduced.
-		 */
-		return 1;
-	case NOT:
-		/* complement has a rule of its own */
-		return 1;
-	case QUES:
-		/*
-		 * A long-valued ternary lands each arm in HL:DE through
-		 * ASSIGN(INHL, arm) and answers as INHL like any other
-		 * long.  It was missing from this list, so any long
-		 * arithmetic with a conditional operand - "(c ? a : b)
-		 * + 10" - was declined here, refused by the width guard
-		 * above the rules, and the whole statement left as an
-		 * XXXXXX marker: no code at all.
-		 */
-		return e->right->op == TERNBRANCH;
-	case LSHIFT:
-	case RSHIFT:
-		/* handled here too, but by their own path - the count is not
-		 * a long and longhelper has no name for them */
-		return e->left && e->right;
-	}
-	/* a nested long operator, which recurses through this same path */
-	return longhelper(e->op, 1) != 0 && e->left && e->right;
-}
 
 /*
  * The runtime helper for a 32-bit operator, or 0 if there is none.
@@ -1413,17 +1325,6 @@ longhelper(unsigned char op, int sign)
  * as one flag, so those are had by swapping the operands, which the
  * caller does by handing them over the other way round.
  */
-unsigned char
-longflag(unsigned char op, int sign)
-{
-	switch (op) {
-	case EQ:  return F_Z;
-	case NEQ: return F_NZ;
-	case LT: case GT:  return sign ? F_M : F_C;
-	case GE: case LE:  return sign ? F_P : F_NC;
-	}
-	return 0;
-}
 
 /*
  * Widen an operand to a long, if it is not one already.  Signed sources
@@ -1479,7 +1380,7 @@ Expr *
 dolongbin(Expr *e)
 {
 	unsigned char op = e->op;
-	unsigned char iscmp = (longflag(op, 1) != 0);
+	unsigned char iscmp = (ccflag(op, 1) != 0);
 	Expr *opnd = iscmp ? e->left : e;
 	unsigned char swap = (op == GT || op == LE);
 	int sign;
@@ -1517,7 +1418,7 @@ dolongbin(Expr *e)
 				loadlongc(l->u.val);
 			else
 				l = rewrite1(l);
-			outf("\tld a,%d\n", (int)(r->u.val & 0xff));
+			outf(p2_lda, (int)(r->u.val & 0xff));
 		} else {
 			/*
 			 * The count is an ordinary int and would have been aimed
@@ -1544,7 +1445,7 @@ dolongbin(Expr *e)
 			 * pushing HL parked the HIGH word and every count
 			 * below 65536 shifted by nought.
 			 */
-			out("\tpush hl\n");
+			out(p2_pushhl);
 			if (l->op == NUMBER)
 				loadlongc(l->u.val);
 			else
@@ -1638,7 +1539,7 @@ dolongbin(Expr *e)
 		 * sees an ordinary byte, and a long comparison can be
 		 * assigned and widened like any other.
 		 */
-		unsigned char f = longflag(op, sign);
+		unsigned char f = ccflag(op, sign);
 
 		if (e->dest == DEST_FLAGS) {
 			n = mkcode(e->width, f);
@@ -1797,7 +1698,7 @@ docall(Expr *e)
 		e->left = 0;
 		landarg(fn);
 		if (first) {
-			out("\tpush hl\n");
+			out(p2_pushhl);
 			if (e->nored & NR_AARG)
 				landarga(first);
 			else
@@ -1830,7 +1731,7 @@ docall(Expr *e)
 		 * DE is dead after a call and costs the same byte.
 		 */
 		for (i = 0; i + 1 < nbytes; i += 2)
-			out(ISBYTE(e->width) ? "\tpop de\n" : "\tpop af\n");
+			out(ISBYTE(e->width) ? p2_popde : "\tpop af\n");
 		if (nbytes & 1)
 			out("\tinc sp\n");
 	} else if (nbytes > 0) {
@@ -1888,9 +1789,9 @@ idxtohl(Expr *s)
 	Expr *n;
 	char w = s->width;
 
-	outf("\tpush %s\n\tpop hl\n", idxregname(s->u.var.reg));
+	outf(p2_pushreg, idxregname(s->u.var.reg));
 	if (s->u.var.off)
-		outf("\tld de,%d\n\tadd hl,de\n", s->u.var.off);
+		outf(p2_ldde, s->u.var.off);
 	freeexpr(s);
 	n = mkcode(w, R_HL);
 	n->op = INHL;
@@ -1926,7 +1827,7 @@ valtohl(Expr *e)
 		else if (e->op == REGVAR && e->u.var.reg == R_IX)
 			out("\tpush ix\n\tpop hl\n");
 		else
-			out("\tld l,c\n\tld h,b\n");
+			out(p2_ldlc);
 		w = e->width;
 		freeexpr(e);
 		n = mkcode(w, R_HL);
@@ -1965,7 +1866,7 @@ spiltstore(Expr *e, Expr *oldleft)
 		return donehl(e, INHL);
 	}
 	if (e->right->op == INA) {
-		out("\tpop hl\n");
+		out(p2_pophl);
 		freeexpr(oldleft);
 		freeexpr(e->right);
 		e->right = mkcode(e->width, R_A);
@@ -2022,32 +1923,40 @@ spiltstore(Expr *e, Expr *oldleft)
 static int
 flagbitop(Expr *e)
 {
+	Expr *l, *r;
+
 	if (e->op != AND && e->op != OR && e->op != XOR)
 		return 0;		/* not a bit operator */
 	if (e->dest != DEST_FLAGS)
 		return 0;		/* the value is wanted, not the flags */
-	if (!e->left || (e->left->op != WIDEN && e->left->op != SEXT))
+	l = e->left;
+	if (!l || (l->op != WIDEN && l->op != SEXT))
 		return 0;		/* not a widened byte */
-	if (!e->left->left || !ISBYTE(e->left->left->width))
+	l = l->left;
+	if (!l || !ISBYTE(l->width))
 		return 0;		/* not a byte under it */
-	if (!e->right || e->right->op != NUMBER)
+	r = e->right;
+	if (!r || r->op != NUMBER)
 		return 0;		/* the other side is not a constant */
-	return (e->right->u.val & 0xffL) == e->right->u.val;
+	return (r->u.val & 0xffL) == r->u.val;
 }
 
 static int
 bystepassign(Expr *e)
 {
-	if (e->op != ASSIGN || !e->left || !ISBYTE(e->width))
+	Expr *l, *p, *r;
+
+	if (e->op != ASSIGN || !(l = e->left) || !ISBYTE(e->width))
 		return 0;		/* not a byte assignment */
-	if (e->left->op != POSTINC && e->left->op != POSTDEC)
+	if (l->op != POSTINC && l->op != POSTDEC)
 		return 0;		/* the target is not a step */
-	if (!e->left->left || e->left->left->op != REGVAR)
+	p = l->left;
+	if (!p || p->op != REGVAR)
 		return 0;		/* the operand is not a register variable */
-	if (e->left->left->u.var.reg != R_BC &&
-	    e->left->left->u.var.reg != R_DE)
+	if (p->u.var.reg != R_BC && p->u.var.reg != R_DE)
 		return 0;		/* not in a callee-saved pair */
-	return e->right && !ISLONG(e->right->width);
+	r = e->right;
+	return r && !ISLONG(r->width);
 }
 
 Expr *
@@ -2261,12 +2170,12 @@ rewrite1(Expr *e)
 		/* the value must actually BE in HL before the push - a
 		 * register home or an address form reduces to itself */
 		freeexpr(valtohl(rewrite(val)));
-		out("\tpush hl\n");
+		out(p2_pushhl);
 
 		step = mkbinary(nop, e->width, loc, mkconst(e->width, amt));
 		setdest(step, DEST_NONE);
 		freeexpr(rewrite(step));
-		out("\tpop hl\n");
+		out(p2_pophl);
 
 		e->left = 0;
 		return donehl(e, INHL);
@@ -2358,9 +2267,9 @@ rewrite1(Expr *e)
 
 		/* both operands agreed with the expression: force the
 		 * answer "&&" wants when true, "||" wants when false */
-		out(isand ? "\txor a\n\tinc a\n" : "\txor a\n");
+		out(isand ? "\txor a\n\tinc a\n" : p2_xora);
 		outf("\tjp _L%d\n_L%d:\n", end_lbl, out_lbl);
-		out(isand ? "\txor a\n" : "\txor a\n\tinc a\n");
+		out(isand ? p2_xora : "\txor a\n\tinc a\n");
 
 		outf("_L%d:\n", end_lbl);
 
@@ -2506,87 +2415,6 @@ rewrite1(Expr *e)
 		}
 	}
 
-	/*
-	 * Handle long (32-bit) binary operations - the path for the ones
-	 * dolongbin did not take.  Values are in HL':HL and DE':DE; see
-	 * libsrc/libc/QLONG.md.
-	 */
-	if ((e->width == 'l' || e->width == 'L') && e->left && e->right) {
-		char *helper = 0;
-		unsigned char iscompare = 0;
-		Expr *tmp;
-
-		/* GT and LE need operand swap: a>b becomes b<a, a<=b becomes b>=a */
-		if (e->op == GT || e->op == LE) {
-			tmp = e->left;
-			e->left = e->right;
-			e->right = tmp;
-		}
-
-		switch (e->op) {
-		case PLUS:   helper = "qadd"; break;
-		case MINUS:  helper = "qsub"; break;
-		case STAR:   helper = "qmul"; break;
-		case DIV:    helper = (e->width == 'l') ? "qdiv" : "qudiv"; break;
-		case MOD:    helper = (e->width == 'l') ? "qmod" : "qumod"; break;
-		case AND:    helper = "qand"; break;
-		case OR:     helper = "qor"; break;
-		case XOR:    helper = "qxor"; break;
-		case EQ: case NEQ: case LT: case GT: case LE: case GE:
-			helper = (e->width == 'l') ? "qcmp" : "qucmp";
-			iscompare = 1;
-			break;
-		}
-
-		if (helper) {
-			/*
-			 * The right operand first, then out of the way.
-			 *
-			 * And each of them checked.  rewrite1 reduces what
-			 * it can and returns what it could not, and nothing
-			 * here used to look: an operand that did not reduce
-			 * emitted no code at all, pushlong pushed whatever
-			 * hl happened to hold, and the helper ran on it.
-			 *
-			 *	t = nd - (&buf[33] - b);
-			 *
-			 * came out 65337 instead of 77 for want of one rule,
-			 * and compiled without a word - the missing rule was
-			 * a bug, and the silence was this.  The same check
-			 * stands over the store path below, put there when a
-			 * multiply did the same thing; this path never got
-			 * it.
-			 */
-			e->right = rewrite1(e->right);
-			longincomplete(e->right);
-			pushlong();
-			e->left = rewrite1(e->left);
-			longincomplete(e->left);
-			poplongd();
-			outf("\tcall %s\n", helper);
-			/*
-			 * A comparison answers in a flag, and which one
-			 * depends on the signedness: qcmp reports in the
-			 * sign flag and qucmp in carry.  This used to call
-			 * lrelop for both and read carry for both, so every
-			 * signed long comparison down this path was answered
-			 * as an unsigned one.  longflag knows the rule; the
-			 * operands were swapped above for GT and LE, so it is
-			 * asked about the operator as written.
-			 */
-			if (iscompare) {
-				n = mkcode('b',
-				    longflag(e->op, e->width == 'l'));
-				n->dest = DEST_FLAGS;
-			} else {
-				/* the value is in HL':HL, named by HL */
-				n = mkcode(e->width, R_HL);
-				n->dest = e->dest;
-			}
-			freeexpr(e);
-			return n;
-		}
-	}
 
 	/*
 	 * Handle spill for expressions needing > 2 registers.
@@ -2641,12 +2469,12 @@ rewrite1(Expr *e)
 			long v = e->left->u.val;
 
 			if (ISBYTE(w)) {
-				outf("\tld a,%d\n", (int)v);
+				outf(p2_lda, (int)v);
 				freeexpr(e->left);
 				e->left = mkcode(w, R_A);
 				e->left->op = INA;
 			} else {
-				outf("\tld hl,%d\n", (int)v);
+				outf(p2_ldhl, (int)v);
 				freeexpr(e->left);
 				e->left = mkcode(w, R_HL);
 				e->left->op = INHL;
@@ -2681,7 +2509,7 @@ rewrite1(Expr *e)
 			return donehl(e, INHL);
 		}
 		/* Spill left result to stack */
-		out("\tpush hl\n");
+		out(p2_pushhl);
 		/* Evaluate right subtree (result in HL) */
 		e->right = valtohl(rewrite1(e->right));
 		/*
@@ -2693,7 +2521,7 @@ rewrite1(Expr *e)
 		 */
 		if (!reduced(e->right) && e->right->op != INA) {
 			longincomplete(e->right);
-			out("\tpop de\n");
+			out(p2_popde);
 			freeexpr(e->left);
 			freeexpr(e->right);
 			e->left = e->right = 0;
@@ -2711,20 +2539,11 @@ rewrite1(Expr *e)
 			if (ISSIGNED(e->right->width))
 				out("\tld e,a\n\trla\n\tsbc a,a\n\tld d,a\n");
 			else
-				out("\tld e,a\n\tld d,0\n");
-			out("\tpop hl\n");
-			lw = e->left->width;
-			rw = e->right->width;
-			freeexpr(e->left);
-			freeexpr(e->right);
-			e->left = mkcode(lw, R_HL);
-			e->left->op = INHL;
-			e->right = mkcode(rw, R_DE);
-			e->right->op = INDE;
-			goto spilled;
-		}
-		/* Pop left result, exchange so left in HL, right in DE */
-		out("\tpop de\n\tex de,hl\n");
+				out(p2_lde);
+			out(p2_pophl);
+		} else
+			/* Pop left result, exchange so left in HL, right in DE */
+			out("\tpop de\n\tex de,hl\n");
 		/*
 		 * Now left in HL, right in DE - convert children to register
 		 * nodes, each keeping the width it had.  Taking the parent's
@@ -2742,7 +2561,6 @@ rewrite1(Expr *e)
 		e->left->op = INHL;
 		e->right = mkcode(rw, R_DE);
 		e->right->op = INDE;
-spilled:	;
 		}
 		/* Fall through to step() to apply operation */
 	} else {
@@ -2764,18 +2582,18 @@ spilled:	;
 				long val = e->right->u.val & 0xff;
 
 				if (val == 0)
-					out("\txor a\n");
+					out(p2_xora);
 				else
-					outf("\tld a,%d\n", (int)val);
+					outf(p2_lda, (int)val);
 			} else {
 				e->right->nored |= NR_BYTEWANT;
 				e->right = rewrite1(e->right);
 
 				if (e->right->op != INA)
-					out("\tld a,l\n");	/* a word, narrowed */
+					out(p2_ldal);	/* a word, narrowed */
 			}
 			outf("\tld (%s),a\n", isbc ? "bc" : "de");
-			out(isbc ? (inc ? "\tinc bc\n" : "\tdec bc\n") :
+			out(isbc ? (inc ? p2_incbc : p2_decbc) :
 			          (inc ? "\tinc de\n" : "\tdec de\n"));
 			n = mkcode(e->width, R_A);
 			n->op = INA;
@@ -2783,122 +2601,7 @@ spilled:	;
 			freeexpr(e);
 			return n;
 		}
-		if (e->op == ASSIGN && e->left && e->right &&
-		    !islocdesc(e->left) && !isdestreg(e->left) &&
-		    e->left->op != DEREF &&
-		    !islocdesc(e->right) && e->right->op != NUMBER) {
-			Expr *addr;
-
-			/*
-			 * Storing through an address the tree has to work out,
-			 * to a value it also has to work out - "arr[i] += n".
-			 * Both want HL, so the address waits on the stack
-			 * while the value is computed and comes back with the
-			 * value beside it in DE, which is what the
-			 * =(D(H),E) store rule expects.
-			 *
-			 * Only when the value really needs a register: a
-			 * constant stores straight through the address, and
-			 * spilling for that would just cost bytes.
-			 *
-			 * And only when the address really needs one, which
-			 * is not known until it has been reduced.  "arr[2]"
-			 * folds to a symbol and an offset and emits nothing
-			 * at all, so there would be nothing in HL to push:
-			 * the push would spill whatever the last statement
-			 * happened to leave there and the store would go to
-			 * that address.  A descriptor needs no register and
-			 * no temporary, so it is simply used where it is.
-			 */
-			addr = rewrite1(e->left);
-			/*
-			 * A literal address - "*(int *)0x54 = v" - is a
-			 * place as much as a frame slot is, and costs no
-			 * register to name: ld (84),hl reaches it whole.
-			 * But it arrives as a BARE NUMBER on the lvalue
-			 * side, because an lvalue in this tree IS its
-			 * address, while the load of one - the shape
-			 * islocdesc names - is DEREF(NUMBER).  So the test
-			 * just above does not see it here, the address is
-			 * not in HL for the push either, and the store fell
-			 * through to the marker below.
-			 *
-			 * Give it the DEREF the =(D(num),H) family expects,
-			 * exactly as the sibling branch does for an address
-			 * that folded to a descriptor, and the one
-			 * instruction comes out.  Storing a CONSTANT there
-			 * always worked, which is why this survived the
-			 * first pass over the bug: a constant right operand
-			 * fails the gate above and never comes here.
-			 */
-			if (addr->op == NUMBER) {
-				e->left = mkunary(DEREF, e->width, addr);
-				e->right = rewrite1(e->right);
-				goto children_end;
-			}
-			if (islocdesc(addr)) {
-				e->left = addr;
-				e->right = rewrite1(e->right);
-				goto children_end;
-			}
-			/*
-			 * The address is only worth pushing if it is
-			 * actually in HL.  If the subtree did not reduce -
-			 * a rule missing somewhere below it - then nothing
-			 * put it there, and the push spills whatever the
-			 * last statement happened to leave: the store then
-			 * goes to that address and writes over something
-			 * unrelated.  The comment above says exactly this
-			 * about "arr[2]", and islocdesc was the whole test
-			 * for it, which only covers the shapes that reduce
-			 * to a descriptor rather than the ones that do not
-			 * reduce at all.
-			 *
-			 * That is not a case the root check can catch.  By
-			 * the time it looks, the address has been replaced
-			 * by the register nodes the store rule wants and
-			 * the tree reads as fully reduced - which is how
-			 *
-			 *	parms[m->parmcount++] = permdup(s);
-			 *
-			 * in cpp's macdefine came to store through a stale
-			 * HL, land on the input buffer, and eat a character
-			 * out of the next line of every source that defines
-			 * a function-like macro with an empty body.
-			 *
-			 * The right operand still has to be evaluated: it
-			 * is a call in the case that found this, and its
-			 * side effects are not optional.  Only the store is
-			 * dropped, and the marker says so.
-			 */
-			if (!reduced(addr)) {
-				e->right = rewrite1(e->right);
-				nincomplete++;
-		out("; XXXXXX incomplete: ");
-#ifdef DEBUG
-				dumpexpr(addr);
-#endif
-				outc('\n');
-				freeexpr(addr);
-				freeexpr(e->right);
-				e->left = e->right = 0;
-				return donehl(e, INHL);
-			}
-			out("\tpush hl\n");
-			/*
-			 * An address-as-value or register-homed right
-			 * reduces to itself and emits nothing - spiltstore
-			 * sends it through valtohl so the pop below cannot
-			 * store the slot's own address; "paths[np++] =
-			 * a + 2" filed the slot into itself that way.
-			 */
-			{
-				Expr *w = spiltstore(e, addr);
-				if (w)
-					return w;
-			}
-			goto children_end;
-		} else if (flagbitop(e)) {
+if (flagbitop(e)) {
 			/*
 			 * A byte masked with a constant and asked for as a
 			 * condition.  The integer promotions make it int
@@ -3030,7 +2733,7 @@ spilled:	;
 
 
 				e->left->left = valtohl(e->left->left);
-				out("\tpush hl\n");
+				out(p2_pushhl);
 				w = spiltstore(e, e->left);
 				if (w)
 					return w;
@@ -3064,38 +2767,129 @@ spilled:	;
 			e->left->left = rewrite1(e->left->left);
 		} else if (e->op == ASSIGN && e->left &&
 			   !islocdesc(e->left) && !isdestreg(e->left)) {
+			unsigned char split;
+			Expr *addr;
+			Expr *w;
+
+			split = e->left->op != DEREF && e->right &&
+			    !islocdesc(e->right) && e->right->op != NUMBER;
+			addr = rewrite1(e->left);
+			if (split) {
 			/*
-			 * An lvalue that is neither a location descriptor nor
-			 * a destination register is an address the tree works
-			 * out - an array element, say.  Reduce it, and unless
-			 * it folded into a descriptor of its own (a constant
-			 * subscript becomes a SYMREF) give it the DEREF the
-			 * store rules expect, so such a store needs no rules
-			 * of its own.
+			 * Storing through an address the tree has to work out,
+			 * to a value it also has to work out - "arr[i] += n".
+			 * Both want HL, so the address waits on the stack
+			 * while the value is computed and comes back with the
+			 * value beside it in DE, which is what the
+			 * =(D(H),E) store rule expects.
+			 *
+			 * Only when the value really needs a register: a
+			 * constant stores straight through the address, and
+			 * spilling for that would just cost bytes.
+			 *
+			 * And only when the address really needs one, which
+			 * is not known until it has been reduced.  "arr[2]"
+			 * folds to a symbol and an offset and emits nothing
+			 * at all, so there would be nothing in HL to push:
+			 * the push would spill whatever the last statement
+			 * happened to leave there and the store would go to
+			 * that address.  A descriptor needs no register and
+			 * no temporary, so it is simply used where it is.
 			 */
-			Expr *addr = rewrite1(e->left);
+			/*
+			 * A literal address - "*(int *)0x54 = v" - is a
+			 * place as much as a frame slot is, and costs no
+			 * register to name: ld (84),hl reaches it whole.
+			 * But it arrives as a BARE NUMBER on the lvalue
+			 * side, because an lvalue in this tree IS its
+			 * address, while the load of one - the shape
+			 * islocdesc names - is DEREF(NUMBER).  So the test
+			 * just above does not see it here, the address is
+			 * not in HL for the push either, and the store fell
+			 * through to the marker below.
+			 *
+			 * Give it the DEREF the =(D(num),H) family expects,
+			 * exactly as the sibling branch does for an address
+			 * that folded to a descriptor, and the one
+			 * instruction comes out.  Storing a CONSTANT there
+			 * always worked, which is why this survived the
+			 * first pass over the bug: a constant right operand
+			 * fails the gate above and never comes here.
+			 */
+			if (addr->op == NUMBER) {
+				e->left = mkunary(DEREF, e->width, addr);
+				e->right = rewrite1(e->right);
+				goto children_end;
+			}
 			if (islocdesc(addr)) {
+				e->left = addr;
+				e->right = rewrite1(e->right);
+				goto children_end;
+			}
+			/*
+			 * The address is only worth pushing if it is
+			 * actually in HL.  If the subtree did not reduce -
+			 * a rule missing somewhere below it - then nothing
+			 * put it there, and the push spills whatever the
+			 * last statement happened to leave: the store then
+			 * goes to that address and writes over something
+			 * unrelated.  The comment above says exactly this
+			 * about "arr[2]", and islocdesc was the whole test
+			 * for it, which only covers the shapes that reduce
+			 * to a descriptor rather than the ones that do not
+			 * reduce at all.
+			 *
+			 * That is not a case the root check can catch.  By
+			 * the time it looks, the address has been replaced
+			 * by the register nodes the store rule wants and
+			 * the tree reads as fully reduced - which is how
+			 *
+			 *	parms[m->parmcount++] = permdup(s);
+			 *
+			 * in cpp's macdefine came to store through a stale
+			 * HL, land on the input buffer, and eat a character
+			 * out of the next line of every source that defines
+			 * a function-like macro with an empty body.
+			 *
+			 * The right operand still has to be evaluated: it
+			 * is a call in the case that found this, and its
+			 * side effects are not optional.  Only the store is
+			 * dropped, and the marker says so.
+			 */
+			if (!reduced(addr)) {
+				e->right = rewrite1(e->right);
+				nincomplete++;
+		out("; XXXXXX incomplete: ");
+#ifdef DEBUG
+				dumpexpr(addr);
+#endif
+				outc('\n');
+				freeexpr(addr);
+				freeexpr(e->right);
+				e->left = e->right = 0;
+				return donehl(e, INHL);
+			}
+			out(p2_pushhl);
+			/*
+			 * An address-as-value or register-homed right
+			 * reduces to itself and emits nothing - spiltstore
+			 * sends it through valtohl so the pop below cannot
+			 * store the slot's own address; "paths[np++] =
+			 * a + 2" filed the slot into itself that way.
+			 */
+			{
+				Expr *w = spiltstore(e, addr);
+				if (w)
+					return w;
+			}
+			goto children_end;
+			} else if (islocdesc(addr)) {
 				e->left = addr;
 			} else if (e->right && !islocdesc(e->right) &&
 				   !isdestreg(e->right) &&
 				   e->right->op != NUMBER) {
-				/*
-				 * The address is live in HL and the value
-				 * is about to be computed over it.  Same
-				 * collision, same answer as the sibling
-				 * branch above: the address waits on the
-				 * stack.  This is the shape doscan's
-				 * "**args++ = v" arrives in - the target
-				 * address worked out through the stepped
-				 * pointer, then the value's own load - and
-				 * without the spill the value load wrote
-				 * over the address and no rule could match
-				 * =(D(H),H): one register, two values.
-				 */
-				Expr *w;
-
 				addr = valtohl(addr);
-				out("\tpush hl\n");
+				out(p2_pushhl);
 				w = spiltstore(e, addr);
 				if (w)
 					return w;
@@ -3271,7 +3065,7 @@ spilled:	;
 				out("\tpush de\n");
 			e->left = valtohl(e->left);
 			if (keepde)
-				out("\tpop de\n");
+				out(p2_popde);
 		}
 
 
@@ -3303,14 +3097,14 @@ spilled:	;
 			char keep = e->left->op == INHL;
 
 			if (keep)
-				out("\tpush hl\n");
-			outf("\tpush %s\n\tpop hl\n",
+				out(p2_pushhl);
+			outf(p2_pushreg,
 			    idxregname(reg ? reg : R_IY));
 			if (off)
-				outf("\tld de,%d\n\tadd hl,de\n", off);
-			out("\tex de,hl\n");
+				outf(p2_ldde, off);
+			out(p2_exdehl);
 			if (keep)
-				out("\tpop hl\n");
+				out(p2_pophl);
 			freeexpr(e->right);
 			e->right = mkcode(rw, R_DE);
 			e->right->op = INDE;
@@ -3361,13 +3155,13 @@ constresult(Expr *e)
 		 * Z means false.  xor a clears A and sets Z; inc a then
 		 * makes it nonzero for a true constant.
 		 */
-		out("\txor a\n");
+		out(p2_xora);
 		if (v)
 			out("\tinc a\n");
 		n = mkcode(e->width, F_NZ);
 		break;
 	default:
-		outf("\tld hl,%d\n", (int)v);
+		outf(p2_ldhl, (int)v);
 		n = mkcode(e->width, R_HL);
 		n->op = INHL;
 		break;

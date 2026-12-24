@@ -72,8 +72,9 @@ ushort	arg2;		/* f047 - the BDOS argument, from cpm */
 
 /*
  * The deferred last record.  A CP/M write is a full 128-byte record, but
- * the CP/M 3 byte-count extension (set file attributes with F6' in s2)
- * lets the final record be short.  Rather than write every record and then
+ * the CP/M 3 byte-count extension (F_ATTRIB with F6' - bit 7 of FCB+6 -
+ * and the byte count at FCB+32) lets the final record be short.  Rather
+ * than write every record and then
  * truncate the micronix file back down, upm holds the most recent record
  * back and writes it only on the next record write or on close - at close
  * with just the byte-count bytes.  pending is a copy of the DMA record,
@@ -391,11 +392,23 @@ cprotect()
  * The FCB's read-only bit in ft[0] decides the write permission: a
  * read-only file loses its write bits, a read-write file gains write
  * wherever it has read.  chmod applies the new mode.
+ *
+ * CP/M 3 also uses this call for the Last Record Byte Count.  The program
+ * puts the count at FCB+32 (cr) and sets F6' - bit 7 of FCB+6 (name[5]).
+ * The count is kept in bc, where cclose's flushbyte writes just those
+ * bytes of the deferred last record.  F6' is an interface attribute, not
+ * part of the directory name; name masks it off.
+ *
+ * The original binary's cpmtab sends function 30 to _null, so this is the
+ * CP/M 3 extension the reconstruction needs, not a transcription.
  */
 setatt(fcb)
 struct fcb *fcb;
 {
 	int mode;
+	int bc;
+
+	bc = fcb->name[5] & 0x80;	/* F6' - set the byte count */
 
 	if (uniqize(fcb) == 0)
 		return -1;		/* no file */
@@ -405,8 +418,8 @@ struct fcb *fcb;
 	if (stat(buf, statbuf) < 0)
 		return -1;		/* no such file */
 
-	if (fcb->s2 & 0x40)		/* F6' - set the byte count */
-		fcb->bc = fcb->cr;
+	if (bc)
+		fcb->bc = fcb->s1 = fcb->cr;
 
 	mode = statbuf[4] | (statbuf[5] << 8);
 
@@ -471,6 +484,12 @@ struct fcb fcb;		/* eee6 - the search-result FCB, one of them */
  * name), sizes the file to know how many records it holds, checks the
  * requested extent is inside it, opens the file, and records the
  * descriptor in the FCB.  Returns 0, or -1 on any failure.
+ *
+ * CP/M 3 exact file size: a program that wants the byte count of the
+ * last record sets FCB+32 (cr) to 0FFh before this call.  On return cr
+ * holds the count (0 means the last record is full); the program must
+ * reset cr to zero before sequential I/O.  The original _copen had no
+ * such query; this is the CP/M 3 addition.
  */
 copen(fcb)
 struct fcb *fcb;
@@ -478,14 +497,18 @@ struct fcb *fcb;
 	int fd;
 	int nrec;
 	int size;
+	int err;
 
 	if (uniqize(fcb) == 0)
 		return -1;
 
 	name(fcb, buf);
-	size = fsize(buf);
+	size = fsize(buf, &err);
+	if (err)
+		return -1;
 	fcb->size = size;
 	fcb->bc = statbuf[10] & 0x7F;	/* the last record's byte count */
+	fcb->s1 = 0;			/* the CR=0FFh query or F_SIZE fills it */
 
 	nrec = size >> 7;		/* 128-byte records */
 	if (size & 0x7F)
@@ -505,6 +528,10 @@ struct fcb *fcb;
 	fcb->fd = fd;
 	fcb->currec = 0;
 	setrc(fcb);
+
+	if (fcb->cr == 0xFF)		/* the exact-size query */
+		fcb->cr = fcb->bc;
+
 	return 0;
 }
 
@@ -535,10 +562,18 @@ struct fcb *fcb;
  * cclose - BDOS function 16, close file.  Closes the micronix file and
  * marks the FCB closed with -1.  The fd is a signed char, so the -1 the
  * byte holds comes back as -1 through closefile.
+ *
+ * CP/M 3's C library puts the last record byte count in S1 (FCB+13) just
+ * before closing a file it wrote; take it from there.  The F_ATTRIB path
+ * writes the same byte in setatt, so both land in bc and flushbyte writes
+ * exactly that many bytes of the deferred last record.
  */
 cclose(fcb)
 struct fcb *fcb;
 {
+	if (pending_valid && pending_fcb == fcb)
+		fcb->bc = fcb->s1;
+
 	flushbyte(fcb);
 
 	closefile(fcb->fd);

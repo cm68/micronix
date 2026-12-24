@@ -4,8 +4,10 @@
  * builds on them.
  */
 
-#include <string.h>
+#include "p1null.h"
 #include "p1core.h"
+#include "lexeme.h"
+#include "error.h"
 #include "p1type.h"
 #include "p1name.h"
 #include "p1lex.h"
@@ -256,7 +258,7 @@ sameType(struct type *a, struct type *b)
  * Asking anyway is a constraint violation, not something to compute
  * around.  Both callers used to compute around it and get 0.
  */
-int
+char
 incomplete(struct type *t)
 {
 	if (!t)
@@ -516,105 +518,13 @@ done:
  * Returns:
  *   Type pointer for parsed base type, or NULL if no type found
  */
-struct type *
-getbasetype()
+static void
+parseMembers(struct type *t, unsigned char is_union)
 {
-    struct type *t;
-    struct name *n;
-    /*
-     * unsigned int, not long: offsets and enum values fit in 16 bits,
-     * and zc3 miscompiles uchar -> ulong promotions (the loaded byte
-     * gets clobbered), which broke every member offset and enum value.
-     */
     unsigned int off = 0;
-    unsigned short s;	/* tag id, 0 = untagged */
-    int bitoff_accum;
+    unsigned char bitoff_accum = 0;
     struct type *member_type;
     struct name *member;
-    unsigned char is_union;
-
-    t = parsebasic();
-    if (t) {
-        return t;
-    }
-    if ((cur.type != STRUCT) && (cur.type != UNION)) {
-        return 0;
-    }
-
-    /*
-     * struct or union [name] [ { members } ]
-     */
-    if (cur.type == STRUCT || cur.type == UNION) {
-        is_union = (cur.type == UNION);
-        gettoken();
-        n = 0;
-        s = 0;
-
-        // optional struct/union tag name
-        if (cur.type == SYM) {
-            s = cur.v.id;
-            n = findName(s, 1);  // look for existing tag
-            gettoken();
-
-            // if found and already complete, skip body if present and return it
-            if (n && !(n->type->flags & TF_INCOMPLETE)) {
-                // In phase 2, the body tokens still need to be consumed
-                if (cur.type == BEGIN) {
-                    unsigned char depth = 1;
-                    gettoken();  // consume '{'
-                    while (depth > 0 && cur.type != E_O_F) {
-                        if (cur.type == BEGIN) depth++;
-                        else if (cur.type == END) depth--;
-                        gettoken();
-                    }
-                }
-                return n->type;
-            }
-        }
-
-        // must have a definition if no tag or if forward reference
-        if (cur.type != BEGIN) {
-            if (n) {
-                return n->type;  // forward reference - tag already exists
-            }
-            // Forward declaration of a new tag (e.g., typedef struct S S_t;)
-            // Create an incomplete type
-            if (s) {
-                t = getType(TF_AGGREGATE | TF_INCOMPLETE |
-                    (is_union ? TF_UNION : 0), 0, 0);
-                t->size = 0;
-                n = newName(s, is_union ? kutag : kstag, t, 1);
-                return t;
-            }
-            // No tag name and no definition - error
-            gripe(ER_T_ED);
-            return 0;
-        }
-
-        // create or reuse the struct/union type
-        if (n && (n->type->flags & TF_INCOMPLETE)) {
-            // Reuse existing incomplete type to maintain pointer identity
-            t = n->type;
-            t->flags &= ~TF_INCOMPLETE;  // will be completed below
-            if (is_union)
-                t->flags |= TF_UNION;
-            t->size = 0;
-        } else {
-            // Create new type
-            t = getType(TF_AGGREGATE | (is_union ? TF_UNION : 0), 0, 0);
-            t->size = 0;
-        }
-
-        if (s) {
-            // create or update the tag
-            if (!n) {
-                n = newName(s, is_union ? kutag : kstag, t, 1);
-            } else if (n->type != t) {
-                // Only update if we created a new type (shouldn't happen now)
-                n->type = t;
-            }
-            /* Stack buffer automatically freed */
-        }
 
         // parse member list: { type name; ... }
         match(BEGIN);
@@ -732,11 +642,105 @@ getbasetype()
             gripe(ER_T_SB);
         }
 
+}
+
+struct type *
+getbasetype()
+{
+    struct type *t;
+    struct name *n;
+    /*
+     * unsigned int, not long: offsets and enum values fit in 16 bits,
+     * and zc3 miscompiles uchar -> ulong promotions (the loaded byte
+     * gets clobbered), which broke every member offset and enum value.
+     */
+    unsigned short s;	/* tag id, 0 = untagged */
+    unsigned char is_union;
+
+    t = parsebasic();
+    if (t) {
         return t;
     }
+    if ((cur.type != STRUCT) && (cur.type != UNION)) {
+        return 0;
+    }
 
-    gripe(ER_T_UT);
-    return 0;
+    /*
+     * struct or union [name] [ { members } ]
+     */
+    is_union = (cur.type == UNION);
+        gettoken();
+        n = 0;
+        s = 0;
+
+        // optional struct/union tag name
+        if (cur.type == SYM) {
+            s = cur.v.id;
+            n = findName(s, 1);  // look for existing tag
+            gettoken();
+
+            // if found and already complete, skip body if present and return it
+            if (n && !(n->type->flags & TF_INCOMPLETE)) {
+                // In phase 2, the body tokens still need to be consumed
+                if (cur.type == BEGIN) {
+                    unsigned char depth = 1;
+                    gettoken();  // consume '{'
+                    while (depth > 0 && cur.type != E_O_F) {
+                        if (cur.type == BEGIN) depth++;
+                        else if (cur.type == END) depth--;
+                        gettoken();
+                    }
+                }
+                return n->type;
+            }
+        }
+
+        // must have a definition if no tag or if forward reference
+        if (cur.type != BEGIN) {
+            if (n) {
+                return n->type;  // forward reference - tag already exists
+            }
+            // Forward declaration of a new tag (e.g., typedef struct S S_t;)
+            // Create an incomplete type
+            if (s) {
+                t = getType(TF_AGGREGATE | TF_INCOMPLETE |
+                    (is_union ? TF_UNION : 0), 0, 0);
+                t->size = 0;
+                n = newName(s, is_union ? kutag : kstag, t, 1);
+                return t;
+            }
+            // No tag name and no definition - error
+            gripe(ER_T_ED);
+            return 0;
+        }
+
+        // create or reuse the struct/union type
+        if (n && (n->type->flags & TF_INCOMPLETE)) {
+            // Reuse existing incomplete type to maintain pointer identity
+            t = n->type;
+            t->flags &= ~TF_INCOMPLETE;  // will be completed below
+            if (is_union)
+                t->flags |= TF_UNION;
+            t->size = 0;
+        } else {
+            // Create new type
+            t = getType(TF_AGGREGATE | (is_union ? TF_UNION : 0), 0, 0);
+            t->size = 0;
+        }
+
+        if (s) {
+            // create or update the tag
+            if (!n) {
+                n = newName(s, is_union ? kutag : kstag, t, 1);
+            } else if (n->type != t) {
+                // Only update if we created a new type (shouldn't happen now)
+                n->type = t;
+            }
+            /* Stack buffer automatically freed */
+        }
+
+        parseMembers(t, is_union);
+        return t;
 }
 
 /*

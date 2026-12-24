@@ -17,22 +17,18 @@ struct name;
 struct local;
 
 struct local *findInLocals(struct name *want);
-int isAssignOp(unsigned char op);
+char isasgn(unsigned char t);
+void emitChild(struct expr *e);
+void cmpunsigned(struct expr *e);
+char sideeffect(struct expr *e);
 char dchainreg(struct expr *e);
-int truncok(unsigned char op);
-int bytevalued(struct expr *e);
-int candemote(struct expr *e, int size);
+char bytevalued(struct expr *e);
+char candemote(struct expr *e, int size);
 struct expr *demote(struct expr *e, struct type *t);
-int iscmpop(unsigned char op);
 unsigned char valwidth(struct type *t);
 struct type *opwidth(struct expr *e);
 char typeSfx(struct type *t);
-char *mkLbl(char *base, char *suffix);
-void emitLabel(char *base, char *suffix);
-void emitGoto(char *base, char *suffix);
 int cntCondLbls(struct expr *e);
 
-char localReg(struct local *l);
-short localOff(struct local *l);
 
 #endif

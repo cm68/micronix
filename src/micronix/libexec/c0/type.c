@@ -175,7 +175,7 @@ dumpType(struct type *t, int lv)
 /*
  * Check if a type is a static basic type (not to be freed)
  */
-int
+char
 isBasicType(struct type *t)
 {
     return t >= &basictypes[0] && t <= &basictypes[N_BASIC-1];

@@ -4,13 +4,12 @@
 #include "pass2.h"
 #include "expr.h"
 #include "lexeme.h"
+#include "sys.h"
 #include <stdarg.h>
-#include <string.h>
-#include <stdlib.h>
-#include <unistd.h>
-#include <stdio.h>
-#include <fcntl.h>
 #include <errno.h>
+#ifdef DEBUG
+#include <stdio.h>
+#endif
 
 extern int errno;
 
@@ -20,6 +19,28 @@ extern int errno;
 
 int infd;
 int outfd;
+char p2_ldlc[] = "\tld l,c\n\tld h,b\n";
+char p2_ldde[] = "\tld de,%d\n\tadd hl,de\n";
+char p2_pushreg[] = "\tpush %s\n\tpop hl\n";
+char p2_ldlah0[] = "\tld l,a\n\tld h,0\n";
+char p2_lde[] = "\tld e,a\n\tld d,0\n";
+char p2_ora[] = "\tor a\n";
+char p2_ldahl[] = "\tld a,(hl)\n";
+char p2_ldhla[] = "\tld (hl),a\n";
+char p2_exdehl[] = "\tex de,hl\n";
+char p2_ldhl[] = "\tld hl,%d\n";
+char p2_pushhl[] = "\tpush hl\n";
+char p2_lda[] = "\tld a,%d\n";
+char p2_pushbc[] = "\tpush bc\n";
+char p2_ldel[] = "\tld e,l\n";
+char p2_pophl[] = "\tpop hl\n";
+char p2_ldal[] = "\tld a,l\n";
+char p2_popde[] = "\tpop de\n";
+char p2_incbc[] = "\tinc bc\n";
+char p2_decbc[] = "\tdec bc\n";
+char p2_popbc[] = "\tpop bc\n";
+char p2_ldae[] = "\tld a,e\n";
+char p2_xora[] = "\txor a\n";
 static int pushback = -1;
 
 /*
@@ -66,7 +87,17 @@ nidopen(char *f1)
 	 * filename.  The big-frame layout bug is pass1's to fix; this
 	 * buffer has no reason to be on the stack at all.
 	 */
+#ifdef CPM
+	/*
+	 * CP/M names are 8.3; the driver hands us the .nam path, never a
+	 * directory tree.  Thirty-two is the smallest that holds a drive
+	 * prefix plus 8.3, and the 96 bytes are charged to every c1 on
+	 * the target.
+	 */
+	static char nf[32];
+#else
 	static char nf[128];
+#endif
 	unsigned char two[2], c;
 	char *dot;
 	int i;
@@ -180,7 +211,11 @@ nidname2(unsigned short id, char *buf, int size)
 char *
 namex(char *name)
 {
+#ifdef CPM
+	static char xbuf[48];
+#else
 	static char xbuf[64];
+#endif
 	char *s, *d, *end;
 	unsigned short id;
 
@@ -411,7 +446,11 @@ outu(int n)
  * batched - a write per character is a syscall per character, and
  * under the simulator those are the whole bill.
  */
+#ifdef CPM
+static char cxbuf[48];
+#else
 static char cxbuf[64];
+#endif
 static int cxn;
 
 void

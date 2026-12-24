@@ -102,6 +102,7 @@ void	emitasm(char *tpl, Expr *e);
  * definition. */
 char	*falsecc(Expr *e);
 char	*truecc(Expr *e);
+unsigned char ccflag(unsigned char op, int signed_);
 
 /* parser */
 Expr	*readexpr(void);

@@ -16,10 +16,9 @@
 
 #include "p1base.h"
 
-/*
- * enum constants are lowered to #defines by cpp, so their names are
- * global: prefix with k to keep them clear of member/variable names.
- */
+/* The struct/kind/SC/REG block below is also in p1namedef.h; keep the
+ * two copies in step.  The split lets a source that only reads a name
+ * avoid this header's function API. */
 typedef enum {
     kprim, ketag, kstag, kutag, kvar, kelem, ktdef, kfdef, kbitfield,
     kfunarg, klocal
@@ -102,39 +101,32 @@ struct name {
 #define REG_BC      3   /* BC register pair (word) */
 #define REG_IX      4   /* IX index register (struct pointer) */
 
-extern struct name *newName(unsigned short id, kind k, struct type *t,
-    unsigned char is_tag);
-extern struct name *addName(struct name *n);
-extern struct name *findName(unsigned short id, unsigned char is_tag);
-extern void pushScope(char *name);
-extern void popScope(void);
+/* The lists the table keeps; a reader of a name often wants these. */
+extern struct name *names;
+extern struct type *types;
 
-/* declare.c */
 /*
  * How deep the block numbering goes.  Past this a local keeps block 0
  * and simply does not share, which costs frame space and nothing else.
  */
 #define MAXBLKLVL 24
 
+
+extern struct name *newName(unsigned short id, kind k, struct type *t,
+    unsigned char is_tag);
+extern struct name *addName(struct name *n);
+extern struct name *findName(unsigned short id, unsigned char is_tag);
+extern void pushScope(void);
+extern void popScope(void);
+
 extern unsigned char lexlevel;
 extern struct local *blockLocals;	/* nested-block locals awaiting hoist */
 extern unsigned char curblk(void);
-extern void clrblklocs(void);
-extern struct name *names;
 extern struct name *deadNames;
-extern struct type *types;
 extern char *kindname[];
 extern struct name *declare(struct type **btp, unsigned char struct_elem);
 extern char isCastStart(void);
 extern struct type *parseTypeName(void);
-
-extern struct type *chartype;
-extern struct type *inttype;
-extern struct type *longtype;
-extern struct type *uchartype;
-extern struct type *ushorttype;
-extern struct type *ulongtype;
-extern struct type *voidtype;
 
 void parse();
 void parseSpan();
@@ -142,7 +134,7 @@ extern int spanStop;	/* a function definition just ended */
 void cleanupParse();
 void drainGraves();
 void dropName(struct name *n);
-int isasgn(unsigned char t);
+char isasgn(unsigned char t);
 
 /*
  * Moved out of p1stmt.h, where they sat beside the switch
@@ -150,7 +142,7 @@ int isasgn(unsigned char t);
  * thing this header declares, and leaving them there made every
  * caller take the statement machinery too.
  */
-extern int idOnce(unsigned short id);	/* an id, and nothing else */
+extern char idOnce(unsigned short id);	/* an id, and nothing else */
 void doInitlzr(struct name *n);	/* takes a struct name */
 
 #endif

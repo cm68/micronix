@@ -4,9 +4,11 @@
  */
 
 #include "p1core.h"
+#include "lexeme.h"
+#include "error.h"
 #include "p1expr.h"
 #include "p1type.h"
-#include "p1name.h"
+#include "p1namedef.h"
 #include "p1lex.h"
 
 extern unsigned short curFuncId;	/* outast.c */
@@ -64,11 +66,8 @@ doInitlzr(struct name *v)
                     /* Emit string data now for pointer-to-string fields */
                     cstring str = cur.v.str;
                     if (str) {
-                        unsigned char slen = str[0];
-                        fmtstr(strname, "str%d", globalStrCtr++);
-                        setSeg(SEG_TEXT);
-                        asmLabel(strname);
-                        asmDbStr((unsigned char *)str + 1, slen);
+                        strLabel(strname);
+                        emitStrData(strname, str);
                     }
                 }
                 if (depth > 0)
@@ -90,17 +89,13 @@ doInitlzr(struct name *v)
              */
             cstring str = cur.v.str;
             if (str) {
-                unsigned char slen = str[0];
                 struct type *t = v ? v->type : (struct type *)0;
-                int inarray = t && (t->flags & TF_ARRAY) &&
+                unsigned char inarray = t && (t->flags & TF_ARRAY) &&
                     t->sub->size == 1;
 
-                fmtstr(strname, "str%d", globalStrCtr++);
-                if (!inarray) {
-                    setSeg(SEG_TEXT);
-                    asmLabel(strname);
-                    asmDbStr((unsigned char *)str + 1, slen);
-                }
+                strLabel(strname);
+                if (!inarray)
+                    emitStrData(strname, str);
             }
             gettoken();
         } else {
@@ -113,14 +108,7 @@ doInitlzr(struct name *v)
     setSeg(SEG_DATA);
 
     /* Build label: globals get ::, statics get : */
-    if (v->sclass & SC_STATIC) {
-        char *p = staticName(fullname, v->id,
-            v->level > 1 ? curFuncId : 0,
-            v->static_id);
-        *p++ = ':';
-        *p = 0;
-    } else
-        fmtstr(fullname, "_%s::", nameOf(v->id));
+    varLabel(fullname, v);
     asmLine(fullname);
 
     /* Stream initializer and fix array size if needed */

@@ -7,12 +7,8 @@
  * Uses lex.c for tokenization, io.c for file handling,
  * and macro.c for macro processing.
  */
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include "sys.h"
 #include "cpp.h"
-#include <fcntl.h>
-#include <unistd.h>
 #ifdef __GNUC__
 #include <sys/wait.h>
 #endif
@@ -27,7 +23,6 @@ extern void norm_run(void);
 
 /* Global state */
 char *curFile;
-int lineNo;
 char exitCode = 0;
 char noLineMarkers = 0;  /* -N flag: suppress LINENO/NEWLINE in .x */
 static char idFile[128]; /* the sidecar's name */
@@ -150,7 +145,11 @@ process(char *sourcefile)
     ioinit();
 
     /* Emit initial line directive for source file */
-    emitFileStart(sourcefile);
+    if (!noLineMarkers) {
+        emitLine(1, sourcefile);
+        lastLine = 1;
+        lastName = filename;
+    }
 
     /* Prime the lexer - two calls needed to fill cur and next */
     gettoken();
@@ -167,17 +166,33 @@ process(char *sourcefile)
     emitToken(E_O_F);
 }
 
-char lexFile[128];
-#ifndef CPM
+#ifdef CPM
 /*
- * The .i name.  Only -p and -E use it, and both of those hand over to
- * xdump, which cannot be reached on CP/M - there is no path to name it
- * by.  A hundred and twenty-eight bytes of bss for a filename nothing
- * reads is a hundred and twenty-eight bytes off the heap, and the heap
- * is what decides whether a source compiles on the 64K machine.
+ * The .x name is an 8.3 base plus ".x"; the driver never hands CPP a
+ * directory.  Thirty-two is the smallest that holds a drive prefix and
+ * the extension, and the 96 bytes are charged to every pass0 on CP/M.
+ */
+char lexFile[32];
+#else
+char lexFile[128];
+#endif
+#ifdef __GNUC__
+/*
+ * The .i name.  Only the host's -p fork names it; on a target there is
+ * no xdump to hand it to.
  */
 char ppFile[128];
 #endif
+
+static void
+badopt(char *a)
+{
+    char buf[64];
+
+    fmtstr(buf, "Unknown option: %s\n", a);
+    errout(buf);
+    usage();
+}
 
 int
 main(int argc, char **argv)
@@ -187,9 +202,8 @@ main(int argc, char **argv)
     register char *a;
     char **ap;
     int n;
-    int i;
-    int ppOnly = 0;
-    int ppOutput = 0;
+    unsigned char ppOnly = 0;
+    unsigned char ppOutput = 0;
 
     /*
      * The target's name, predefined the way zc3 predefines it.  The
@@ -206,42 +220,61 @@ main(int argc, char **argv)
     n = argc - 1;
     while (n--) {
         a = *ap++;
-        if (strcmp(a, "-o") == 0) {
-            if (n == 0) usage();
-            n--;
-            outbase = *ap++;
-        } else if (a[0] == '-' && a[1] == 'I') {
+        if (a[0] != '-') {
+            source = a;
+            continue;
+        }
+        switch (a[1]) {
+        case 'I':
             /* Add to include path */
             if (numIncludes < MAX_INCLUDES)
                 includePaths[numIncludes++] = a + 2;
-        } else if (a[0] == '-' && a[1] == 'i') {
+            continue;
+        case 'i':
             /* System include path */
             sysIncPath = a + 2;
-        } else if (a[0] == '-' && a[1] == 'D') {
+            continue;
+        case 'D':
             /* Define macro */
             addDefine(a + 2);
-        } else if (strcmp(a, "-E") == 0) {
+            continue;
+        }
+        if (a[1] == 0 || a[2]) {
+            badopt(a);
+            continue;
+        }
+        switch (a[1]) {
+        case 'o':
+        case 'O':
+            if (n == 0) usage();
+            n--;
+            outbase = *ap++;
+            break;
+        case 'E':
             ppOnly = 1;
-        } else if (strcmp(a, "-p") == 0) {
+            break;
+        case 'p':
+        case 'P':
             ppOutput = 1;
-        } else if (strcmp(a, "-N") == 0) {
+            break;
+        case 'N':
             noLineMarkers = 1;
-        } else if (strcmp(a, "-h") == 0) {
+            break;
+        case 'h':
+        case 'H':
             usage();
-        } else if (strcmp(a, "-v") == 0) {
+            break;
+        case 'v':
+        case 'V':
             if (n == 0) usage();
             n--;
 #ifdef DEBUG
             verbose = strtol(*ap, 0, 0);
 #endif
             ap++;
-        } else if (a[0] == '-') {
-            char buf[64];
-            fmtstr(buf, "Unknown option: %s\n", a);
-            errout(buf);
-            usage();
-        } else {
-            source = a;
+            break;
+        default:
+            badopt(a);
         }
     }
 
@@ -254,13 +287,16 @@ main(int argc, char **argv)
     if (!outbase) {
         char *dot;
         outbase = permdup(source);
-        dot = strrchr(outbase, '.');
+        dot = 0;
+        for (a = outbase; *a; a++)
+            if (*a == '.')
+                dot = a;
         if (dot) *dot = '\0';
     }
 
     /* Create output file names */
     fmtstr(lexFile, "%s.x", outbase);
-#ifndef CPM
+#ifdef __GNUC__
     fmtstr(ppFile, "%s.tok", outbase);
 #endif
     fmtstr(idFile, "%s.nam", outbase);
@@ -268,6 +304,7 @@ main(int argc, char **argv)
 #ifdef DEBUG
 #ifdef __GNUC__
     if (verbose) {
+        int i;
         int j = 0;
 
         for (i = 0; i < 32; i++) {

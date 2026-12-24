@@ -17,6 +17,9 @@
 #include "p1base.h"
 
 /* lexread.c - lexeme stream reader */
+struct name;
+void varLabel(char *buf, struct name *v);
+
 struct token {
 	token_t type;
 	union {
@@ -37,6 +40,7 @@ struct token {
  */
 #define SYNTH 0x8000		/* + n: the strn literal */
 extern char *nameOf(unsigned short id);
+extern char *fmtName(char *buf, unsigned short id);
 extern char *staticName(char *buf, unsigned short id, unsigned short fid,
     unsigned char sid);
 
@@ -46,8 +50,7 @@ extern char match(token_t t);
 extern void gettoken(void);
 extern void lexOpen(char *filename);
 extern void lexClose(void);
-extern void lexRewind(void);
-long lexTell(void);
+extern long curStart;
 void lexSeek(long off);
 
 /* AST output seeks: absolute offsets in the .ast being written */
@@ -58,7 +61,7 @@ extern long funcBodyCntOff;	/* outfn.c: the function body's count slot */
 /* Error reporting */
 extern int lineno;
 extern char *filename;
-extern int exitCode;
+extern char exitCode;
 
 /* cc1.c */
 extern void gripe(error_t errcode);
@@ -67,7 +70,6 @@ extern void fatal(error_t errcode);
 extern char *galloc(unsigned int size);
 extern char *permalloc(unsigned int n);
 extern void recover(error_t errcode, token_t skipto);
-extern void need(token_t check, token_t skipto, error_t errcode);
 extern void expect(token_t check, error_t errcode);
 int main(int argc, char **argv);
 void process(char *f, char *o1, char *o2);
@@ -83,20 +85,17 @@ int fdprintf(unsigned char fd, char *fmt, ...);
 #endif
 void emit1(unsigned char b);
 void emit2(unsigned short w);
-void emit4(unsigned long l);
-void emitN(char *s, unsigned char len);
 void emitS(char *s);
-void emitRaw(char *s, unsigned short len);
+void outbytes(int fd, char *p, int n);
 
 /* Assembly output helpers (write to asmFd) */
 void asmStr(char *s);
 void asmLine(char *s);
-void asmLabel(char *name);
+void emitStrData(char *label, char *str);
+void strLabel(char *buf);
 void asmDb(int val);
-void asmDbStr(unsigned char *data, int len);
 void asmDw(int val);
 void asmDwSym(char *name);
-void asmDs(int size);
 
 /* Segment tracking */
 #define SEG_TEXT 0

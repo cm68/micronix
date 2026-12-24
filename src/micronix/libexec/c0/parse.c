@@ -2,16 +2,16 @@
  * statement parsing
  */
 
-#include <stdlib.h>
+#include "p1mem.h"
 #include "p1core.h"
+#include "lexeme.h"
+#include "error.h"
 #include "p1expr.h"
-#include "p1name.h"
+#include "p1namedef.h"
+#include "p1scope.h"
+#include "p1pblk.h"
 #include "p1stmt.h"
 #include "p1lex.h"
-#include "p1swcnt.h"
-#include "p1pblk.h"
-
-char *blockname();
 
 /* Switch statement table tracking (phase 1) - dynamically allocated */
 struct swtab *swList = 0;           /* dynamically allocated switch array */
@@ -19,7 +19,7 @@ unsigned char swCount = 0;          /* number of switches in function */
 unsigned char swCapacity = 0;       /* allocated size of swList */
 unsigned char swStack[MAX_SWDEPTH]; /* nesting stack (indices into swList) */
 unsigned char swDepth = 0;          /* nesting depth */
-int spanStop;			/* set when a function definition ends */
+char spanStop;			/* set when a function definition ends */
 
 /*
  * If/else tracking: bitmap of has_else flags, one bit per if statement.
@@ -38,6 +38,15 @@ int spanStop;			/* set when a function definition ends */
 
 #ifdef DEBUG
 #endif
+
+static void
+skipCond(void)
+{
+    gettoken();
+    expect(LPAR, ER_S_NP);
+    parseExpr(PRI_ALL);
+    expect(RPAR, ER_S_NP);
+}
 
 char
 statement(void)
@@ -79,12 +88,11 @@ statement(void)
                 break;
             case BEGIN:
                 gettoken();
-                pushScope(blockname());
+                pushScope();
                 statement();  /* recurse for nested block */
                 popScope();
                 expect(END, ER_S_CC);
-                stmt_count++;  /* BEGIN counts as one statement */
-                break;
+                goto counted;  /* BEGIN counts as one statement */
             /* Declarations - process for symbol table but don't count */
             case INT: case CHAR: case SHORT: case LONG:
             case VOID:
@@ -101,19 +109,14 @@ statement(void)
             case STAR: case INCR: case DECR:
                 parseExpr(PRI_ALL);
                 expect(SEMI, ER_S_SN);
-                stmt_count++;
-                break;
+                goto counted;
             case LABEL:
                 hlClose();      /* a loop's top is not a straight line */
                 gettoken();
-                stmt_count++;
-                break;
+                goto counted;
             case IF:
             handle_if: {
-                gettoken();
-                expect(LPAR, ER_S_NP);
-                parseExpr(PRI_ALL);
-                expect(RPAR, ER_S_NP);
+                skipCond();
                 parseBlock();
                 if (cur.type == ELSE) {
                     gettoken();
@@ -121,8 +124,7 @@ statement(void)
                         goto handle_if;  /* else if */
                     parseBlock();
                 }
-                stmt_count++;
-                break;
+                goto counted;
             }
             /* WHILE/DO/FOR handled by cpp loop lowering */
             case SWITCH:
@@ -130,18 +132,14 @@ statement(void)
                 if (VERBOSE(V_PHASE1))
                     fdprintf(2, "P1 SWITCH: cur=%d line=%d\n", cur.type, lineno);
 #endif
-                gettoken();
-                expect(LPAR, ER_S_NP);
-                parseExpr(PRI_ALL);
-                expect(RPAR, ER_S_NP);
+                skipCond();
                 expect(BEGIN, ER_S_SB);
                 statement();
                 expect(END, ER_S_CC);
-                stmt_count++;
-                break;
+                goto counted;
             case CASE:
                 gettoken();
-                parseConst(COLON);
+                parseConst();
                 expect(COLON, ER_S_NL);
                 break;
             case DEFAULT:
@@ -151,29 +149,26 @@ statement(void)
             case BREAK:  /* only in switch - loop breaks handled by cpp */
                 gettoken();
                 expect(SEMI, ER_S_SN);
-                stmt_count++;
-                break;
+                goto counted;
             case RETURN:
                 gettoken();
                 if (cur.type != SEMI)
                     parseExpr(PRI_ALL);
                 expect(SEMI, ER_S_SN);
-                stmt_count++;
-                break;
+                goto counted;
             case GOTO:
                 gettoken();
                 if (cur.type == SYM)
                     gettoken();
                 expect(SEMI, ER_S_SN);
-                stmt_count++;
-                break;
+                goto counted;
             case ASM:
                 text = getAsmText();
                 free(text);
-                stmt_count++;
-                break;
+                goto counted;
             case SEMI:
                 gettoken();
+            counted:
                 stmt_count++;
                 break;
             default:
@@ -195,7 +190,7 @@ statement(void)
 
         case BEGIN:  // begin a block
             gettoken();
-            pushScope(blockname());
+            pushScope();
             /* Emit block header; the count is patched when it ends */
             emit1(AST_BLOCK);
             emit1(0);  /* no decls - hoisted to function */
@@ -208,20 +203,17 @@ statement(void)
             }
             popScope();
             expect(END, ER_S_CC);
-            stmt_count++;
-            break;
+            goto counted2;
 
         case IF:   /* if <condition> <statement> */
             stIf2();
-            stmt_count++;
-            break;
+            goto counted2;
 
         /* BREAK/CONTINUE handled by cpp - lowered to goto */
 
         case RETURN:
             stRet2();
-            stmt_count++;
-            break;
+            goto counted2;
 
         /* Local declarations - type keywords */
         case INT:
@@ -244,8 +236,7 @@ statement(void)
             emit1(LABEL);
             emitS(nameOf(cur.v.id));
             gettoken();
-            stmt_count++;
-            break;
+            goto counted2;
 
         case SYM:
             /* fall through to expression */
@@ -257,8 +248,7 @@ statement(void)
         case INCR:
         case DECR:
             stExpr2();
-            stmt_count++;
-            break;
+            goto counted2;
 
         /* FOR/WHILE/DO handled by cpp loop lowering - should not appear here */
 
@@ -268,49 +258,44 @@ statement(void)
 
         case SWITCH:  /* switch (<expr>) <block> ; */
             stSwitch2();
-            stmt_count++;
-            break;
+            goto counted2;
 
         case CASE:
-            gettoken();
-            e1 = parseExpr(13);  /* parse case value expression */
-            expect(COLON, ER_S_NL);
-            sw = &swList[swStack[swDepth - 1]];
-            if (sw->count)
-                astPut1(sw->lastoff,
-                    (unsigned char)(stmt_count - sw->lastbase));
-            sw->lastbase = (unsigned char)stmt_count;
-            sw->count++;
-            e1 = foldTree(e1);
-            emit1(CASE);
-            sw->lastoff = astTell();
-            emit1(0);
-            emitExpr(e1);
-            FreeExpr(e1);
-            break;
-
         case DEFAULT:
-            gettoken();
-            expect(COLON, ER_S_NL);
-            sw = &swList[swStack[swDepth - 1]];
-            if (sw->count)
-                astPut1(sw->lastoff,
-                    (unsigned char)(stmt_count - sw->lastbase));
-            sw->lastbase = (unsigned char)stmt_count;
-            sw->count++;
-            emit1(DEFAULT);
-            sw->lastoff = astTell();
-            emit1(0);
+            {
+                unsigned char iscase = (cur.type == CASE);
+
+                gettoken();
+                e1 = 0;
+                if (iscase)
+                    e1 = parseExpr(13);  /* parse case value expression */
+                expect(COLON, ER_S_NL);
+                sw = &swList[swStack[swDepth - 1]];
+                if (sw->count)
+                    astPut1(sw->lastoff,
+                        (unsigned char)(stmt_count - sw->lastbase));
+                sw->lastbase = (unsigned char)stmt_count;
+                sw->count++;
+                if (iscase)
+                    e1 = foldTree(e1);
+                emit1(iscase ? CASE : DEFAULT);
+                sw->lastoff = astTell();
+                emit1(0);
+                if (iscase) {
+                    emitExpr(e1);
+                    FreeExpr(e1);
+                }
+            }
             break;
 
         case GOTO:
             stGoto2();
-            stmt_count++;
-            break;
+            goto counted2;
 
         case SEMI:
             gettoken();
             emit1(SEMI);
+        counted2:
             stmt_count++;
             break;
 
@@ -319,8 +304,7 @@ statement(void)
             text = getAsmText();
             emitAsmStmt(text);
             free(text);
-            stmt_count++;
-            break;
+            goto counted2;
 
         default:
 #ifdef DEBUG
@@ -332,15 +316,6 @@ statement(void)
     }
 
     return stmt_count;
-}
-
-/*
- * Generate a unique name for a block scope (dummy for debugging)
- */
-char*
-blockname()
-{
-	return "blk";
 }
 
 /*

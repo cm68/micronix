@@ -22,10 +22,12 @@
 #     folded to a single segment with -r -Stext / -r -Sdata before the
 #     link.  upm.h says which half owns what.
 #
-# 0xd500 is not the original's d645: the reconstruction's text (the
-# resident BDOS) compiles ~0x220 bytes larger than the Whitesmith
-# original's, so its base sits that much lower.  The text ends at fc00-
-# ish, which leaves the stack below ffff the room the original gave it.
+# 0xd500 is not the original's d645: the reconstruction's resident
+# text is larger than the Whitesmith original's, and the CP/M 3 exact
+# file-size support adds to it.  It ends near fe40, which leaves about
+# 440 bytes below ffff for the host stack; the BDOS handlers themselves
+# run on the 512-byte _stack inside the image.  Lower the base if that
+# margin ever gets too thin, at the cost of the same number of TPA bytes.
 #
 # upm.ctl and upm.dis are data, not sources, and are not shipped by the
 # update rule - the same as init's.

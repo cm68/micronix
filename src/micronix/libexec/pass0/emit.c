@@ -3,17 +3,16 @@
  *
  * Binary .x format - all data as raw bytes (no hex encoding)
  */
-#include <stdlib.h>
-#include <string.h>
+#include "sys.h"
 #include "cpp.h"
-#include <unistd.h>
 
 /* Global file descriptor */
 char lexFd = -1;
+static unsigned char ebuf[5];
 
 /* Line tracking for LINENO emission */
-static int lastLine = 0;
-static char *lastName = NULL;
+int lastLine = 0;
+char *lastName = NULL;
 
 /* Brace balance tracking */
 static int braceCount = 0;
@@ -32,19 +31,6 @@ static char *pendstr = NULL;
 static struct token pendtok;
 
 /*
- * Initialize line tracking and emit initial line directive for source file
- */
-void
-emitFileStart(char *file)
-{
-    if (!noLineMarkers) {
-        emitLine(1, file);
-        lastLine = 1;
-        lastName = filename;
-    }
-}
-
-/*
  * Emit a simple token to .x file (1 byte)
  */
 void
@@ -60,19 +46,12 @@ emitToken(unsigned char tok)
 void
 emitId(unsigned char tok, char *name)
 {
-    unsigned char b[3];
     unsigned short id = idOf(name);
 
-    b[0] = tok;
-    b[1] = id & 0xff;
-    b[2] = (id >> 8) & 0xff;
-    outbufWrite(b, 3);
-}
-
-void
-emitSym(char *name)
-{
-    emitId(SYMID, name);
+    ebuf[0] = tok;
+    ebuf[1] = id & 0xff;
+    ebuf[2] = (id >> 8) & 0xff;
+    outbufWrite(ebuf, 3);
 }
 
 /*
@@ -81,9 +60,7 @@ emitSym(char *name)
 void
 emit4(unsigned char tag, unsigned long val)
 {
-    unsigned char buf[5];
-
-    buf[0] = tag;
+    ebuf[0] = tag;
     /*
      * A long goes into the stream laid out the way the machine lays
      * one down - high word first, each word little-endian within
@@ -93,27 +70,14 @@ emit4(unsigned char tag, unsigned long val)
      * was the same thing until the layout moved.  See QLONG.md, NUXI.
      */
 #ifdef CCC
-    *(unsigned long *)&buf[1] = val;
+    *(unsigned long *)&ebuf[1] = val;
 #else
-    buf[1] = (val >> 16) & 0xff;
-    buf[2] = (val >> 24) & 0xff;
-    buf[3] = val & 0xff;
-    buf[4] = (val >> 8) & 0xff;
+    ebuf[1] = (val >> 16) & 0xff;
+    ebuf[2] = (val >> 24) & 0xff;
+    ebuf[3] = val & 0xff;
+    ebuf[4] = (val >> 8) & 0xff;
 #endif
-    outbufWrite(buf, 5);
-}
-
-void
-emitNumber(long val)
-{
-    emit4(NUMBER, (unsigned long)val);
-}
-
-/* the same, but the source said L and that is the only way to know */
-void
-emitLNumber(long val)
-{
-    emit4(LNUMBER, (unsigned long)val);
+    outbufWrite(ebuf, 5);
 }
 
 /*
@@ -123,7 +87,6 @@ emitLNumber(long val)
 void
 emitStr2(unsigned char tok, char *str, int len)
 {
-    unsigned char hdr[3];
     /*
      * Clamp to 32767, not 65535: the .x length field is 16 bits, but
      * 65535 is -1 in a 16-bit int, so that comparison fired for EVERY
@@ -131,22 +94,16 @@ emitStr2(unsigned char tok, char *str, int len)
      * everywhere; on the z80 the test is simply never true.
      */
     if (len > 32767) len = 32767;
-    hdr[0] = tok;
-    hdr[1] = len & 0xff;
-    hdr[2] = (len >> 8) & 0xff;
-    outbufWrite(hdr, 3);
+    ebuf[0] = tok;
+    ebuf[1] = len & 0xff;
+    ebuf[2] = (len >> 8) & 0xff;
+    outbufWrite(ebuf, 3);
     outbufWrite(str, len);
 }
 
 /*
  * Emit string: STRING(22) + 2-byte len + string bytes
  */
-void
-emitString(char *str, int len)
-{
-    emitStr2(STRING, str, len);
-}
-
 /*
  * Emit asm string: ASMSTR(118) + 2-byte len + string bytes
  *
@@ -164,7 +121,7 @@ emitString(char *str, int len)
 void
 emitAsmString(char *str, int len)
 {
-    int cut;
+    unsigned char cut;
 
     while (len > 255) {
         for (cut = 255; cut > 0 && str[cut - 1] != '\n'; cut--)
@@ -181,37 +138,22 @@ emitAsmString(char *str, int len)
 /*
  * Emit label: LABEL(112) + len byte + name bytes
  */
-void
-emitLabel(char *name)
-{
-    emitId(LABELID, name);
-}
-
-/*
- * Emit newline marker to .x: single NEWLINE byte (means line++)
- */
-void
-emitNewline(void)
-{
-    unsigned char c = NEWLINE;
-    outbufWrite(&c, 1);
-}
-
 /*
  * Emit line number with file to .x: LINENO(116) + 2-byte line + len byte + filename
  */
 void
-emitLine(int line, char *file)
+emitLine(int line, register char *file)
 {
-    unsigned char hdr[4];
-    int len = strlen(file);
+    int len;
 
+    if (!file) file = "";
+    len = strlen(file);
     if (len > 255) len = 255;
-    hdr[0] = LINENO;
-    hdr[1] = line & 0xff;
-    hdr[2] = (line >> 8) & 0xff;
-    hdr[3] = len;
-    outbufWrite(hdr, 4);
+    ebuf[0] = LINENO;
+    ebuf[1] = line & 0xff;
+    ebuf[2] = (line >> 8) & 0xff;
+    ebuf[3] = len;
+    outbufWrite(ebuf, 4);
     outbufWrite(file, len);
 }
 
@@ -250,14 +192,12 @@ emitStructTok(struct token *t)
     char *joined;
 
     if (t->type == STRING) {
-        addlen = (unsigned char)t->v.str[0] |
-                 ((unsigned char)t->v.str[1] << 8);
+        addlen = cstrlen(t->v.str);
         if (!pendstr) {
             tokcpy(&pendtok, t);
             pendstr = t->v.str;
         } else {
-            oldlen = (unsigned char)pendstr[0] |
-                     ((unsigned char)pendstr[1] << 8);
+            oldlen = cstrlen(pendstr);
             joined = xalloc(oldlen + addlen + 3);
             joined[0] = (oldlen + addlen) & 0xff;
             joined[1] = ((oldlen + addlen) >> 8) & 0xff;
@@ -283,16 +223,16 @@ emit1tok(struct token *t)
     if (!noLineMarkers) {
         if (lastName != t->filename) {
             /* File changed - emit full LINENO with filename */
-            emitLine(t->lineno, t->filename ? t->filename : "");
+            emitLine(t->lineno, t->filename);
             lastLine = t->lineno;
             lastName = t->filename;
         } else if (t->lineno == lastLine + 1) {
             /* Line incremented by 1 - emit single NEWLINE byte */
-            emitNewline();
+            emitToken(NEWLINE);
             lastLine = t->lineno;
         } else if (t->lineno != lastLine) {
             /* Line jumped - emit full LINENO */
-            emitLine(t->lineno, t->filename ? t->filename : "");
+            emitLine(t->lineno, t->filename);
             lastLine = t->lineno;
         }
     }
@@ -313,30 +253,29 @@ emit1tok(struct token *t)
         if (VERBOSE(V_FILTER))
             fdprintf(2, "emitStructTok SYM name=%s\n", t->v.name ? t->v.name : "(null)");
 #endif
-        emitSym(t->v.name);
+        emitId(SYMID, t->v.name);
         break;
     case NUMBER:
-        emitNumber(t->v.numeric);
+        emit4(NUMBER, (unsigned long)t->v.numeric);
         break;
     case INUMBER:
         emit4(INUMBER, (unsigned long)t->v.numeric);
         break;
     case LNUMBER:
     case FNUMBER:
-        emitLNumber(t->v.numeric);
+        emit4(LNUMBER, (unsigned long)t->v.numeric);
         break;
     case STRING:
         {
-            int len = (unsigned char)t->v.str[0] |
-                      ((unsigned char)t->v.str[1] << 8);
-            emitString(t->v.str + 2, len);
+            int len = cstrlen(t->v.str);
+            emitStr2(STRING, t->v.str + 2, len);
         }
         break;
     case ASMSTR:
         emitAsmString(t->v.name, strlen(t->v.name));
         break;
     case LABEL:
-        emitLabel(t->v.name);
+        emitId(LABELID, t->v.name);
         break;
     case E_O_F:
         break;
@@ -370,7 +309,7 @@ emitChkBraces(void)
         char buf[64];
         fmtstr(buf, "cpp: brace mismatch at EOF: %d unmatched {\n",
                braceCount);
-        write(2, buf, strlen(buf));
+        errout(buf);
         exit(1);
     }
 }

@@ -14,36 +14,35 @@
 #include "lexeme.h"
 
 unsigned char token_props[KW_LAST + 1] = {
-	0,                    /*   0 E_O_F   */
-	TF_TERM,              /*   1 SEMI    */
-	TF_OPEN,              /*   2 BEGIN   */
-	TF_TERM | TF_CLOSE,   /*   3 END     */
-	TF_OPEN,              /*   4 LBRACK  */
-	TF_CLOSE,             /*   5 RBRACK  */
-	TF_OPEN,              /*   6 LPAR    */
-	TF_CLOSE,             /*   7 RPAR    */
-	0, 0,                 /*   8 COLON,  9 COMMA */
+	TF_LABELPOS,          /*   0 E_O_F   */
+	TF_LABELPOS,          /*   1 SEMI    */
+	TF_LABELPOS,          /*   2 BEGIN   */
+	TF_LABELPOS,          /*   3 END     */
+	0, 0,                 /*   4 LBRACK,  5 RBRACK */
+	TF_CFOLD, 0,          /*   6 LPAR,    7 RPAR   */
+	TF_LABELPOS, 0,       /*   8 COLON,   9 COMMA  */
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0,    /*  10- 19 */
-	0, 0, 0, 0, 0, 0, 0, 0, 0, 0,    /*  20- 29 (SYM..LNUMBER + ops) */
-	0, 0, 0, 0, 0, 0, 0, 0, 0, 0,    /*  30- 39 (unary/binary ops)   */
-	0, 0, 0, 0, 0, 0, 0, 0, 0, 0,    /*  40- 49 */
+	0, TF_NUM | TF_CFOLD, 0, TF_NUM | TF_CFOLD, 0, TF_CFOLD, 0, 0, 0, 0,    /*  20- 29 */
+	0, 0, 0, 0, TF_CFOLD, 0, 0, 0, TF_CFOLD, 0,    /*  30- 39 (unary/binary ops) */
+	TF_CFOLD, TF_CFOLD, 0, 0, 0, 0, 0, 0, 0, 0,    /*  40- 49 */
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0,    /*  50- 59 */
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0,    /*  60- 69 (relops)             */
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0,    /*  70- 79 (assign ops)         */
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0,    /*  80- 89 */
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0,    /*  90- 99 */
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0,    /* 100-109 */
-	0, 0, 0, 0, 0, 0, 0, 0, 0, 0,    /* 110-119 (LABEL/LINENO/etc)   */
-	0, 0, 0, 0, 0, 0, 0, 0,          /* 120-127 */
+	0, 0, TF_LABELPOS, 0,             /* 110-113 (LABEL=112)          */
+	0, 0, TF_LINE, TF_LINE,           /* 114-117 (LINENO, NEWLINE)    */
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0,    /* 118-127 */
 	TF_TYPE,              /* 128 INT     */
 	TF_TYPE,              /* 129 CHAR    */
 	TF_TYPE,              /* 130 FLOAT   */
 	TF_TYPE,              /* 131 DOUBLE  */
-	TF_TYPE,              /* 132 STRUCT  */
+	TF_TYPE | TF_AGG,     /* 132 STRUCT  */
 	TF_TYPE,              /* 133 SIGNED  */
 	TF_TYPE,              /* 134 LONG    */
 	TF_TYPE,              /* 135 UNSIGNED*/
-	TF_TYPE,              /* 136 UNION   */
+	TF_TYPE | TF_AGG,     /* 136 UNION   */
 	TF_TYPE,              /* 137 SHORT   */
 	TF_TYPE,              /* 138 VOID    */
 	TF_TYPE,              /* 139 ENUM    */
@@ -56,7 +55,7 @@ unsigned char token_props[KW_LAST + 1] = {
 	0,                    /* 146 RETURN  */
 	TF_COND,              /* 147 IF      */
 	TF_COND,              /* 148 WHILE   */
-	TF_ELSE,              /* 149 ELSE    */
+	TF_DO,                /* 149 ELSE    */
 	TF_COND,              /* 150 SWITCH  */
 	0,                    /* 151 CASE    */
 	0,                    /* 152 BREAK   */
@@ -66,6 +65,7 @@ unsigned char token_props[KW_LAST + 1] = {
 	TF_COND,              /* 156 FOR     */
 	0,                    /* 157 ASM     */
 	TF_TYPE,              /* 158 CONST   */
-	TF_TYPE               /* 159 VOLATILE*/
+	TF_TYPE,              /* 159 VOLATILE*/
+	TF_CFOLD              /* 160 SIZEOF_KW */
 	/* 160 SIZEOF_KW omitted - trailing zero */
 };

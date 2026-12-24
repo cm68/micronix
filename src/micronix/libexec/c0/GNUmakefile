@@ -37,14 +37,16 @@ LIBS	= $(DEPTH)/lib/libccc/libccc.a
 # (the native makefile enumerates OBJS and has no dbgtags.o).  Same
 # order as that makefile's OBJS.
 #
-CSRCS	= decl.c declare.c error.c eutil.c expr.c fold.c init.c \
-	istream.c lexread.c name.c outast.c outfn.c outh.c parse.c \
-	pass1.c pblock.c pfx.c post.c pstmt2.c regalloc.c swcnt.c \
-	tparse.c type.c util.c
+CSRCS	= decl.c declparse.c declare.c error.c eutil.c expr.c fold.c \
+	 init.c istream.c lexread.c name.c outast.c outfn.c outh.c parse.c \
+	 pass1.c pblock.c pfx.c post.c pstmt2.c regalloc.c skip.c swcnt.c \
+	 tparse.c type.c util.c
 
 HSRCS	= astops.h cc1.h debug.h enumlist.h error.h format.h lexeme.h \
-	 lexops.h libutil.h p1base.h p1core.h p1expr.h p1lex.h p1name.h \
-	 p1outh.h p1parse.h p1pblk.h p1stmt.h p1swcnt.h p1type.h token.h
+	 lexops.h libutil.h p1base.h p1const.h p1core.h p1emit.h \
+	 p1expr.h p1exprdef.h p1exprs.h p1io.h p1lex.h p1mem.h p1name.h \
+	 p1namedef.h 	 p1null.h p1outh.h p1parse.h p1pblk.h p1scope.h p1sig.h p1stmt.h \
+	 p1str.h p1swcnt.h p1sys.h p1type.h token.h
 
 include $(DEPTH)/GNUmakefile.inc
 
@@ -57,8 +59,8 @@ include $(DEPTH)/GNUmakefile.inc
 #
 HOSTSRCS = pass1.c error.c lexread.c fold.c pfx.c post.c name.c \
 	   init.c istream.c eutil.c expr.c parse.c pblock.c pstmt2.c \
-	   swcnt.c decl.c type.c tparse.c declare.c outast.c outh.c \
-	   outfn.c regalloc.c util.c
+	   declparse.c skip.c swcnt.c decl.c type.c tparse.c declare.c \
+	   outast.c outh.c outfn.c regalloc.c util.c
 HOSTPROG = mxc0
 
 include $(DEPTH)/libexec/host.mk

@@ -7,8 +7,120 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#ifndef CPM
 #include <sys/wait.h>
+#endif
 #include <fcntl.h>
+
+#ifdef CPM
+/*
+ * The driver runs on CP/M, where there is no fork.  It writes the
+ * whole pass pipeline to CCC.SUB and chains to SUBMIT with BDOS 47;
+ * every command after the first carries SUBMIT's ':' conditional, so
+ * a failed pass stops the rest.  The console is BDOS, not stdio:
+ * libcpm is the pass runtime and deliberately has no FILE layer.
+ */
+extern int bdos(int, int);
+extern int _doprnt(void (*)(), char *, int *);
+struct _iobuf _iob[_NFILE];
+
+static void
+cemit(int c)
+{
+    if (c == '\n')
+        bdos(2, '\r');
+    bdos(2, c);
+}
+int
+printf(char *f, int a)
+{
+    return _doprnt(cemit, f, &a);
+}
+int
+fprintf(FILE *file, char *f, int a)
+{
+    return _doprnt(cemit, f, &a);
+}
+int
+puts(char *s)
+{
+    while (*s)
+        cemit(*s++);
+    cemit('\n');
+    return 0;
+}
+void
+perror(char *s)
+{
+    printf("%s: error\n", s);
+}
+
+static int subfd = -1;
+static int subfirst = 1;
+static char subname[] = "CCC.SUB";
+
+static void
+subraw(char *line)
+{
+    int n;
+
+    if (subfd < 0) {
+        subfd = creat(subname, 0644);
+        if (subfd < 0) {
+            printf("cannot create %s\n", subname);
+            exit(1);
+        }
+    }
+    n = strlen(line);
+    if (n > 120)
+        n = 120;
+    if (!subfirst)
+        write(subfd, ":", 1);
+    write(subfd, line, n);
+    write(subfd, "\r\n", 2);
+    subfirst = 0;
+}
+
+static void
+subcmd(char *cmd, char **args)
+{
+    char line[124];
+    int n, i, len;
+
+    n = strlen(cmd);
+    if (n > 118)
+        n = 118;
+    strncpy(line, cmd, n);
+    line[n] = 0;
+    for (i = 1; args[i]; i++) {
+        len = strlen(args[i]);
+        if (n + 1 + len > 118) {
+            printf("command too long: %s\n", cmd);
+            exit(1);
+        }
+        line[n++] = ' ';
+        strcpy(line + n, args[i]);
+        n += len;
+    }
+    subraw(line);
+}
+
+static void
+runsubmit(void)
+{
+    char *p;
+
+    if (subfd < 0)
+        return;
+    close(subfd);
+    p = (char *)0x80;
+    strcpy(p + 1, "SUBMIT CCC");
+    p[0] = strlen(p + 1);
+    p[p[0] + 1] = 0;
+    bdos(47, 0);
+    exit(1);
+}
+#endif
 
 /*
  * Thirteen arrays in main are MAX_ARGS pointers wide, so this number
@@ -22,7 +134,17 @@
  * 128 is far more than a command line on this machine will ever
  * carry, and keeps the frame near three kilobytes.
  */
+/*
+ * CP/M's command line is 127 bytes, so a CP/M driver never sees
+ * anything like 2560 arguments.  The smaller cap is also what keeps
+ * main's pointer arrays out of the 60K-of-stack territory: a 62K TPA
+ * has no room for the host's vector.
+ */
+#ifdef CPM
 #define MAX_ARGS 128
+#else
+#define MAX_ARGS 128
+#endif
 
 char *progname;
 
@@ -111,6 +233,9 @@ char bindir[LIBDIRMAX];
 #define CPMSUF	"/../include/cpm"
 #endif
 
+#ifdef CPM
+#define DEFTARGET "cpm"
+#endif
 #ifndef DEFTARGET
 #define DEFTARGET "micronix"
 #endif
@@ -210,6 +335,7 @@ rmtmps(void)
  * rename(), which v6 does not have - and the two have the same
  * restriction anyway, that both names are on one filesystem.
  */
+#ifndef CPM
 int
 moveover(char *from, char *to)
 {
@@ -219,10 +345,35 @@ moveover(char *from, char *to)
     unlink(from);
     return 0;
 }
+#endif
 
 void
 usage(void)
 {
+#ifdef CPM
+    /*
+     * Every letter arrives upper case on CP/M, so this is the set of
+     * switches that survives the CCP's case fold.  -O is output and
+     * the optimizer is -P; -C and -S stand where -c and -s do.
+     */
+    printf("usage: %s [<options>] <files...>\n", progname);
+    printf("  files: .c (compile) .s (assemble) .o .a (link)\n");
+    printf("  -O <output>    Output file (default: A.COM)\n");
+    printf("  -C             Compile and assemble only, keep .o\n");
+    printf("  -S             Compile only, keep .s (no assembly)\n");
+    printf("  -S<drive>[<user>]  System include for <...> files\n");
+    printf("  -I<drive>[<user>]  User include for \"...\" files\n");
+    printf("  -P             Run the peephole optimizer\n");
+    printf("  -9             Use 9-char symbols in output\n");
+    printf("  -D<var>[=val]  Define macro\n");
+    printf("  -E             Preprocess only\n");
+    printf("  -l<lib>        Link with library lib<lib>.a\n");
+    printf("  -x             Print commands as they execute\n");
+    printf("  -n             Print commands without executing (dry run)\n");
+    printf("  -1 <flags>     Pass -v <flags> to pass1 (c0)\n");
+    printf("  -2 <flags>     Pass -v <flags> to pass2 (c1)\n");
+    exit(1);
+#else
     printf("usage: %s [<options>] <files...>\n", progname);
     printf("  files: .c (compile) .s (assemble) .o .a (link)\n");
     printf("  -o <output>    Output file: the binary, or with -c/-s\n");
@@ -247,6 +398,32 @@ usage(void)
     printf("  -1 <flags>     Pass -v <flags> to pass1 (c0)\n");
     printf("  -2 <flags>     Pass -v <flags> to pass2 (c1)\n");
     exit(1);
+#endif
+}
+
+/*
+ * Case-insensitive string equality.  CP/M cannot give it to us: the
+ * CCP folds the whole command line to upper case before a transient
+ * runs, so every file name and option arrives upper case however it
+ * was typed.  Comparing without regard to case keeps one driver
+ * parsing the same command line on both systems.
+ */
+static int
+ieq(const char *a, const char *b)
+{
+    while (*a && *b) {
+        unsigned char ca = *a, cb = *b;
+
+        if (ca >= 'A' && ca <= 'Z')
+            ca += 'a' - 'A';
+        if (cb >= 'A' && cb <= 'Z')
+            cb += 'a' - 'A';
+        if (ca != cb)
+            return 0;
+        a++;
+        b++;
+    }
+    return *a == *b;
 }
 
 /*
@@ -269,8 +446,8 @@ getBaseNoExt(char *filename)
 
     /* Remove known extensions */
     dot = strrchr(result, '.');
-    if (dot && (strcmp(dot, ".c") == 0 || strcmp(dot, ".s") == 0 ||
-                strcmp(dot, ".o") == 0 || strcmp(dot, ".a") == 0)) {
+    if (dot && (ieq(dot, ".c") || ieq(dot, ".s") ||
+                ieq(dot, ".o") || ieq(dot, ".a"))) {
         *dot = '\0';
     }
 
@@ -289,6 +466,7 @@ getBaseNoExt(char *filename)
 #define WSHDRLEN 16
 #define STRIPBUF 512
 
+#ifndef CPM
 int
 stripHeader(char *path)
 {
@@ -345,6 +523,7 @@ stripHeader(char *path)
     }
     return 0;
 }
+#endif
 
 /*
  * Print a command line
@@ -367,6 +546,10 @@ printCommand(char **args)
 int
 execCommand(char *cmd, char **args)
 {
+#ifdef CPM
+    subcmd(cmd, args);
+    return 0;
+#else
     int pid;
     int status;
 
@@ -398,6 +581,7 @@ execCommand(char *cmd, char **args)
     } else {
         return 1;  /* Abnormal termination */
     }
+#endif
 }
 
 /*
@@ -429,6 +613,15 @@ nname(unsigned int id, char *buf, int size)
 int
 execFiltered(char *cmd, char **args, char *nfile)
 {
+#ifdef CPM
+    /*
+     * No pipe and no fork.  The pass's diagnostics go to the console
+     * during SUBMIT as the pass writes them; the @id rewriting needs
+     * a host pipe and is a host-only convenience.
+     */
+    subcmd(cmd, args);
+    return 0;
+#else
     int pfd[2];
     int pid;
     int status;
@@ -519,6 +712,7 @@ execFiltered(char *cmd, char **args, char *nfile)
     } else {
         return 1;
     }
+#endif
 }
 
 /*
@@ -547,6 +741,95 @@ static char libc_path[1024];
 static char libunix_path[1024];
 static char sysinc_path[1024];
 static char ldlib_path[1024];   /* -L for the system library directory */
+
+#ifdef CPM
+/*
+ * CP/M has a 127-byte command line, and a pass is linked from more
+ * objects than fit in one.  Link the objects into a few relocatable
+ * chunks first, then link the chunks with the runtime.  Each line is
+ * short enough for SUBMIT; the chunks are ordinary .O files.
+ *
+ * The argument vector is file scope, not a local: MAX_ARGS is 2560
+ * pointers, and a frame that size on a Z80 blows past the (iy+d)
+ * window - the same trap main's arrays hit.
+ */
+static char *cpm_a[MAX_ARGS];
+static void
+cpm_link(char *out, char **objs, int n, char **afs, int naf,
+         char **libs, int nlibs, int nine, int prn, int noexec)
+{
+    char *chunks[16];
+    char cname[16];
+    int nc, i, k, len, olen;
+
+    nc = 0;
+    i = 0;
+    while (i < n) {
+        if (nc >= 16) {
+            printf("too many link chunks\n");
+            exit(1);
+        }
+        cpm_a[0] = ld_path;
+        cpm_a[1] = "-r";
+        cpm_a[2] = "-o";
+        sprintf(cname, "CCCR%d.O", nc);
+        cpm_a[3] = cname;
+        k = 4;
+        len = 22;
+        while (i < n) {
+            olen = strlen(objs[i]);
+            if (len + olen + 1 > 116)
+                break;
+            cpm_a[k++] = objs[i];
+            len += olen + 1;
+            i++;
+        }
+        cpm_a[k] = 0;
+        if (prn || noexec)
+            printCommand(cpm_a);
+        if (!noexec) {
+            if (execCommand(ld_path, cpm_a) != 0) {
+                printf("linker failed\n");
+                exit(1);
+            }
+        }
+        chunks[nc++] = strdup(cname);
+    }
+
+    cpm_a[0] = ld_path;
+    k = 1;
+    cpm_a[k++] = "-s";
+    /*
+     * The CP/M ld reads upper case, so -X is its "raw image" switch:
+     * -R already means relocatable after the fold (it is -r here).
+     */
+    cpm_a[k++] = "-X";
+    if (nine)
+        cpm_a[k++] = "-9";
+    cpm_a[k++] = "-o";
+    cpm_a[k++] = out;
+    cpm_a[k++] = "-Ttext=0x100";
+    cpm_a[k++] = chdr_path;
+    for (i = 0; i < nc; i++)
+        cpm_a[k++] = chunks[i];
+    for (i = 0; i < naf; i++)
+        cpm_a[k++] = afs[i];
+    for (i = 0; i < nlibs; i++)
+        cpm_a[k++] = libs[i];
+    cpm_a[k++] = libc_path;
+    cpm_a[k++] = libunix_path;
+    cpm_a[k++] = libc_path;
+    cpm_a[k] = 0;
+    if (prn || noexec)
+        printCommand(cpm_a);
+    if (!noexec) {
+        if (execCommand(ld_path, cpm_a) != 0) {
+            printf("linker failed\n");
+            exit(1);
+        }
+    }
+}
+#endif
 
 int
 main(int argc, char **argv)
@@ -635,6 +918,20 @@ main(int argc, char **argv)
      * down - and keeping the two apart means a person reading /lib
      * sees things to link against and nothing else.
      */
+#ifdef CPM
+    /*
+     * On CP/M there are no directories and no /libexec: the programs
+     * are .COM files the CCP finds on the current drive.  The names
+     * are what the CP/M install calls them.
+     */
+    strcpy(cpp_path, "PASS0");
+    strcpy(cc1_path, "C0");
+    strcpy(cc2_path, "C1");
+    strcpy(asm_path, "ASZ");
+    strcpy(ld_path, "LD");
+    strcpy(astpp_path, "ASTPP");
+    strcpy(peep_path, "PEEP");
+#else
     sprintf(cpp_path, "%s/%spass0", libexecdir, MXPFX);
     sprintf(cc1_path, "%s/%sc0", libexecdir, MXPFX);
     sprintf(cc2_path, "%s/%sc1", libexecdir, MXPFX);
@@ -642,6 +939,7 @@ main(int argc, char **argv)
     sprintf(ld_path, "%s/%sld", bindir, MXPFX);
     sprintf(astpp_path, "%s/%sastpp", libexecdir, MXPFX);
     sprintf(peep_path, "%s/%speep", libexecdir, MXPFX);
+#endif
 
     /*
      * The runtime is per target and cannot be resolved until -m has
@@ -658,6 +956,57 @@ main(int argc, char **argv)
     argv++;
 
     while (argc > 0) {
+#ifdef CPM
+        /*
+         * There is only one case on a CP/M command line: the CCP
+         * folds the whole tail to upper case before a transient runs.
+         * Map the switches back to the spelling the parser below
+         * knows, and give the pairs that would otherwise collide
+         * separate letters: -o output / -O optimize becomes -o / -P,
+         * and -c compile-only / -C cpp-flags becomes -c only.
+         */
+        if (argv[0][0] == '-' && argv[0][1]) {
+            switch (argv[0][1]) {
+            case 'O':
+                argv[0][1] = 'o';
+                break;
+            case 'P':
+                argv[0][1] = 'O';
+                break;
+            case 'C':
+                argv[0][1] = 'c';
+                break;
+            case 'S':
+                /*
+                 * CP/M folds -i to -I, so the system-include option
+                 * cannot be told apart from the user one by case.
+                 * -S<drive> is the system include drive (the wrapper
+                 * turns it back into -i<drive> for pass0); bare -S
+                 * keeps its old "compile to .s" meaning.
+                 */
+                if (argv[0][2] != '\0')
+                    argv[0][1] = 'i';
+                else
+                    argv[0][1] = 's';
+                break;
+            case 'L':
+                argv[0][1] = 'l';
+                break;
+            case 'K':
+                argv[0][1] = 'k';
+                break;
+            case 'X':
+                argv[0][1] = 'x';
+                break;
+            case 'M':
+                argv[0][1] = 'm';
+                break;
+            case 'N':
+                argv[0][1] = 'n';
+                break;
+            }
+        }
+#endif
         if (strcmp(argv[0], "-h") == 0 || strcmp(argv[0], "--help") == 0) {
             usage();
         } else if (strcmp(argv[0], "-o") == 0) {
@@ -712,8 +1061,8 @@ main(int argc, char **argv)
                 usage();
             }
             target = argv[0];
-            if (strcmp(target, "micronix") != 0 &&
-                strcmp(target, "cpm") != 0) {
+            if (!ieq(target, "micronix") &&
+                !ieq(target, "cpm")) {
                 fprintf(stderr, "Error: unknown target %s "
                         "(micronix or cpm)\n", target);
                 exit(1);
@@ -838,13 +1187,13 @@ main(int argc, char **argv)
                     argv[0]);
                 exit(1);
             }
-            if (ext && strcmp(ext, ".c") == 0) {
+            if (ext && ieq(ext, ".c")) {
                 c_files[c_count++] = argv[0];
-            } else if (ext && strcmp(ext, ".s") == 0) {
+            } else if (ext && ieq(ext, ".s")) {
                 s_files[s_count++] = argv[0];
-            } else if (ext && strcmp(ext, ".o") == 0) {
+            } else if (ext && ieq(ext, ".o")) {
                 o_files[o_count++] = argv[0];
-            } else if (ext && strcmp(ext, ".a") == 0) {
+            } else if (ext && ieq(ext, ".a")) {
                 a_files[a_count++] = argv[0];
             } else {
                 fprintf(stderr, "Error: unknown file type: %s\n", argv[0]);
@@ -863,6 +1212,14 @@ main(int argc, char **argv)
      * directory is self-contained; the system-call layer and the
      * startup object genuinely differ, so they are named per target.
      */
+#ifdef CPM
+    /*
+     * The submit file runs after this process has gone.  Nothing may
+     * delete an intermediate now; the passes are only queued.
+     */
+    keep_all = 1;
+    keeptmps = 1;
+#endif
     cpm_target = (strcmp(target, "cpm") == 0);
     /*
      * The headers do not live beside the passes on a Unix, they live
@@ -878,6 +1235,17 @@ main(int argc, char **argv)
      * the stdio.h that spells them differ.  One -i root per target is
      * the whole of the difference as far as a source sees it.
      */
+#ifdef CPM
+    /*
+     * The CP/M runtime lives beside the passes on the drive, under
+     * 8.3 names: the ccc -m cpm install puts them there.  There is no
+     * -i directory to name; the passes search the current drive.
+     */
+    strcpy(sysinc_path, "");
+    strcpy(libc_path, "LIBC.A");
+    strcpy(libunix_path, "LIBCPM.A");
+    strcpy(chdr_path, "CRTCPM.O");
+#else
     if (cpm_target) {
         sprintf(libc_path, "%s/cpm/libc.a", libdir);
         sprintf(sysinc_path, "-i%s%s", libdir, CPMSUF);
@@ -889,6 +1257,7 @@ main(int argc, char **argv)
         sprintf(libunix_path, "%s/libunix.a", libdir);
         sprintf(chdr_path, "%s/crt0.o", libdir);
     }
+#endif
 
     /* Check for input files */
     if (c_count + s_count + o_count + a_count == 0) {
@@ -917,7 +1286,16 @@ main(int argc, char **argv)
 
     /* Set default output file */
     if (!output_file) {
+#ifdef CPM
+        /*
+         * A CP/M command is an 8.3 .COM, and "a.out" is not one:
+         * the CCP reads it as A.OUT, an OUT file the loader cannot
+         * run.  Name the image the way CP/M expects.
+         */
+        output_file = "A.COM";
+#else
         output_file = "a.out";
+#endif
     }
 
     /* Track how many .o files existed before we generate more from .c files */
@@ -963,7 +1341,11 @@ main(int argc, char **argv)
          * kernel, and two different temporaries then land on one name.
          */
         tmpbase = malloc(64);
+#ifdef CPM
+        sprintf(tmpbase, "CCC%d", i);
+#else
         sprintf(tmpbase, "%s/c%d_%d", TMPDIR, (int)getpid(), i);
+#endif
 
         /*
          * Clear the names before the passes write them.  A temporary
@@ -1026,7 +1408,9 @@ main(int argc, char **argv)
          */
         cpp_argc = 0;
         cpp_args[cpp_argc++] = cpp_base[0];     /* argv[0], the program */
+#ifndef CPM
         cpp_args[cpp_argc++] = sysinc_path;
+#endif
         /*
          * Three flags, three questions, and they are not the same
          * question.
@@ -1142,7 +1526,11 @@ main(int argc, char **argv)
              * is in /tmp.
              */
             peep_file = malloc(strlen(asm_file) + 10);
+#ifdef CPM
+            sprintf(peep_file, "CCC%d.PS", i);
+#else
             sprintf(peep_file, "%s.ps", asm_file);
+#endif
             unlink(peep_file);
             addtmp(peep_file);
 
@@ -1160,11 +1548,27 @@ main(int argc, char **argv)
                     rmtmps();
                     exit(status);
                 }
+#ifdef CPM
+                {
+                    char rl[40];
+                    /*
+                     * CP/M's REN will not overwrite, and the assembly
+                     * being replaced is still there: drop it first, or
+                     * the optimized file never takes its place and the
+                     * assembler reads the unoptimized one.
+                     */
+                    sprintf(rl, "ERA %s", asm_file);
+                    subraw(rl);
+                    sprintf(rl, "REN %s=%s", asm_file, peep_file);
+                    subraw(rl);
+                }
+#else
                 if (moveover(peep_file, asm_file) != 0) {
                     fprintf(stderr, "Error: cannot replace %s\n", asm_file);
                     rmtmps();
                     exit(1);
                 }
+#endif
             }
             free(peep_file);
         }
@@ -1218,6 +1622,12 @@ main(int argc, char **argv)
 
     /* If -S, we're done */
     if (asm_only) {
+#ifdef CPM
+        /* The passes are queued, not run: hand the submit file over
+         * even when this is where the driver stops. */
+        if (!no_exec)
+            runsubmit();
+#endif
         return 0;
     }
 
@@ -1260,6 +1670,10 @@ main(int argc, char **argv)
 
     /* If -c, we're done */
     if (compile_only) {
+#ifdef CPM
+        if (!no_exec)
+            runsubmit();
+#endif
         return 0;
     }
 
@@ -1270,9 +1684,27 @@ main(int argc, char **argv)
 
         if (!no_exec) printf("\n=== Linking -> %s ===\n", output_file);
 
+#ifdef CPM
+        cpm_link(output_file, o_files, o_count, a_files, a_count,
+                 ld_libs, ld_lib_count, nine_char, print_cmds, no_exec);
+#else
         ld_args[ld_argc++] = ld_path;
-        if (strip_syms)
+        /*
+         * A .com is every byte CP/M loads at 0x100.  The symbol table
+         * would land after the data, inside the bss/heap area, so a
+         * CP/M image is always stripped whether or not -S was typed.
+         */
+        if (strip_syms || cpm_target)
             ld_args[ld_argc++] = "-s";
+        /*
+         * A CP/M .com is the image itself.  -R tells ld to write the
+         * segments with no 16-byte object header, so the bytes the
+         * loader reads to 0x100 start with the startup code.  That is
+         * what stripHeader did on the host; the driver on CP/M cannot
+         * run after the submit file, so the linker does it now.
+         */
+        if (cpm_target)
+            ld_args[ld_argc++] = "-R";
         if (nine_char)
             ld_args[ld_argc++] = "-9";
         ld_args[ld_argc++] = "-o";
@@ -1281,16 +1713,14 @@ main(int argc, char **argv)
 	/*
 	 * Both systems load at 0x100.  Micronix reads the segment
 	 * table out of the header and places data and bss itself; CP/M
-	 * has no loader worth the name - it reads the file to 0x100
-	 * and jumps - so text, data and bss have to come out as one
-	 * contiguous image, which is what naming the same origin for
-	 * all three gets.
+	 * reads the file to 0x100 and jumps, so the segments have to be
+	 * laid out contiguously.  Letting ld put data and bss after text
+	 * is what does that: it writes the segments in order and patches
+	 * __Ldata/__Lbss to the addresses the running image really has.
+	 * Naming 0x100 for all three gave them the same symbolic base,
+	 * and the startup's bss clear then zeroed the start of the code.
 	 */
 	ld_args[ld_argc++] = "-Ttext=0x100";
-	if (cpm_target) {
-	    ld_args[ld_argc++] = "-Tdata=0x100";
-	    ld_args[ld_argc++] = "-Tbss=0x100";
-	}
 
 	/*
 	 * The system library directory, so that -l works at all.
@@ -1306,8 +1736,10 @@ main(int argc, char **argv)
 	 * First, so that a -L on the command line still wins for a
 	 * library that exists in both.
 	 */
+#ifndef CPM
 	sprintf(ldlib_path, "-L%s", libdir);
 	ld_args[ld_argc++] = ldlib_path;
+#endif
 
 	/* Add library search paths (-L options) */
 	for (i = 0; i < ld_path_count; i++)
@@ -1378,8 +1810,6 @@ main(int argc, char **argv)
              * that built these images by hand all ended in a
              * "tail -c +17" for the same reason.
              */
-            if (cpm_target && stripHeader(output_file) != 0)
-                exit(1);
 
             /* Clean up generated .o files unless -k */
             if (!keep_all) {
@@ -1389,7 +1819,17 @@ main(int argc, char **argv)
                 }
             }
         }
+#endif
     }
+
+#ifdef CPM
+    /*
+     * The link command is in the submit file; hand the file to
+     * SUBMIT, which runs the passes and the link conditionally.
+     */
+    if (!no_exec)
+        runsubmit();
+#endif
 
     if (!no_exec)
         printf("\n=== Build successful: %s ===\n", output_file);

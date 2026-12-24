@@ -38,113 +38,80 @@
 
 struct instruct {
 	unsigned char type;
-	char *mnem;
 	unsigned char opcode;
-	unsigned char arg;
+	char m0, m1, m2, m3;
 };
 
 struct instruct isr_table[] = {
-	/* basic instructions */
-	{ IBASIC, "nop", 0x00, 0 },
-	{ IBASIC, "rlca", 0x07, 0 },
-	{ IBASIC, "rrca", 0x0F, 0 },
-	{ IBASIC, "rla", 0x17, 0 },
-	{ IBASIC, "rra", 0x1F, 0 },
-	{ IBASIC, "daa", 0x27, 0 },
-	{ IBASIC, "cpl", 0x2F, 0 },
-	{ IBASIC, "scf", 0x37, 0 },
-	{ IBASIC, "ccf", 0x3F, 0 },
-	{ IBASIC, "halt", 0x76, 0 },
-	{ IBASIC, "exx", 0xD9, 0 },
-	{ IBASIC, "di", 0xF3, 0 },
-	{ IBASIC, "ei", 0xFB, 0 },
-	
-	/* extended basic instructions */
-	{ IBASIC_EXT, "neg", 0x44, 0xED },
-	{ IBASIC_EXT, "retn", 0x44, 0xED },
-	{ IBASIC_EXT, "reti", 0x4D, 0xED },
-	{ IBASIC_EXT, "rrd", 0x67, 0xED },
-	{ IBASIC_EXT, "rld", 0x6F, 0xED },
-	{ IBASIC_EXT, "ldi", 0xA0, 0xED },
-	{ IBASIC_EXT, "cpi", 0xA1, 0xED },
-	{ IBASIC_EXT, "ini", 0xA2, 0xED },
-	{ IBASIC_EXT, "outi", 0xA3, 0xED },
-	{ IBASIC_EXT, "ldd", 0xA8, 0xED },
-	{ IBASIC_EXT, "cpd", 0xA9, 0xED },
-	{ IBASIC_EXT, "ind", 0xAA, 0xED },
-	{ IBASIC_EXT, "outd", 0xAB, 0xED },
-	{ IBASIC_EXT, "ldir", 0xB0, 0xED },
-	{ IBASIC_EXT, "cpir", 0xB1, 0xED },
-	{ IBASIC_EXT, "inir", 0xB2, 0xED },
-	{ IBASIC_EXT, "otir", 0xB3, 0xED },
-	{ IBASIC_EXT, "lddr", 0xB8, 0xED },
-	{ IBASIC_EXT, "cpdr", 0xB9, 0xED },
-	{ IBASIC_EXT, "indr", 0xBA, 0xED },
-	{ IBASIC_EXT, "otdr", 0xBB, 0xED },
-	
-	/* arithmetic */
-	{ IARITH, "add", 0x80, ADD },
-	{ IARITH, "adc", 0x88, CARRY },
-	{ IARITH, "sub", 0x90, UNARY },
-	{ IARITH, "sbc", 0x98, CARRY },
-	{ IARITH, "and", 0xA0, UNARY },
-	{ IARITH, "xor", 0xA8, UNARY },
-	{ IARITH, "or", 0xB0, UNARY },
-	{ IARITH, "cp", 0xB8, UNARY },
-	
-	/* inc / dec */
-	{ IINCR, "inc", 0x04, 0x03 },
-	{ IINCR, "dec", 0x05, 0x0B },
-	
-	/* bit / shift */
-	{ IBITSH, "rlc", 0x00, 0 },
-	{ IBITSH, "rrc", 0x08, 0 },
-	{ IBITSH, "rl", 0x10, 0 },
-	{ IBITSH, "rr", 0x18, 0 },
-	{ IBITSH, "sla", 0x20, 0 },
-	{ IBITSH, "sra", 0x28, 0 },
-	{ IBITSH, "sll", 0x30, 0 },
-	{ IBITSH, "srl", 0x38, 0 },
-	{ IBITSH, "bit", 0x40, 1 },
-	{ IBITSH, "res", 0x80, 1 },
-	{ IBITSH, "set", 0xC0, 1 },
-	
-	/* stack ops */
-	{ ISTACK, "pop", 0xC1, 0 },
-	{ ISTACK, "push", 0xC5, 0 },
-	
-	/* return */
-	{ IRET, "ret", 0xC0, 0xC9 },
-	
-	/* jump */
-	{ IJMP, "jp", 0xC2, 0xE9 },
-	
-	/* jump relative */
-	{ IJRL, "jr", 0x18, 1 },
-	{ IJRL, "djnz", 0x10, 0},
-	
-	/* call */
-	{ ICALL, "call", 0xC4, 0xCD },
-	
-	/* rst */
-	{ IRST, "rst", 0xC7, 0 },
-	
-	/* in */
-	{ IIN, "in", 0xDB, 0x40 },
-	
-	/* out */
-	{ IOUT, "out", 0xD3, 0x41 },
-	
-	/* exchange */
-	{ IEXCH, "ex", 0xE3, 0x08 },
-	
-	/* interrupt mode */
-	{ IINTMODE, "im", 0x46, 0x5E },
-	
-	/* load instructions */
-	{ ILOAD, "ld", 0x00, 0x00 },
-	
-	{ IEND, "", 0x00, 0x00}
+	{ (IBASIC | (3 << 5)), 0x00, 'n', 'o', 'p', 0 },
+	{ (IBASIC | (4 << 5)), 0x07, 'r', 'l', 'c', 'a' },
+	{ (IBASIC | (4 << 5)), 0x0F, 'r', 'r', 'c', 'a' },
+	{ (IBASIC | (3 << 5)), 0x17, 'r', 'l', 'a', 0 },
+	{ (IBASIC | (3 << 5)), 0x1F, 'r', 'r', 'a', 0 },
+	{ (IBASIC | (3 << 5)), 0x27, 'd', 'a', 'a', 0 },
+	{ (IBASIC | (3 << 5)), 0x2F, 'c', 'p', 'l', 0 },
+	{ (IBASIC | (3 << 5)), 0x37, 's', 'c', 'f', 0 },
+	{ (IBASIC | (3 << 5)), 0x3F, 'c', 'c', 'f', 0 },
+	{ (IBASIC | (4 << 5)), 0x76, 'h', 'a', 'l', 't' },
+	{ (IBASIC | (3 << 5)), 0xD9, 'e', 'x', 'x', 0 },
+	{ (IBASIC | (2 << 5)), 0xF3, 'd', 'i', 0, 0 },
+	{ (IBASIC | (2 << 5)), 0xFB, 'e', 'i', 0, 0 },
+	{ (IBASIC_EXT | (3 << 5)), 0x44, 'n', 'e', 'g', 0 },
+	{ (IBASIC_EXT | (4 << 5)), 0x44, 'r', 'e', 't', 'n' },
+	{ (IBASIC_EXT | (4 << 5)), 0x4D, 'r', 'e', 't', 'i' },
+	{ (IBASIC_EXT | (3 << 5)), 0x67, 'r', 'r', 'd', 0 },
+	{ (IBASIC_EXT | (3 << 5)), 0x6F, 'r', 'l', 'd', 0 },
+	{ (IBASIC_EXT | (3 << 5)), 0xA0, 'l', 'd', 'i', 0 },
+	{ (IBASIC_EXT | (3 << 5)), 0xA1, 'c', 'p', 'i', 0 },
+	{ (IBASIC_EXT | (3 << 5)), 0xA2, 'i', 'n', 'i', 0 },
+	{ (IBASIC_EXT | (4 << 5)), 0xA3, 'o', 'u', 't', 'i' },
+	{ (IBASIC_EXT | (3 << 5)), 0xA8, 'l', 'd', 'd', 0 },
+	{ (IBASIC_EXT | (3 << 5)), 0xA9, 'c', 'p', 'd', 0 },
+	{ (IBASIC_EXT | (3 << 5)), 0xAA, 'i', 'n', 'd', 0 },
+	{ (IBASIC_EXT | (4 << 5)), 0xAB, 'o', 'u', 't', 'd' },
+	{ (IBASIC_EXT | (4 << 5)), 0xB0, 'l', 'd', 'i', 'r' },
+	{ (IBASIC_EXT | (4 << 5)), 0xB1, 'c', 'p', 'i', 'r' },
+	{ (IBASIC_EXT | (4 << 5)), 0xB2, 'i', 'n', 'i', 'r' },
+	{ (IBASIC_EXT | (4 << 5)), 0xB3, 'o', 't', 'i', 'r' },
+	{ (IBASIC_EXT | (4 << 5)), 0xB8, 'l', 'd', 'd', 'r' },
+	{ (IBASIC_EXT | (4 << 5)), 0xB9, 'c', 'p', 'd', 'r' },
+	{ (IBASIC_EXT | (4 << 5)), 0xBA, 'i', 'n', 'd', 'r' },
+	{ (IBASIC_EXT | (4 << 5)), 0xBB, 'o', 't', 'd', 'r' },
+	{ (IARITH | (3 << 5)), 0x80, 'a', 'd', 'd', 0 },
+	{ (IARITH | (3 << 5)), 0x88, 'a', 'd', 'c', 0 },
+	{ (IARITH | (3 << 5)), 0x90, 's', 'u', 'b', 0 },
+	{ (IARITH | (3 << 5)), 0x98, 's', 'b', 'c', 0 },
+	{ (IARITH | (3 << 5)), 0xA0, 'a', 'n', 'd', 0 },
+	{ (IARITH | (3 << 5)), 0xA8, 'x', 'o', 'r', 0 },
+	{ (IARITH | (2 << 5)), 0xB0, 'o', 'r', 0, 0 },
+	{ (IARITH | (2 << 5)), 0xB8, 'c', 'p', 0, 0 },
+	{ (IINCR | (3 << 5)), 0x04, 'i', 'n', 'c', 0 },
+	{ (IINCR | (3 << 5)), 0x05, 'd', 'e', 'c', 0 },
+	{ (IBITSH | (3 << 5)), 0x00, 'r', 'l', 'c', 0 },
+	{ (IBITSH | (3 << 5)), 0x08, 'r', 'r', 'c', 0 },
+	{ (IBITSH | (2 << 5)), 0x10, 'r', 'l', 0, 0 },
+	{ (IBITSH | (2 << 5)), 0x18, 'r', 'r', 0, 0 },
+	{ (IBITSH | (3 << 5)), 0x20, 's', 'l', 'a', 0 },
+	{ (IBITSH | (3 << 5)), 0x28, 's', 'r', 'a', 0 },
+	{ (IBITSH | (3 << 5)), 0x30, 's', 'l', 'l', 0 },
+	{ (IBITSH | (3 << 5)), 0x38, 's', 'r', 'l', 0 },
+	{ (IBITSH | (3 << 5)), 0x40, 'b', 'i', 't', 0 },
+	{ (IBITSH | (3 << 5)), 0x80, 'r', 'e', 's', 0 },
+	{ (IBITSH | (3 << 5)), 0xC0, 's', 'e', 't', 0 },
+	{ (ISTACK | (3 << 5)), 0xC1, 'p', 'o', 'p', 0 },
+	{ (ISTACK | (4 << 5)), 0xC5, 'p', 'u', 's', 'h' },
+	{ (IRET | (3 << 5)), 0xC0, 'r', 'e', 't', 0 },
+	{ (IJMP | (2 << 5)), 0xC2, 'j', 'p', 0, 0 },
+	{ (IJRL | (2 << 5)), 0x18, 'j', 'r', 0, 0 },
+	{ (IJRL | (4 << 5)), 0x10, 'd', 'j', 'n', 'z' },
+	{ (ICALL | (4 << 5)), 0xC4, 'c', 'a', 'l', 'l' },
+	{ (IRST | (3 << 5)), 0xC7, 'r', 's', 't', 0 },
+	{ (IIN | (2 << 5)), 0xDB, 'i', 'n', 0, 0 },
+	{ (IOUT | (3 << 5)), 0xD3, 'o', 'u', 't', 0 },
+	{ (IEXCH | (2 << 5)), 0xE3, 'e', 'x', 0, 0 },
+	{ (IINTMODE | (2 << 5)), 0x46, 'i', 'm', 0, 0 },
+	{ (ILOAD | (2 << 5)), 0x00, 'l', 'd', 0, 0 },
+	{ IEND, 0, 0, 0, 0, 0 }
 };
 
 /* Token definitions needed */
@@ -239,12 +206,8 @@ struct expval *vp;
 		break;
 
 	case T_IX:					/* ld (nn), ix */
-		emitbyte(0xDD);
-		emitbyte(0x22);
-		break;
-
 	case T_IY:					/* ld (nn), iy */
-		emitbyte(0xFD);
+		emitbyte(arg == T_IX ? 0xDD : 0xFD);
 		emitbyte(0x22);
 		break;
 
@@ -275,11 +238,8 @@ unsigned char reg;
 	/*
 	 * correct for ix,iy into hl
 	 */
-	if (reg == T_IX) {
-		emitbyte(0xDD);
-		reg = T_HL;
-	} else if (reg == T_IY) {
-		emitbyte(0xFD);
+	if (reg == T_IX || reg == T_IY) {
+		emitbyte(reg == T_IX ? 0xDD : 0xFD);
 		reg = T_HL;
 	}
 
@@ -310,21 +270,13 @@ unsigned char reg;
 		/*
 		 * ld sp,hl|ix|iy specials
 		 */
-		switch (arg) {
-		case T_HL:
+		if (arg == T_IX || arg == T_IY) {
+			emitbyte(arg == T_IX ? 0xDD : 0xFD);
 			emitbyte(0xF9);
-			break;
-		case T_IX:
-			emitbyte(0xDD);
+		} else if (arg == T_HL)
 			emitbyte(0xF9);
-			break;
-		case T_IY:
-			emitbyte(0xFD);
-			emitbyte(0xF9);
-			break;
-		default:
+		else
 			return 1;
-		}
 	} else
 		return 1;
 	return 0;
@@ -356,6 +308,8 @@ struct expval *disp;
 	need(',');
 
 	reg = operand(&value);
+	arg_reg = tok2reg(arg);
+	reg_reg = tok2reg(reg);
 
 	if (arg >= T_IXH && arg <= T_IY_D) {
 		if (arg <= T_IX_D) {
@@ -384,7 +338,7 @@ struct expval *disp;
 		}
 		if (reg == T_IX_D || reg == T_IY_D) {
             disp_ptr = &value;
-		} else if (tok2reg(arg) == 4 || tok2reg(arg) == 5)
+		} else if (arg_reg == 4 || arg_reg == 5)
             /* lose on ld [hl], ix[hl] */
 			return 1;
 	}
@@ -394,10 +348,6 @@ struct expval *disp;
 	 */
 	if (arg == T_HL_I && reg == T_HL_I)
 		return 1;
-
-	/* Convert tokens to register numbers for opcode calculation */
-	arg_reg = tok2reg(arg);
-	reg_reg = tok2reg(reg);
 
 	if (arg_reg <= 7 && reg_reg <= 7) {
 		/* reg8->reg8 */
@@ -458,7 +408,7 @@ static char
 do_basic_ext(isr)
 struct instruct *isr;
 {
-	emitbyte(isr->arg);
+	emitbyte(0xED);
 	emitbyte(isr->opcode);
 	return 0;
 }
@@ -472,7 +422,7 @@ struct instruct *isr;
 
 	arg = operand(&value);
 
-	if (isr->arg == CARRY) {
+	if (isr->opcode == 0x88 || isr->opcode == 0x98) {
 		if (arg == T_HL) {
 			prim = 1;
 		} else if (arg != T_A)
@@ -480,7 +430,7 @@ struct instruct *isr;
 
 		need(',');
 		arg = operand(&value);
-	} else if (isr->arg == ADD) {
+	} else if (isr->opcode == 0x80) {
 		if (arg == T_HL) {
 			prim = 2;
 		} else if (arg == T_IX || arg == T_IY) {
@@ -515,15 +465,16 @@ struct instruct *isr;
 	if (prim == 0) {
 		if (arg <= T_A) {
 			emitbyte(isr->opcode + (arg - T_B));
-		} else if (arg >= T_IXH && arg <= T_IX_D) {
-			emitbyte(0xDD);
-			emitbyte(isr->opcode + (arg - T_IXH) + 4);
-			if (arg == T_IX_D)
-				emitbyte(value.num.b);
-		} else if (arg >= T_IYH && arg <= T_IY_D) {
-			emitbyte(0xFD);
-			emitbyte(isr->opcode + (arg - T_IYH) + 4);
-			if (arg == T_IY_D)
+		} else if (arg >= T_IXH && arg <= T_IY_D) {
+			if (arg <= T_IX_D) {
+				emitbyte(0xDD);
+				arg = arg - T_IXH + 4;
+			} else {
+				emitbyte(0xFD);
+				arg = arg - T_IYH + 4;
+			}
+			emitbyte(isr->opcode + arg);
+			if (arg == 6)
 				emitbyte(value.num.b);
 		} else if (arg == T_PLAIN) {
 			emitbyte(isr->opcode + 0x46);
@@ -531,32 +482,22 @@ struct instruct *isr;
 		} else
 			return 1;
 	} else if (prim == 1) {
-		if (arg >= T_BC && arg <= T_SP) {
-			emitbyte(0xED);
-			emitbyte((0x42 + (isr->opcode == 0x88 ? 8 : 0)) +
-					 ((arg - 8) << 4));
-		} else
+		if (arg < T_BC || arg > T_SP)
 			return 1;
-	} else if (prim == 2) {
-		if (arg >= T_BC && arg <= T_SP) {
-			emitbyte(0x09 + ((arg - 8) << 4));
-		} else
+		emitbyte(0xED);
+		emitbyte((0x42 + (isr->opcode == 0x88 ? 8 : 0)) +
+				 ((arg - 8) << 4));
+	} else {
+		if (prim == 3) {
+			if (arg == T_HL)
+				arg = reg;
+			if (arg == reg)
+				arg = T_HL;
+			emitbyte(reg == T_IX ? 0xDD : 0xFD);
+		}
+		if (arg < T_BC || arg > T_SP)
 			return 1;
-	} else if (prim == 3) {
-		if (arg == T_HL)
-			arg = reg;
-		if (arg == reg)
-			arg = T_HL;
-
-		if (reg == T_IX)
-			emitbyte(0xDD);
-		else
-			emitbyte(0xFD);
-
-		if (arg >= T_BC && arg <= T_SP) {
-			emitbyte(0x09 + ((arg - 8) << 4));
-		} else
-			return 1;
+		emitbyte(0x09 + ((arg - 8) << 4));
 	}
 	return 0;
 }
@@ -568,27 +509,28 @@ struct instruct *isr;
 	unsigned char arg;
 	struct expval value;
 
+	unsigned char base;
+
 	arg = operand(&value);
+	base = isr->opcode == 0x04 ? 0x03 : 0x0B;
 
 	if (arg <= T_A) {
 		emitbyte(isr->opcode + ((arg) << 3));
 	} else if (arg <= T_SP) {
-		emitbyte(isr->arg + ((arg - T_BC) << 4));
-	} else if (arg == T_IX) {
-		emitbyte(0xDD);
-		emitbyte(isr->arg + 0x20);
-	} else if (arg == T_IY) {
-		emitbyte(0xFD);
-		emitbyte(isr->arg + 0x20);
-	} else if (arg >= T_IXH && arg <= T_IX_D) {
-		emitbyte(0xDD);
-		emitbyte(isr->opcode + ((arg - T_IXH + 4) << 3));
-		if (arg == T_IX_D)
-			emitbyte(value.num.b);
-	} else if (arg >= T_IYH && arg <= T_IY_D) {
-		emitbyte(0xFD);
-		emitbyte(isr->opcode + ((arg - T_IYH + 4) << 3));
-		if (arg == T_IY_D)
+		emitbyte(base + ((arg - T_BC) << 4));
+	} else if (arg == T_IX || arg == T_IY) {
+		emitbyte(arg == T_IX ? 0xDD : 0xFD);
+		emitbyte(base + 0x20);
+	} else if (arg >= T_IXH && arg <= T_IY_D) {
+		if (arg <= T_IX_D) {
+			emitbyte(0xDD);
+			arg = arg - T_IXH + 4;
+		} else {
+			emitbyte(0xFD);
+			arg = arg - T_IYH + 4;
+		}
+		emitbyte(isr->opcode + (arg << 3));
+		if (arg == 6)
 			emitbyte(value.num.b);
 	} else
 		return 1;
@@ -605,7 +547,7 @@ struct instruct *isr;
 	arg = operand(&value);
 
 	reg = 0;
-	if (isr->arg) {
+	if (isr->opcode >= 0x40) {
 		if (arg != T_PLAIN || value.sym)
 			return 1;
 
@@ -619,12 +561,7 @@ struct instruct *isr;
 	}
 
 	if (arg == T_IX_D || arg == T_IY_D) {
-
-		if (arg == T_IX_D)
-			emitbyte(0xDD);
-		else
-			emitbyte(0xFD);
-
+		emitbyte(arg == T_IX_D ? 0xDD : 0xFD);
 		emitbyte(0xCB);
 
 		emitbyte(value.num.b);
@@ -665,11 +602,8 @@ struct instruct *isr;
 
 	if (arg >= T_BC && arg <= T_SP) {
 		emitbyte(isr->opcode + ((arg - T_BC) << 4));
-	} else if (arg == T_IX) {
-		emitbyte(0xDD);
-		emitbyte(isr->opcode + 0x20);
-	} else if (arg == T_IY) {
-		emitbyte(0xFD);
+	} else if (arg == T_IX || arg == T_IY) {
+		emitbyte(arg == T_IX ? 0xDD : 0xFD);
 		emitbyte(isr->opcode + 0x20);
 	} else
 		return 1;
@@ -689,10 +623,23 @@ struct instruct *isr;
 	if (arg >= T_NZ && arg <= T_M) {
 		emitbyte(isr->opcode + ((arg - T_NZ) << 3));
 	} else if (arg == 255) {
-		emitbyte(isr->arg);
+		emitbyte(0xC9);
 	} else
 		return 1;
 	return 0;
+}
+
+static int
+reloff(vp)
+struct expval *vp;
+{
+	int target;
+
+	if (vp->sym)
+		target = vp->sym->value + vp->num.w;
+	else
+		target = vp->num.w;
+	return target - (cur_address + 1);
 }
 
 static char
@@ -702,16 +649,17 @@ struct instruct *isr;
 	unsigned char arg, cond;
 	struct expval value;
 	unsigned short addr;
-	int target, dist;
 
 	arg = operand(&value);
 
 	if (arg == T_C) arg = T_CR;
+	cond = 0;
 	if (arg >= T_NZ && arg <= T_M) {
 		cond = arg;
 		need(',');
 		arg = operand(&value);
-
+	}
+	if (cond || arg == T_NUM || arg == T_PLAIN) {
 		/* record jump for relaxation */
 		addr = cur_address;
 		add_jump(addr, value.sym, value.num.w, cond);
@@ -719,45 +667,25 @@ struct instruct *isr;
 		/* check if relaxed to jr */
 		if (is_relaxed()) {
 			/* emit jr cc, offset */
-			/* jr nz=20, z=28, nc=30, c=38 */
-			emitbyte(0x20 + ((cond - T_NZ) << 3));
+			/* jr nz=20, z=28, nc=30, c=38; unconditional 18 */
+			if (cond)
+				emitbyte(0x20 + ((cond - T_NZ) << 3));
+			else
+				emitbyte(0x18);
 			/* calculate relative offset */
-			if (value.sym)
-				target = value.sym->value + value.num.w;
-			else
-				target = value.num.w;
-			dist = target - (cur_address + 1);
-			emitbyte(dist & 0xff);
+			emitbyte(reloff(&value) & 0xff);
 		} else {
-			emitbyte(isr->opcode + ((cond - T_NZ) << 3));
-			emit_exp(2, &value);
-		}
-	} else if (arg == T_NUM || arg == T_PLAIN) {
-		/* unconditional jp */
-		addr = cur_address;
-		add_jump(addr, value.sym, value.num.w, 0);
-
-		if (is_relaxed()) {
-			/* emit jr offset */
-			emitbyte(0x18);
-			if (value.sym)
-				target = value.sym->value + value.num.w;
+			if (cond)
+				emitbyte(isr->opcode + ((cond - T_NZ) << 3));
 			else
-				target = value.num.w;
-			dist = target - (cur_address + 1);
-			emitbyte(dist & 0xff);
-		} else {
-			emitbyte(isr->opcode + 1);
+				emitbyte(isr->opcode + 1);
 			emit_exp(2, &value);
 		}
 	} else if (arg == T_HL_I) {
-		emitbyte(isr->arg);
-	} else if (arg == T_IX_I) {
-		emitbyte(0xDD);
-		emitbyte(isr->arg);
-	} else if (arg == T_IY_I) {
-		emitbyte(0xFD);
-		emitbyte(isr->arg);
+		emitbyte(0xE9);
+	} else if (arg == T_IX_I || arg == T_IY_I) {
+		emitbyte(arg == T_IX_I ? 0xDD : 0xFD);
+		emitbyte(0xE9);
 	} else
 		return 1;
 	return 0;
@@ -769,12 +697,12 @@ struct instruct *isr;
 {
 	unsigned char arg, reg;
 	struct expval value;
-	int target, dist;
+	int dist;
 
 	arg = operand(&value);
 
 	reg = 0;
-	if (isr->arg) {
+	if (isr->opcode == 0x18) {
 		if (arg == T_C) arg = T_CR;  /* 'c' means carry, not register C */
 		if (arg >= T_NZ && arg <= T_CR) {
 			/* conditional jr: base opcode 0x20 + (cond * 8) */
@@ -790,11 +718,7 @@ struct instruct *isr;
 
 	emitbyte(isr->opcode + reg);
 	/* compute PC-relative offset: target - (PC after 2-byte jr) */
-	if (value.sym)
-		target = value.sym->value + value.num.w;
-	else
-		target = value.num.w;
-	dist = target - (cur_address + 1);
+	dist = reloff(&value);
 	if (pass == 1 && (dist < -128 || dist > 127))
 		gripe("relative jump out of range");
 	emitbyte(dist & 0xff);
@@ -810,9 +734,9 @@ struct instruct *isr;
 	struct expval value;
 
 	arg = operand(&value);
+	op = 0xCD;
 
-	if (arg == T_C) arg = T_CR;  /* 'c' means carry, not register C */
-	if (arg == 1) arg = T_CR;
+	if (arg == T_C || arg == 1) arg = T_CR;  /* 'c' means carry, not register C */
 	if (arg >= T_NZ && arg <= T_M) {
 		op = isr->opcode + ((arg - T_NZ) << 3);
 		need(',');
@@ -844,22 +768,19 @@ struct instruct *isr;
 				gripe2("call ABI mismatch: ",
 				    value.sym->name);
 			if (callbits > 0)
-				op = isr->arg;	/* ordinary call */
+				op = 0xCD;	/* ordinary call */
 		}
-		emitbyte(op);
-		emit_exp(2, &value);
 	} else if (arg == T_PLAIN) {
 		/* a local callee still has to be the ordinary convention */
 		if (pass && value.sym && value.sym->index == 0xffff &&
 		    (value.sym->abi & 3) != 0)
 			gripe2("call ABI mismatch: ", value.sym->name);
-		emitbyte(isr->arg);
-		emit_exp(2, &value);
 	} else
 		return 1;
+	emitbyte(op);
+	emit_exp(2, &value);
 	return 0;
 }
-
 static char
 do_rst(isr)
 struct instruct *isr;
@@ -961,7 +882,7 @@ struct instruct *isr;
 	if (reg == T_AF) {
 		if (arg == T_AF) {
 			need('\'');
-			emitbyte(isr->arg);
+			emitbyte(0x08);
 		} else
 			return 1;
 	}
@@ -972,18 +893,10 @@ struct instruct *isr;
 			return 1;
 	}
 	else if (reg == T_SP_I) {
-		switch (arg) {
-		case T_HL:
-			break;
-		case T_IX:
-			emitbyte(0xDD);
-			break;
-		case T_IY:
-			emitbyte(0xFD);
-			break;
-		default:
+		if (arg == T_IX || arg == T_IY)
+			emitbyte(arg == T_IX ? 0xDD : 0xFD);
+		else if (arg != T_HL)
 			return 1;
-		}
 		emitbyte(isr->opcode);
 	}
 	return 0;
@@ -1002,19 +915,12 @@ struct instruct *isr;
 		return 1;
 
 	emitbyte(0xED);
-	switch (value.num.w) {
-	case 0:
-	case 1:
-		emitbyte(isr->opcode + (value.num.b << 4));
-		break;
-
-	case 2:
-		emitbyte(isr->arg);
-		break;
-
-	default:
+	if (value.num.w > 2)
 		return 1;
-	}
+	if (value.num.w == 2)
+		emitbyte(0x5E);
+	else
+		emitbyte(isr->opcode + (value.num.b << 4));
 	return 0;
 }
 
@@ -1045,24 +951,11 @@ struct instruct *isr;
 		if (reg != T_A)
 			return 1;
 
-		switch (arg) {
-		case T_BC_I:
-			emitbyte(0x02);
-			break;
-
-		case T_DE_I:
-			emitbyte(0x12);
-			break;
-
-		case T_I:
+		if (arg == T_BC_I || arg == T_DE_I)
+			emitbyte(arg == T_BC_I ? 0x02 : 0x12);
+		else if (arg == T_I || arg == T_R) {
 			emitbyte(0xED);
-			emitbyte(0x47);
-			break;
-
-		case T_R:
-			emitbyte(0xED);
-			emitbyte(0x4F);
-			break;
+			emitbyte(arg == T_I ? 0x47 : 0x4F);
 		}
 	} else
 		return 1;
@@ -1095,6 +988,18 @@ static char (*isr_handlers[])(struct instruct *) = {
  * in = pointer to string
  * returns 0 if an instruction is not matched, 1 if it is
  */
+static char
+matchn(a, b, n)
+char *a;
+char *b;
+int n;
+{
+	while (n--)
+		if (*a++ != *b++)
+			return 0;
+	return *a == 0;
+}
+
 char
 asm_instr(in)
 char *in;
@@ -1118,10 +1023,10 @@ char *in;
 	 * match makes first is the one made here, without the call.
 	 */
 	for (isr = isr_table; isr->type != IEND; isr++) {
-		if (*in != *isr->mnem)
+		if (*in != isr->m0)
 			continue;
-		if (match(in, isr->mnem)) {
-			if ((*isr_handlers[isr->type])(isr))
+		if (matchn(in, &isr->m0, isr->type >> 5)) {
+			if ((*isr_handlers[isr->type & 31])(isr))
 				gripe("invalid operand");
 			return 1;
 		}

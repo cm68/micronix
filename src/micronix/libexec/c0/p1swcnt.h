@@ -19,7 +19,5 @@ struct local;
 
 void resetSwitch(void);             /* reset for new function */
 void pushSwitch(void);              /* enter switch statement */
-void popSwitch(void);               /* exit switch statement */
-void resetSpanCnts(void);
 
 #endif

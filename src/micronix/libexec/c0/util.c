@@ -3,14 +3,14 @@
  * these are mostly prime candidates for assembly code
  */
 
-#include <stdarg.h>
-#include <string.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <unistd.h>
-#include "libutil.h"
-#include <fcntl.h>
+#include "p1sys.h"
 #include <errno.h>
+#ifdef DEBUG
+#include <stdarg.h>
+#include <stdio.h>
+#endif
+#include "libutil.h"
+#include "p1lex.h"
 
 extern int errno;
 
@@ -56,12 +56,26 @@ int fdprintf(unsigned char fd, char *fmt, ...);
  * _f.n without either being wrong.
  */
 char *
+fmtName(char *buf, unsigned short id)
+{
+	return fmtstr(buf, "_%s", nameOf(id));
+}
+
+char *
 staticName(char *buf, unsigned short id, unsigned short fid,
     unsigned char sid)
 {
 	if (!fid)
-		return fmtstr(buf, "_%s", nameOf(id));
-	return fmtstr(fmtstr(buf, "_%s", nameOf(fid)), ".%d", sid - 1);
+		return fmtName(buf, id);
+	return fmtstr(fmtName(buf, fid), ".%d", sid - 1);
+}
+
+void
+strLabel(char *buf)
+{
+	extern unsigned short globalStrCtr;
+
+	fmtstr(buf, "str%d", globalStrCtr++);
 }
 
 #ifdef __GNUC__
@@ -220,7 +234,7 @@ outfailed(void)
 	exit(1);
 }
 
-static void
+void
 outbytes(int fd, char *p, int n)
 {
 	if (write(fd, p, n) != n)
@@ -243,37 +257,13 @@ void emit2(unsigned short w)
 	outbytes(astFd, (char *)buf, 2);
 }
 
-/*
- * A long goes into the AST laid out the way the machine lays one down
- * - high word first, each word little-endian within itself - so the
- * Z80 build stores it and pass2 loads it and neither shifts anything.
- * See QLONG.md and NUXI; read4 on the other side is this backwards.
- */
-void emit4(unsigned long l)
+void emitS(char *s)
 {
-	unsigned char buf[4];
+	unsigned char len = strlen(s);
 
-#ifdef CCC
-	*(unsigned long *)buf = l;
-#else
-	buf[0] = (l >> 16) & 0xff;
-	buf[1] = (l >> 24) & 0xff;
-	buf[2] = l & 0xff;
-	buf[3] = (l >> 8) & 0xff;
-#endif
-	outbytes(astFd, (char *)buf, 4);
-}
-
-void emitN(char *s, unsigned char len)
-{
 	emit1(len);
 	if (len > 0)
 		outbytes(astFd, s, len);
-}
-
-void emitS(char *s)
-{
-	emitN(s, strlen(s));
 }
 
 /*
@@ -317,29 +307,12 @@ extern char *galloc(unsigned int size);	/* error.c: calloc, fatal on OOM */
  * allocation that does not fit.  A lookup walks the chain - there are
  * a few blocks, and the walk is once per emitted static.
  */
-static struct iblock *
-itblock(unsigned short need)
-{
-    struct iblock *b;
-
-    b = (struct iblock *)galloc(sizeof(struct iblock) + 4 * ITMAX0 +
-        (need > ITBUF0 ? need : ITBUF0));
-    b->next = 0;
-    b->max = ITMAX0;
-    b->bufsz = (need > ITBUF0 ? need : ITBUF0);
-    if (ittail)
-        ittail->next = b;
-    else
-        ithead = b;
-    ittail = b;
-    return b;
-}
-
 unsigned short
 intern(char *name)
 {
     struct iblock *b;
-    unsigned short i, len;
+    unsigned short len;
+    unsigned char i;
 
     for (b = ithead; b; b = b->next)
         for (i = 0; i < b->n; i++)
@@ -347,8 +320,18 @@ intern(char *name)
                 return ITIDS(b)[i];
     len = strlen(name) + 1;
     b = ittail;
-    if (!b || b->n >= b->max || b->used + len > b->bufsz)
-        b = itblock(len);
+    if (!b || b->n >= b->max || b->used + len > b->bufsz) {
+        b = (struct iblock *)galloc(sizeof(struct iblock) + 4 * ITMAX0 +
+            (len > ITBUF0 ? len : ITBUF0));
+        b->next = 0;
+        b->max = ITMAX0;
+        b->bufsz = (len > ITBUF0 ? len : ITBUF0);
+        if (ittail)
+            ittail->next = b;
+        else
+            ithead = b;
+        ittail = b;
+    }
     ITOFFS(b)[b->n] = b->used;
     strcpy(ITBYTES(b) + b->used, name);
     b->used += len;
@@ -371,7 +354,9 @@ namWrite(char *o1)
 	static char nf[128];
 	unsigned char two[2];
 	struct iblock *b;
-	int n, fd, i;
+	char fd;
+	int n;
+	unsigned char i;
 
 	if (!nicnt)
 		return;
@@ -390,13 +375,6 @@ namWrite(char *o1)
 			outbytes(fd, ITBYTES(b) + ITOFFS(b)[i],
 			    strlen(ITBYTES(b) + ITOFFS(b)[i]) + 1);
 	close(fd);
-}
-
-/* raw bytes, no length prefix - caller emits the count */
-void emitRaw(char *s, unsigned short len)
-{
-	if (len > 0)
-		outbytes(astFd, s, len);
 }
 
 /*
@@ -435,28 +413,11 @@ void asmLine(char *s)
 	outbytes(asmFd, "\n", 1);
 }
 
-void asmLabel(char *name)
-{
-	asmStr(name);
-	asmLine(":");
-}
-
 void asmDb(int val)
 {
 	char buf[16];
 	fmtstr(buf, "\t.db %d", val & 0xff);
 	asmLine(buf);
-}
-
-/*
- * Check if a character is printable ASCII for string literals.
- * Excludes the double quote that ends an asz string and the
- * backslash that starts an escape inside one.
- */
-int
-isPrintable(unsigned char c)
-{
-	return c >= 0x20 && c <= 0x7e && c != '"' && c != '\\';
 }
 
 char asciibuf[64];
@@ -466,34 +427,40 @@ char asciibuf[64];
  * Format: .db "text", 0x##, "more text", 0x0
  * asz takes strings in double quotes; single quotes are char literals.
  */
-void asmDbStr(unsigned char *data, int len)
+void emitStrData(char *label, char *str)
 {
+	unsigned char *data;
 	char *p;
-	int i, start, runlen;
-	unsigned char c;
-	int needcomma;
+	int i, len;
+	unsigned char start, runlen, c, needcomma;
 
+	setSeg(SEG_TEXT);
+	asmStr(label);
+	asmLine(":");
+	data = (unsigned char *)str + 1;
+	len = (unsigned char)str[0];
 	asmStr("\t.db ");
 	needcomma = 0;
 
 	i = 0;
 	while (i <= len) {  /* <= to include null terminator */
 		c = (i < len) ? data[i] : 0;
+		if (needcomma)
+			asmStr(", ");
+		needcomma = 1;
 
 		/* Check for printable run */
-		if (isPrintable(c)) {
+		if (c >= 0x20 && c <= 0x7e && c != '"' && c != '\\') {
 			start = i;
 			runlen = 0;
 			while (i <= len && runlen < 60) {
 				c = (i < len) ? data[i] : 0;
-				if (!isPrintable(c))
+				if (!(c >= 0x20 && c <= 0x7e && c != '"' && c != '\\'))
 					break;
 				runlen++;
 				i++;
 			}
 			/* Emit the printable run as "string" */
-			if (needcomma)
-				asmStr(", ");
 			asmStr("\"");
 			p = asciibuf;
 			while (start < i) {
@@ -502,16 +469,12 @@ void asmDbStr(unsigned char *data, int len)
 			*p = 0;
 			asmStr(asciibuf);
 			asmStr("\"");
-			needcomma = 1;
 		} else {
 			/* Emit non-printable as hex */
-			if (needcomma)
-				asmStr(", ");
 			fmtstr(asciibuf, "0x%c%c",
 			    "0123456789abcdef"[(c >> 4) & 0xf],
 			    "0123456789abcdef"[c & 0xf]);
 			asmStr(asciibuf);
-			needcomma = 1;
 			i++;
 		}
 	}
@@ -534,13 +497,6 @@ void asmDwSym(char *name)
 {
 	asmStr("\t.dw ");
 	asmLine(name);
-}
-
-void asmDs(int size)
-{
-	char buf[16];
-	fmtstr(buf, "\t.ds %d", size);
-	asmLine(buf);
 }
 
 /* Segment tracking - emit .text/.data/.bss only when segment changes */

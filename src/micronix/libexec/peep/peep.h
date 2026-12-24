@@ -128,11 +128,70 @@ extern int applyrules(void);
 extern void report(void);
 
 /* pool.c */
-#include <stdio.h>
-extern void poolscan(FILE *f);
+extern void poolscan(void);
 extern int poolskip(char *line);
-extern int pooldata(char *line);
+extern int isdata(char *line);
 extern void poolmap(char *line, char *out, int outsz);
 extern long poolmerged;
+
+/* raw input/output, peep.c */
+extern int infd, outfd;
+extern long intell(void);
+extern void inseek(long pos);
+extern char *ingets(char *buf, int size);
+extern void errout(char *s);
+extern char *fmtstr(char *buf, char *fmt, ...);
+extern char *fmtlong(char *buf, long v);
+
+
+/* shared strings defined in peep.c */
+extern char pstr0[];
+extern char pstr1[];
+extern char pstr2[];
+extern char pstr3[];
+extern char pstr4[];
+extern char pstr5[];
+extern char pstr6[];
+extern char pstr7[];
+extern char pstr8[];
+extern char pstr9[];
+extern char pstr10[];
+extern char pstr11[];
+extern char pstr12[];
+extern char pstr13[];
+extern char pstr14[];
+extern char pstr15[];
+extern char pstr16[];
+extern char pstr17[];
+extern char pstr18[];
+extern char pstr19[];
+extern char pstr20[];
+extern char pstr21[];
+extern char pstr22[];
+extern char pstr23[];
+extern char pstr24[];
+extern char pstr25[];
+extern char pstr26[];
+extern char pstr27[];
+extern char pstr28[];
+extern char pstr29[];
+extern char pstr30[];
+extern char pstr31[];
+extern char pstr32[];
+extern char pstr33[];
+extern char pstr34[];
+extern char pstr35[];
+extern char pstr36[];
+extern char pstr37[];
+extern char pstr38[];
+extern char pstr39[];
+extern char pstr40[];
+extern char pstr41[];
+extern char pstr42[];
+extern char pstr43[];
+extern char pstr44[];
+extern char pstr45[];
+extern char pstr46[];
+extern char pstr47[];
 
 /* vim: set tabstop=4 shiftwidth=4 noexpandtab: */

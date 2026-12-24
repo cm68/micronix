@@ -7,9 +7,9 @@
  * wholesale once sizeof lives there, and then this file simply
  * goes away.
  */
-#include <stdlib.h>
-#include <string.h>
+#include "p1null.h"
 #include "p1core.h"
+#include "lexeme.h"
 #include "p1expr.h"
 #include "p1type.h"
 #include "p1name.h"
@@ -23,19 +23,21 @@ extern void freeNode(struct expr *e);
  * the unary and binary folds both need; keeping one copy here is what
  * stops them drifting apart.
  */
-static void
+void
 wrapconst(struct expr *n)
 {
-    if (!n->type || (n->type->flags & (TF_POINTER | TF_ARRAY | TF_FUNC)))
+    if (!n->type || isaddr(n->type))
         return;
     if (n->type->size == 1) {
-        n->v &= 0xff;
-        if (!(n->type->flags & TF_UNSIGNED) && (n->v & 0x80))
-            n->v |= 0xffffff00L;
+        if (n->type->flags & TF_UNSIGNED)
+            n->v &= 0xff;
+        else
+            n->v = (long)(char)n->v;
     } else if (n->type->size == 2) {
-        n->v &= 0xffff;
-        if (!(n->type->flags & TF_UNSIGNED) && (n->v & 0x8000L))
-            n->v |= 0xffff0000L;
+        if (n->type->flags & TF_UNSIGNED)
+            n->v &= 0xffff;
+        else
+            n->v = (long)(short)n->v;
     }
 }
 
@@ -45,6 +47,15 @@ wrapconst(struct expr *n)
  * subtree.  Every fold path does the same bookkeeping, so it lives
  * here once.
  */
+static void
+dropnode(struct expr *e)
+{
+    e->left = NULL;
+    e->next = NULL;
+    e->right = NULL;
+    freeNode(e);
+}
+
 static struct expr *
 foldconst(struct expr *e, struct expr *left, unsigned long v,
     struct type *type)
@@ -58,11 +69,188 @@ foldconst(struct expr *e, struct expr *left, unsigned long v,
     left->left = NULL;
     left->right = NULL;
     FreeExpr(e->right);
-    e->left = NULL;
-    e->next = NULL;
-    e->right = NULL;
-    freeNode(e);
+    dropnode(e);
     return left;
+}
+
+static char
+relfold(unsigned char op, long a, long b)
+{
+    switch (op) {
+    case EQ: return a == b;
+    case NEQ: return a != b;
+    case LT: return a < b;
+    case GT: return a > b;
+    case LE: return a <= b;
+    default: return a >= b;
+    }
+}
+
+static struct expr *
+foldArith(struct expr *e)
+{
+    unsigned long lv, rv;
+    unsigned char rel = 0;
+    unsigned char lsz, rsz, luns, runs, cuns;
+    long sl, sr;
+    unsigned char op;
+    struct expr *left, *right;
+
+    left = e->left;
+    right = e->right;
+    op = e->op;
+    lv = left->v;
+    rv = right->v;
+
+    /*
+     * A relation between constants is folded here even when an
+     * operand is long.  The narrow path below cannot see the high
+     * half, and pass2 has no rule for comparing two constant longs:
+     * a static initialiser "65535L == 65535" was emitted as zero.
+     * The operand values already carry their own width - a signed
+     * char or short was sign-extended when it was folded - so a
+     * 32-bit compare of the two bit patterns is the promoted
+     * comparison.  The result is int, as a relation always is.
+     */
+    if (op >= EQ && op <= GT) {
+        unsigned char lu, ru, u;
+
+        lu = left->type && left->type->size > 2 && !isaddr(left->type);
+        ru = right->type && right->type->size > 2 && !isaddr(right->type);
+        if (lu || ru) {
+            char c;
+
+            u = (lu && (left->type->flags & TF_UNSIGNED)) ||
+                (ru && (right->type->flags & TF_UNSIGNED));
+            if (u)
+                c = lv < rv ? -1 : (lv != rv);
+            else
+                c = (long)lv < (long)rv ? -1 : (lv != rv);
+            lv = relfold(op, c, 0);
+            return foldconst(e, left, lv, inttype);
+        }
+    }
+
+    /*
+     * The narrow path cannot see the high half.  Leave any other
+     * long operand or result to the pass0 folder, which folds it in
+     * 32 bits, or to pass2, which places the constant directly.
+     * Folding it here with truncated operands is how "1L+2L == 3L"
+     * came out false before relations were folded above.  The result
+     * type matters too, so the test is on the operands as well as
+     * the result.
+     */
+    if ((left->type && left->type->size > 2) ||
+        (right->type && right->type->size > 2) ||
+        (e->type && e->type->size > 2))
+        return e;
+
+    /*
+     * Integer promotions and the usual arithmetic conversions, as far
+     * as this machine's types go.  A char promotes to int; an
+     * unsigned short promotes to unsigned int because int cannot hold
+     * it; long is wider than both.  Treating an unsigned char as
+     * unsigned is how "(unsigned char)255 > (char)-1" came out false;
+     * treating an unsigned short as signed is how the reverse case
+     * did.
+     */
+    lsz = (left->type && left->type->size > 1) ? left->type->size : 2;
+    rsz = (right->type && right->type->size > 1) ? right->type->size : 2;
+    luns = left->type && left->type->size > 1 &&
+        (left->type->flags & TF_UNSIGNED);
+    runs = right->type && right->type->size > 1 &&
+        (right->type->flags & TF_UNSIGNED);
+    if (lsz == rsz)
+        cuns = luns || runs;
+    else if (lsz > rsz)
+        cuns = luns;
+    else
+        cuns = runs;
+
+    if (op == DIV || op == MOD || (op >= EQ && op <= GT)) {
+        if (cuns) {
+            sl = (long)(lv & 0xffff);
+            sr = (long)(rv & 0xffff);
+        } else {
+            sl = (short)lv;
+            sr = (short)rv;
+        }
+    }
+
+    switch (op) {
+    case PLUS:   lv += rv; break;
+    case MINUS:  lv -= rv; break;
+    case STAR:   lv *= rv; break;
+    case DIV:
+    case MOD:
+        /*
+         * The two operands fit a signed long after promotion: an
+         * unsigned 16-bit value is 0..65535, and a signed one is
+         * -32768..32767.  Both orders are the same as signed long
+         * order in that range, so one division does for both.
+         */
+        if (sr == 0)
+            return e;
+        if (op == DIV)
+            lv = (unsigned long)(sl / sr);
+        else
+            lv = (unsigned long)(sl % sr);
+        break;
+    case LSHIFT: lv <<= rv; break;
+    case RSHIFT:
+        if (luns) {
+            lv &= 0xffff;
+            lv >>= rv;
+        } else {
+            sl = (short)lv;
+            lv = (unsigned long)(sl >> rv);
+        }
+        break;
+    case AND:    lv &= rv; break;
+    case OR:     lv |= rv; break;
+    case XOR:    lv ^= rv; break;
+    /*
+     * Relations fold too, and have to: a comparison of two constants
+     * reaches pass2 as a comparison of two constants, which matches no
+     * rule and emits nothing.  The result is an int, not the type of
+     * what was compared, so the type is fixed up below.
+     */
+    case EQ:
+    case NEQ:
+    case LT:
+    case GT:
+    case LE:
+    case GE:
+        /*
+         * As with division: after promotion both operands fit a
+         * signed long, and the signed order matches the unsigned
+         * 16-bit order because the unsigned values are non-negative.
+         */
+        lv = relfold(op, sl, sr);
+        rel = 1;
+        break;
+    /*
+     * && and || of two constants.  Folding them is worth a branch and
+     * two labels, but the reason they are here is that pass2 could not
+     * do anything with them: an operand that is still a NUMBER sets no
+     * flags, so the short-circuit branched on whatever the previous
+     * instruction left.  Like the relations, the answer is an int
+     * whatever was tested.
+     */
+    case LAND:   lv = (left->v != 0 && right->v != 0); rel = 1; break;
+    case LOR:    lv = (left->v != 0 || right->v != 0); rel = 1; break;
+    default:
+        return e;
+    }
+
+    /*
+     * Folding runs in the host's arithmetic, which is wider than the
+     * target's: without the wrap, 3115*31 kept bits sixteen and up
+     * that no Z80 int ever holds, and a later cast or comparison read
+     * them as real.  It is also what makes a host-built c0 and a
+     * self-hosted one fold identically.
+     */
+    return foldconst(e, left, lv, rel ? inttype : e->type);
 }
 
 /*
@@ -72,10 +260,7 @@ foldconst(struct expr *e, struct expr *left, unsigned long v,
 struct expr *
 foldNode(struct expr *e)
 {
-    unsigned long lv, rv;
-    int rel = 0;
-    int lsz, rsz, luns, runs, cuns;
-    long sl, sr;
+    unsigned long rv;
     unsigned char op;
     struct expr *left, *right, *result;
 
@@ -112,7 +297,7 @@ foldNode(struct expr *e)
         (e->type->size <= 2 ||
          (e->type->size == 4 && (e->op == NEG || e->op == NOT ||
                                   e->op == WIDEN || e->op == SEXT))) &&
-        !(e->type->flags & (TF_POINTER | TF_ARRAY | TF_FUNC))) {
+        !isaddr(e->type)) {
         unsigned long uv;
 
         left = e->left;
@@ -120,17 +305,7 @@ foldNode(struct expr *e)
         if (e->op == NEG) uv = -uv;
         else if (e->op == NOT) uv = ~uv;
         else if (e->op == BANG) uv = !uv;
-        left->type = e->type;
-        left->v = uv;
-        wrapconst(left);
-        left->flags = E_CONST | (e->flags & E_FUNARG);
-        left->next = e->next;
-        left->left = NULL;
-        left->right = NULL;
-        e->left = NULL;
-        e->next = NULL;
-        freeNode(e);
-        return left;
+        return foldconst(e, left, uv, e->type);
     }
 
     if (!e->left || !e->right)
@@ -233,12 +408,10 @@ foldNode(struct expr *e)
         right->left = right->right = NULL;
         result->next = e->next;
         result->flags |= (e->flags & E_FUNARG);
-        e->left = e->right = NULL;
-        e->next = NULL;
         FreeExpr(left);
         FreeExpr(dead);
         freeNode(right);
-        freeNode(e);
+        dropnode(e);
         return result;
     }
 
@@ -285,11 +458,8 @@ foldNode(struct expr *e)
              */
             result->next = e->next;
             result->flags |= (e->flags & E_FUNARG);
-            e->left = NULL;
-            e->next = NULL;
             FreeExpr(right);
-            e->right = NULL;
-            freeNode(e);
+            dropnode(e);
             return result;
         }
     }
@@ -322,194 +492,16 @@ foldNode(struct expr *e)
      * an int whatever was tested.  Dropping the right subtree is the
      * semantics, not an optimisation - nothing in it may run.
      */
-    if ((op == LAND || op == LOR) && (left->flags & E_CONST) &&
+    if (op >= LAND && op <= LOR && (left->flags & E_CONST) &&
         (op == LAND ? left->v == 0 : left->v != 0)) {
-        left->op = CONST;
-        left->v = (op == LOR);
-        left->type = inttype;
-        left->flags = E_CONST | (e->flags & E_FUNARG);
-        left->next = e->next;
-        left->left = NULL;
-        left->right = NULL;
-        FreeExpr(right);
-        e->left = NULL;
-        e->next = NULL;
-        e->right = NULL;
-        freeNode(e);
-        return left;
+        return foldconst(e, left, (op == LOR), inttype);
     }
 
     /* Both operands must be constants for full folding */
     if (!(left->flags & E_CONST) || !(right->flags & E_CONST))
         return e;
 
-    lv = left->v;
-    rv = right->v;
-
-    /*
-     * A relation between constants is folded here even when an
-     * operand is long.  The narrow path below cannot see the high
-     * half, and pass2 has no rule for comparing two constant longs:
-     * a static initialiser "65535L == 65535" was emitted as zero.
-     * The operand values already carry their own width - a signed
-     * char or short was sign-extended when it was folded - so a
-     * 32-bit compare of the two bit patterns is the promoted
-     * comparison.  The result is int, as a relation always is.
-     */
-    if ((op == EQ || op == NEQ || op == LT || op == GT || op == LE ||
-         op == GE) &&
-        ((left->type && left->type->size > 2 &&
-          !(left->type->flags & (TF_POINTER | TF_ARRAY | TF_FUNC))) ||
-         (right->type && right->type->size > 2 &&
-          !(right->type->flags & (TF_POINTER | TF_ARRAY | TF_FUNC))))) {
-        int c, u;
-
-        u = (left->type && left->type->size > 2 &&
-             (left->type->flags & TF_UNSIGNED)) ||
-            (right->type && right->type->size > 2 &&
-             (right->type->flags & TF_UNSIGNED));
-        if (u)
-            c = lv < rv ? -1 : (lv != rv);
-        else
-            c = (long)lv < (long)rv ? -1 : (lv != rv);
-        if (op == EQ) lv = (c == 0);
-        else if (op == NEQ) lv = (c != 0);
-        else if (op == LT) lv = (c < 0);
-        else if (op == GT) lv = (c > 0);
-        else if (op == LE) lv = (c <= 0);
-        else lv = (c >= 0);
-        return foldconst(e, left, lv, inttype);
-    }
-
-    /*
-     * The narrow path cannot see the high half.  Leave any other
-     * long operand or result to the pass0 folder, which folds it in
-     * 32 bits, or to pass2, which places the constant directly.
-     * Folding it here with truncated operands is how "1L+2L == 3L"
-     * came out false before relations were folded above.  The result
-     * type matters too, so the test is on the operands as well as
-     * the result.
-     */
-    if ((left->type && left->type->size > 2) ||
-        (right->type && right->type->size > 2) ||
-        (e->type && e->type->size > 2))
-        return e;
-
-    /*
-     * Integer promotions and the usual arithmetic conversions, as far
-     * as this machine's types go.  A char promotes to int; an
-     * unsigned short promotes to unsigned int because int cannot hold
-     * it; long is wider than both.  Treating an unsigned char as
-     * unsigned is how "(unsigned char)255 > (char)-1" came out false;
-     * treating an unsigned short as signed is how the reverse case
-     * did.
-     */
-    lsz = (left->type && left->type->size > 1) ? left->type->size : 2;
-    rsz = (right->type && right->type->size > 1) ? right->type->size : 2;
-    luns = left->type && left->type->size > 1 &&
-        (left->type->flags & TF_UNSIGNED);
-    runs = right->type && right->type->size > 1 &&
-        (right->type->flags & TF_UNSIGNED);
-    if (lsz == rsz)
-        cuns = luns || runs;
-    else if (lsz > rsz)
-        cuns = luns;
-    else
-        cuns = runs;
-
-    switch (op) {
-    case PLUS:   lv += rv; break;
-    case MINUS:  lv -= rv; break;
-    case STAR:   lv *= rv; break;
-    case DIV:
-    case MOD:
-        /*
-         * The two operands fit a signed long after promotion: an
-         * unsigned 16-bit value is 0..65535, and a signed one is
-         * -32768..32767.  Both orders are the same as signed long
-         * order in that range, so one division does for both.
-         */
-        if (cuns) {
-            sl = (long)(lv & 0xffff);
-            sr = (long)(rv & 0xffff);
-        } else {
-            sl = (short)lv;
-            sr = (short)rv;
-        }
-        if (sr == 0)
-            return e;
-        if (op == DIV)
-            lv = (unsigned long)(sl / sr);
-        else
-            lv = (unsigned long)(sl % sr);
-        break;
-    case LSHIFT: lv <<= rv; break;
-    case RSHIFT:
-        if (luns) {
-            lv &= 0xffff;
-            lv >>= rv;
-        } else {
-            sl = (short)lv;
-            lv = (unsigned long)(sl >> rv);
-        }
-        break;
-    case AND:    lv &= rv; break;
-    case OR:     lv |= rv; break;
-    case XOR:    lv ^= rv; break;
-    /*
-     * Relations fold too, and have to: a comparison of two constants
-     * reaches pass2 as a comparison of two constants, which matches no
-     * rule and emits nothing.  The result is an int, not the type of
-     * what was compared, so the type is fixed up below.
-     */
-    case EQ:
-    case NEQ:
-    case LT:
-    case GT:
-    case LE:
-    case GE:
-        /*
-         * As with division: after promotion both operands fit a
-         * signed long, and the signed order matches the unsigned
-         * 16-bit order because the unsigned values are non-negative.
-         */
-        if (cuns) {
-            sl = (long)(lv & 0xffff);
-            sr = (long)(rv & 0xffff);
-        } else {
-            sl = (short)lv;
-            sr = (short)rv;
-        }
-        if (op == EQ) lv = (sl == sr);
-        else if (op == NEQ) lv = (sl != sr);
-        else if (op == LT) lv = (sl < sr);
-        else if (op == GT) lv = (sl > sr);
-        else if (op == LE) lv = (sl <= sr);
-        else lv = (sl >= sr);
-        rel = 1;
-        break;
-    /*
-     * && and || of two constants.  Folding them is worth a branch and
-     * two labels, but the reason they are here is that pass2 could not
-     * do anything with them: an operand that is still a NUMBER sets no
-     * flags, so the short-circuit branched on whatever the previous
-     * instruction left.  Like the relations, the answer is an int
-     * whatever was tested.
-     */
-    case LAND:   lv = (left->v != 0 && right->v != 0); rel = 1; break;
-    case LOR:    lv = (left->v != 0 || right->v != 0); rel = 1; break;
-    default:
-        return e;
-    }
-
-    /*
-     * Folding runs in the host's arithmetic, which is wider than the
-     * target's: without the wrap, 3115*31 kept bits sixteen and up
-     * that no Z80 int ever holds, and a later cast or comparison read
-     * them as real.  It is also what makes a host-built c0 and a
-     * self-hosted one fold identically.
-     */
-    return foldconst(e, left, lv, rel ? inttype : e->type);
+    return foldArith(e);
 }
 
 /*

@@ -116,11 +116,12 @@
  */
 #define TF_TYPE     0x01    /* type keyword (INT, CHAR, etc) */
 #define TF_COND     0x02    /* conditional control (IF, WHILE, FOR, SWITCH) */
-#define TF_DO       0x04    /* DO keyword */
-#define TF_ELSE     0x08    /* ELSE keyword */
-#define TF_TERM     0x10    /* statement terminator (SEMI, END) */
-#define TF_OPEN     0x20    /* opening delimiter (LPAR, LBRACK, BEGIN) */
-#define TF_CLOSE    0x40    /* closing delimiter (RPAR, RBRACK, END) */
+#define TF_DO       0x04    /* DO or ELSE keyword */
+#define TF_CFOLD    0x08    /* starts a constant-foldable primary */
+#define TF_LINE     0x10    /* line-tracking token (LINENO, NEWLINE) */
+#define TF_AGG      0x20    /* struct/union keyword */
+#define TF_LABELPOS 0x40    /* a label may follow this token */
+#define TF_NUM      0x80    /* NUMBER or INUMBER */
 
 extern unsigned char token_props[];
 

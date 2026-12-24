@@ -13,13 +13,15 @@
  * in the tree that would not fit a 62K TPA.
  */
 #include "p1core.h"
+#include "lexeme.h"
+#include "error.h"
 #include "p1expr.h"
 #include "p1type.h"
-#include "p1name.h"
+#include "p1namedef.h"
 #include "p1stmt.h"
+#include "p1pblk.h"
 #include "p1lex.h"
 #include "p1swcnt.h"
-#include "p1pblk.h"
 #include "p1parse.h"
 
 /*
@@ -31,6 +33,18 @@
  * is the lifetime analysis.
  */
 
+static struct expr *
+parseCond(void)
+{
+    struct expr *e1;
+
+    gettoken();
+    expect(LPAR, ER_S_NP);
+    e1 = parseExpr(PRI_ALL);
+    expect(RPAR, ER_S_NP);
+    return e1;
+}
+
 /* if <condition> <statement> [else ...], cur on the IF */
 void
 stIf2(void)
@@ -39,10 +53,7 @@ stIf2(void)
     struct expr *e1;
 
     for (;;) {
-        gettoken();
-        expect(LPAR, ER_S_NP);
-        e1 = parseExpr(PRI_ALL);
-        expect(RPAR, ER_S_NP);
+        e1 = parseCond();
         /* Emit: IF nlabels cond then has_else [else] */
         /* fold first: emitExpr folds internally and may replace the
          * root node, leaving our e1 dangling for FreeExpr */
@@ -75,24 +86,15 @@ stRet2(void)
         e1 = parseExpr(PRI_ALL);
     expect(SEMI, ER_S_SN);
     /* a struct has no value to return - return its address */
-    if (e1 && e1->type && (e1->type->flags & TF_AGGREGATE) &&
-        !(e1->type->flags & (TF_POINTER | TF_ARRAY | TF_FUNC)))
+    if (e1 && isaggr(e1->type))
         gripe(ER_E_AG);
     /*
      * A function pointer returned for a different signature is the
      * same wrong call as one assigned to the wrong variable.
      */
     if (e1 && curFunc && curFunc->type) {
-        struct type *fa, *fb;
-        int nullp;
-
-        fa = fnUnder(curFunc->type->sub);
-        fb = fnUnder(e1->type);
-        nullp = (e1->flags & E_CONST) && e1->v == 0;
-        if (fa || fb) {
-            if (!nullp && (!fa || !fb || !fnCompatible(fa, fb)))
-                gripe(ER_E_FT);
-        }
+        if (!fnCompatExpr(curFunc->type->sub, e1, 0))
+            gripe(ER_E_FT);
     }
     /* Emit: RETURN has_value [expr] */
     e1 = foldTree(e1);
@@ -120,10 +122,7 @@ stSwitch2(void)
     long cntoff;
     char bodycnt;
 
-    gettoken();
-    expect(LPAR, ER_S_NP);
-    e1 = parseExpr(PRI_ALL);
-    expect(RPAR, ER_S_NP);
+    e1 = parseCond();
     expect(BEGIN, ER_S_SB);
     pushSwitch();
     /*
@@ -161,7 +160,8 @@ stSwitch2(void)
     if (sw->count)
         astPut1(sw->lastoff, (unsigned char)(bodycnt - sw->lastbase));
     astPut1(cntoff, sw->count);
-    popSwitch();
+    if (swDepth > 0)
+        swDepth--;
     expect(END, ER_S_CC);
 }
 

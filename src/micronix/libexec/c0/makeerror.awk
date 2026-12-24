@@ -29,6 +29,9 @@ END {
 	for (i = 0; i < ci; i++)
 		printf("#define %s %d\n", codes[i], i + 1);
 	printf("#define %s %d\n", "ER_WTF", ci + 1);
-	print "typedef int error_t;"
+	print "#ifndef _ERROR_T";
+	print "typedef int error_t;";
+	print "#define _ERROR_T";
+	print "#endif";
 	print "#endif";
 }

@@ -1,11 +1,13 @@
 /*
  * AST serialization for second pass - binary format
  */
-#include <stdlib.h>
+#include "p1null.h"
 #include "p1core.h"
+#include "lexeme.h"
 #include "p1expr.h"
 #include "p1type.h"
-#include "p1name.h"
+#include "p1namedef.h"
+#include "p1stmt.h"
 #include "p1lex.h"
 #include "p1outh.h"
 
@@ -43,33 +45,28 @@ unsigned short curFuncId = 0;
 static char inLvalue;
 
 
-/*
- * Helper: emit child expression (if non-null)
- */
-void
-emitChild(struct expr *e)
+
+
+static void
+emitLvalue(struct expr *left)
 {
-	if (e)
-		emitExpr(e);
+	inLvalue = 1;
+	emitChild(left);
 }
 
-/*
- * pass2 takes the signedness of a comparison from its operands' width
- * letters, and an address arrives there as a plain sixteen bit integer
- * - a signed one, because pointers have no type of their own that far
- * down.  Two addresses either side of 0x8000 then compare backwards.
- *
- * Only the comparison needs saying: a store or a load of an address
- * does not care which way it would have been signed, and retyping
- * those would just miss the rules that already match them.  So the
- * ordered comparisons retype their own operands here, and nothing else
- * changes.  See SIGNEDPOINTER.
- */
 static void
-cmpunsigned(struct expr *e)
+emitSym(unsigned char k, unsigned short id)
 {
-	if (e && e->type && (e->type->flags & (TF_POINTER | TF_ARRAY | TF_FUNC)))
-		e->type = ushorttype;
+	emit1(SYM);
+	emit1(k);
+	emit2(id);
+}
+
+static void
+emitOT(unsigned char op, struct type *t)
+{
+	emit1(op);
+	emit1(typeSfx(t));
 }
 
 /*
@@ -94,7 +91,7 @@ emitOperand(struct expr *e, struct type *t)
 	 * the canonical pointer.
 	 */
 	if (t && e->type->size < t->size &&
-	    !(e->type->flags & (TF_POINTER | TF_ARRAY | TF_FUNC))) {
+	    !isaddr(e->type)) {
 		if (e->op == CONST) {
 			/*
 			 * A constant is the same value at any width, so it
@@ -103,8 +100,7 @@ emitOperand(struct expr *e, struct type *t)
 			 */
 			e->type = t;
 		} else {
-			emit1((e->type->flags & TF_UNSIGNED) ? WIDEN : SEXT);
-			emit1(typeSfx(t));
+			emitOT((e->type->flags & TF_UNSIGNED) ? WIDEN : SEXT, t);
 		}
 	}
 	emitExpr(e);
@@ -167,12 +163,11 @@ emitAssignRHS(unsigned char op, struct expr *e, struct type *t)
 		e = foldTree(e);
 
 	if (e && t && e->type->size > t->size &&
-	    !(e->type->flags & (TF_POINTER | TF_ARRAY | TF_FUNC))) {
+	    !isaddr(e->type)) {
 		if (e->op == CONST || (e->flags & E_CONST)) {
 			e->type = t;
 		} else {
-			emit1(NARROW);
-			emit1(typeSfx(t));
+			emitOT(NARROW, t);
 			emitExpr(e);
 			return;
 		}
@@ -180,24 +175,51 @@ emitAssignRHS(unsigned char op, struct expr *e, struct type *t)
 	emitOperand(e, t);
 }
 
-/*
- * Does evaluating this subtree do anything besides produce a value?
- *
- * Asked of an lvalue that is about to be emitted a second time, so
- * the question is whether reading it twice is the same as reading it
- * once.  Anything that steps a variable, stores, or calls out is not,
- * and the answer has to be yes for the whole subtree - the address in
- * "*p++" is a plain DEREF at the top with the step underneath it.
- */
-static int
-sideeffect(struct expr *e)
+
+static void
+emitSymRef(struct name *np, struct type *type)
 {
-	if (!e)
-		return 0;
-	if (e->op == INCR || e->op == DECR || e->op == CALL ||
-	    e->op == BFASSIGN || isAssignOp(e->op))
-		return 1;
-	return sideeffect(e->left) || sideeffect(e->right);
+	char fullname[32];
+
+	/*
+	 * Local variables: emit LOCALVAR/REGVAR directly.
+	 *
+	 * Not a static one.  It is inside a function, so its level
+	 * is above one, but it is not in the frame: its storage is
+	 * emitted with the globals under an S<n> label, which the
+	 * name path below produces.
+	 */
+	if (np->level > 1 && !(np->sclass & (SC_EXTERN | SC_STATIC))) {
+		struct local *local = findInLocals(np);
+		char reg = local ? local->reg : np->w.r.reg;
+		short off = local ? local->frm_off : np->w.r.frm_off;
+
+		if (reg) {
+			emitOT(REGVAR, type);
+			emit1(reg);
+		} else {
+			emitOT(LOCALVAR, type);
+			emit2((unsigned short)off);
+		}
+		return;
+	}
+	/* extern/global/file-static: _@id, the id already unique */
+	if ((np->sclass & SC_EXTERN) ||
+	    (np->level == 1 && !(np->sclass & SC_STATIC))) {
+		emitSym(NK_GLOBAL, np->id);
+	} else if (np->sclass & SC_STATIC) {
+		if (np->level > 1) {
+			staticName(fullname, np->id, curFuncId,
+			    np->static_id);
+			emitSym(NK_STATIC, intern(fullname));
+		} else {
+			emitSym(NK_GLOBAL, np->id);
+		}
+	} else if (np->static_id) {
+		emitSym(NK_LABEL, np->static_id - 1);
+	} else {
+		emitSym(NK_LOCAL, np->id);
+	}
 }
 
 /*
@@ -217,7 +239,7 @@ emitExpr(struct expr *e)
 	struct expr *left, *right, *ep;
 	struct type *type;
 	unsigned char op, uc;
-	char fullname[32], c, lval;
+	char cbuf[4], c, lval;
 	/*
 	 * An argument count and an initializer count fit a byte, and
 	 * emit1 writes one byte of them regardless.  An element size
@@ -254,91 +276,43 @@ emitExpr(struct expr *e)
 
 	switch (op) {
 	case CONST:
-		emit1(NUMBER);
-		emit1(typeSfx(type));
-		emit4(e->v);
+		emitOT(NUMBER, type);
+#ifdef CCC
+		*(unsigned long *)cbuf = e->v;
+		outbytes(astFd, cbuf, 4);
+#else
+		{
+			unsigned long l = e->v;
+
+			cbuf[0] = (l >> 16) & 0xff;
+			cbuf[1] = (l >> 24) & 0xff;
+			cbuf[2] = l & 0xff;
+			cbuf[3] = (l >> 8) & 0xff;
+		}
+		outbytes(astFd, cbuf, 4);
+#endif
 		break;
 
 	case SYM:
-		np = (struct name *)e->var;
-		/*
-		 * Local variables: emit LOCALVAR/REGVAR directly.
-		 *
-		 * Not a static one.  It is inside a function, so its level
-		 * is above one, but it is not in the frame: its storage is
-		 * emitted with the globals under an S<n> label, which the
-		 * name path below produces.  Coming here addressed it as a
-		 * frame slot instead, so the value did not survive the
-		 * call that set it and a static array read whatever was on
-		 * the stack - which is how pass1's own sclassBit, a static
-		 * table, made the c0 that ccc built reject every typedef.
-		 */
-		if (np->level > 1 && !(np->sclass & (SC_EXTERN | SC_STATIC))) {
-			/* Look up frm_off/reg from phase 1 captured locals */
-			struct local *local = findInLocals(np);
-			char reg = local ? localReg(local) : np->w.r.reg;
-			short off = local ? localOff(local) : np->w.r.frm_off;
-			if (reg) {
-				emit1(REGVAR);
-				emit1(typeSfx(type));
-				emit1(reg);
-			} else {
-				emit1(LOCALVAR);
-				emit1(typeSfx(type));
-				emit2((unsigned short)off);
-			}
-			break;
-		}
-		/* extern/global/file-static: _@id, the id already unique */
-		if ((np->sclass & SC_EXTERN) ||
-		    (np->level == 1 && !(np->sclass & SC_STATIC))) {
-			emit1(SYM);
-			emit1(NK_GLOBAL);
-			emit2(np->id);
-		} else if (np->sclass & SC_STATIC) {
-			/* function-scope static is _@func.N, the one
-			 * compound name: intern it.  File-scope static
-			 * is _@id, already unique. */
-			if (np->level > 1) {
-				staticName(fullname, np->id, curFuncId,
-				    np->static_id);
-				emit1(SYM);
-				emit1(NK_STATIC);
-				emit2(intern(fullname));
-			} else {
-				emit1(SYM);
-				emit1(NK_GLOBAL);
-				emit2(np->id);
-			}
-		} else if (np->static_id) {
-			emit1(SYM);
-			emit1(NK_LABEL);
-			emit2(np->static_id - 1);
-		} else {
-			emit1(SYM);
-			emit1(NK_LOCAL);
-			emit2(np->id);
-		}
+		emitSymRef((struct name *)e->var, type);
 		break;
 
 	case STRING:
 		/* String literals - reference by name (already emitted in phase 1) */
 		np = (struct name *)e->var;
-		emit1(SYM);
-		emit1(NK_STRING);
-		emit2(np->id - SYNTH);
+		emitSym(NK_STRING, np->id - SYNTH);
 		break;
 
 	case CALL:
 		/* Function call: CALL type count func arg1 arg2 ... */
-		n = 0;
+		uc = 0;
 		c = typeSfx(type);
 		/* Count arguments from the expression tree */
 		for (ep = right; ep; ep = ep->next)
-			n++;
+			uc++;
 		emit1(CALL);
 		emit1(c | ((e->flags & E_AARG) ? 0x80 : 0));
-		emit1(n);
+		emit1(uc);
 		emitChild(left);
 		for (ep = right; ep; ep = ep->next)
 			emitChild(ep);
@@ -368,36 +342,26 @@ emitExpr(struct expr *e)
 		 * DEREF and stepped the pointer instead of what it points at.
 		 * Clean code, no marker, wrong answer - and at both widths.
 		 */
-		inLvalue = 1;
-		emitChild(left);
+		emitLvalue(left);
 		emit2(n);
 		break;
 
 	case BFEXTRACT:
-		/* Bitfield extract: offset width addr */
-		np = (struct name *)e->var;
-		emit1(BFEXTRACT);
-		emit1(np ? np->w.m.bitoff : 0);
-		emit1(np ? np->w.m.width : 0);
-		emit1(np ? typeSfx(np->type) : 's');
-		emitChild(left);
-		break;
-
 	case BFASSIGN:
-		/* Bitfield assign: offset width addr value */
+		/* Bitfield: op offset width type addr [value] */
 		np = (struct name *)e->var;
-		emit1(BFASSIGN);
+		emit1(op);
 		emit1(np ? np->w.m.bitoff : 0);
 		emit1(np ? np->w.m.width : 0);
 		emit1(np ? typeSfx(np->type) : 's');
 		emitChild(left);
-		emitChild(right);
+		if (op == BFASSIGN)
+			emitChild(right);
 		break;
 
 	case QUES:
 		/* Ternary: QUES width cond then else - flatten the COLON node */
-		emit1(QUES);
-		emit1(typeSfx(type));
+		emitOT(QUES, type);
 		emitChild(left);
 		emitChild(right->left);
 		emitChild(right->right);
@@ -405,11 +369,11 @@ emitExpr(struct expr *e)
 
 	case INITLIST:
 		/* Nested initializer list - emit contents */
-		n = 0;
+		uc = 0;
 		for (ep = left; ep; ep = ep->next)
-			n++;
+			uc++;
 		emit1(BEGIN);
-		emit1(n);
+		emit1(uc);
 		for (ep = left; ep; ep = ep->next)
 			emitExpr(ep);
 		emit1(END);
@@ -500,11 +464,9 @@ emitExpr(struct expr *e)
 		 */
 		if ((left->op == INCR || left->op == DECR) &&
 		    !(left->flags & E_POSTFIX)) {
-			emit1(COMMA);
-			emit1(typeSfx(type));
+			emitOT(COMMA, type);
 			emitExpr(left);
-			emit1(DEREF);
-			emit1(typeSfx(type));
+			emitOT(DEREF, type);
 			if (!isRegvar(left->left)) {
 				emit1(DEREF);
 				emit1('s');
@@ -521,8 +483,7 @@ emitExpr(struct expr *e)
 	case NEG:
 	case NOT:
 		/* Unary operators */
-		emit1(op);
-		emit1(typeSfx(type));
+		emitOT(op, type);
 		/*
 		 * Negation and complement are done at the promoted width, so
 		 * what they are applied to has to get there too.  emitChild
@@ -549,8 +510,7 @@ emitExpr(struct expr *e)
 			struct type *w = opwidth(e);
 			cmpunsigned(left);
 			cmpunsigned(right);
-			emit1(op == GT ? LT : LE);
-			emit1(typeSfx(type));
+			emitOT(op == GT ? LT : LE, type);
 			emitOperand(right, w);
 			emitOperand(left, w);
 		}
@@ -618,13 +578,10 @@ emitExpr(struct expr *e)
 		    right->left && right->left->op == DEREF &&
 		    right->type && right->type->size <= inttype->size &&
 		    !sideeffect(right->left) && !sideeffect(right->right)) {
-			emit1(COMMA);
-			emit1(typeSfx(type));
+			emitOT(COMMA, type);
 			emitExpr(right);		/* the inner store */
-			emit1(ASSIGN);
-			emit1(typeSfx(type));
-			inLvalue = 1;
-			emitChild(left);
+			emitOT(ASSIGN, type);
+			emitLvalue(left);
 			/*
 			 * Reading the inner target back means putting a DEREF
 			 * on, not just emitting its node again.  The
@@ -641,8 +598,7 @@ emitExpr(struct expr *e)
 			 */
 			if (right->type && type &&
 			    right->type->size < type->size &&
-			    !(right->type->flags &
-			      (TF_POINTER | TF_ARRAY | TF_FUNC))) {
+			    !isaddr(right->type)) {
 				emit1((right->type->flags & TF_UNSIGNED) ?
 				    WIDEN : SEXT);
 				emit1(typeSfx(type));
@@ -653,9 +609,8 @@ emitExpr(struct expr *e)
 			break;
 		}
 		/* All operators get width suffix */
-		emit1(op);
-		emit1(typeSfx(type));
-		if (isAssignOp(op)) {
+		emitOT(op, type);
+		if (isasgn(op)) {
 			/*
 			 * The result is about to be narrowed to the target, so
 			 * compute it narrow where that cannot change the stored
@@ -667,10 +622,9 @@ emitExpr(struct expr *e)
 			if (right && candemote(right, type->size))
 				right = demote(right, type);
 			/* mark the lvalue so DEREF above knows to keep itself */
-			inLvalue = 1;
-			emitChild(left);		/* a location, never widened */
+			emitLvalue(left);	/* a location, never widened */
 			emitAssignRHS(op, right, type);	/* convert to the target */
-		} else if (op == LAND || op == LOR) {
+		} else if (op >= LAND && op <= LOR) {
 			/*
 			 * The two sides of && and || are each tested against
 			 * zero, separately, and short-circuited between - so
@@ -693,7 +647,7 @@ emitExpr(struct expr *e)
 		} else {
 			struct type *w = opwidth(e);
 			/* ordered comparisons of addresses go unsigned */
-			if (op == LT || op == LE) {
+			if (op >= LE && op <= LT) {
 				cmpunsigned(left);
 				cmpunsigned(right);
 			}
@@ -718,7 +672,7 @@ emitExpr(struct expr *e)
 			 * classes, type bits and rule flags, so this is
 			 * worth better than a kilobyte.
 			 */
-			if ((op == EQ || op == NEQ) && w->size > 1 &&
+			if (op >= EQ && op <= NEQ && w->size > 1 &&
 			    bytevalued(left) && bytevalued(right))
 				w = uchartype;
 			/*

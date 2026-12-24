@@ -93,4 +93,14 @@ extern unsigned char swDepth;       /* nesting depth */
 
 /* Block statement counts (phase 1 -> phase 2) */
 
+/*
+ * The statement parser and the top-level declaration driver.  They
+ * lived in p1expr.h, where a source that wanted one expression
+ * constructor also paid for the statement machinery.
+ */
+char statement(void);
+void declaration(void);
+struct type;
+extern struct type *redeclOld;	/* type a reused entry already had */
+
 #endif

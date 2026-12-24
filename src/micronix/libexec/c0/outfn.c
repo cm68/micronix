@@ -4,14 +4,14 @@
  * emitter.
  */
 
-#include <string.h>
+#include "p1str.h"
 #include "p1core.h"
+#include "lexeme.h"
 #include "p1type.h"
-#include "p1name.h"
+#include "p1namedef.h"
 #include "p1stmt.h"
 #include "p1lex.h"
-#include "p1expr.h"
-#include "p1swcnt.h"
+#include "p1emit.h"
 #include "p1outh.h"
 
 extern struct local *curFuncLocals;
@@ -64,29 +64,13 @@ emitLocals(struct local *locals)
 		else if (local->static_id)
 			fmtstr(lbuf, "L%d", local->static_id - 1);
 		else
-			fmtstr(lbuf, "%s", nameOf(local->id));
+			strcpy(lbuf, nameOf(local->id));
 		emit1(AST_DECL);
 		emit1(typeSfx(local->type));
 		emitS(lbuf);
 		emit1(local->reg);
 		emit2((unsigned short)local->frm_off);
 	}
-}
-
-/*
- * Output a global asm block - write directly to assembly file
- */
-void
-emitGlobalAsm(char *text)
-{
-	/* Phase 1: don't emit */
-	if (phase == 1)
-		return;
-
-	if (!text)
-		return;
-	setSeg(SEG_TEXT);
-	asmLine(text);
 }
 
 /*
@@ -107,7 +91,8 @@ emitAsmStmt(char *text)
 	len = text ? strlen(text) : 0;
 	emit1(ASM);
 	emit2(len);
-	emitRaw(text, len);
+	if (len > 0)
+		outbytes(astFd, text, len);
 }
 
 
@@ -137,26 +122,6 @@ emitAsmStmt(char *text)
  * had already promised was not needed.  Sixteen of the compiler's own
  * functions were that shape.
  */
-static int
-frameFree(struct name *func, int frm_size, int param_count)
-{
-	struct local *l;
-
-	if (frm_size != 0 || param_count > 1)
-		return 0;
-	for (l = func->u.locals; l; l = l->next) {
-		if (l->addr_taken)
-			return 0;
-		if (l->kind != kfunarg)
-			continue;
-		if (l->ref_count > 1)
-			return 0;
-		if (l->ref_count == 1 && l->id != hlArgSym)
-			return 0;
-	}
-	return 1;
-}
-
 /*
  * Output function header in AST format
  * Format: F rettype name param_count local_count frm_size(2) savebase
@@ -170,7 +135,7 @@ emitFuncPre(struct name *func)
 {
 	char func_name[32];
 	int frm_size;
-	char param_count, local_count;
+	char param_count, local_count, ff;
 	struct name *n;
 	struct local *l;
 
@@ -195,6 +160,16 @@ emitFuncPre(struct name *func)
 		if (l->kind != kfunarg)
 			local_count++;
 
+	ff = (frm_size == 0 && param_count <= 1);
+	for (l = func->u.locals; l && ff; l = l->next) {
+		if (l->addr_taken)
+			ff = 0;
+		else if (l->kind == kfunarg &&
+		    (l->ref_count > 1 ||
+		     (l->ref_count == 1 && l->id != hlArgSym)))
+			ff = 0;
+	}
+
 	/*
 	 * Emit function header.
 	 *
@@ -209,10 +184,7 @@ emitFuncPre(struct name *func)
 	 * returned an unsigned type static, and five of them left the
 	 * symbol table in a build that had been linking.
 	 */
-	if (func->sclass & SC_STATIC)
-		staticName(func_name, func->id, 0, 0);
-	else
-		fmtstr(func_name, "_%s", nameOf(func->id));
+	fmtName(func_name, func->id);
 	emit1(AST_FUNC);
 	{
 		char t = func->type->sub ? typeSfx(func->type->sub) : 'v';
@@ -226,7 +198,7 @@ emitFuncPre(struct name *func)
 	emit1(local_count);
 	emit2((unsigned short)frm_size);
 	emit1((unsigned char)frameSaveBase);
-	emit1((unsigned char)frameFree(func, frm_size, param_count));
+	emit1((unsigned char)ff);
 
 	/* Emit declarations */
 	emitPrmDecls(func, func->u.locals);
@@ -237,6 +209,19 @@ emitFuncPre(struct name *func)
 	emit1(0);
 	funcBodyCntOff = astTell();
 	emit1(0);
+}
+
+void
+varLabel(char *buf, struct name *v)
+{
+	char *p = staticName(buf, v->id,
+	    (v->sclass & SC_STATIC) && v->level > 1 ? curFuncId : 0,
+	    v->static_id);
+
+	*p++ = ':';
+	if (!(v->sclass & SC_STATIC))
+		*p++ = ':';
+	*p = 0;
 }
 
 /*
@@ -257,16 +242,7 @@ emitGv(struct name *var)
 		return;
 
 	/* Build label: globals get ::, statics get : */
-	if (var->sclass & SC_STATIC)
-	{
-		char *p = staticName(fullname, var->id,
-		    var->level > 1 ? curFuncId : 0,
-		    var->static_id);
-		*p++ = ':';
-		*p = 0;
-	}
-	else
-		fmtstr(fullname, "_%s::", nameOf(var->id));
+	varLabel(fullname, var);
 
 	/*
 	 * An array with no extent gets no storage.
@@ -298,7 +274,8 @@ emitGv(struct name *var)
 	/* Uninitialized variable - use .bss */
 	setSeg(SEG_BSS);
 	asmLine(fullname);
-	asmDs(size);
+	fmtstr(fullname, "\t.ds %d", size);
+	asmLine(fullname);
 }
 
 /*

@@ -101,14 +101,28 @@ extern void fnparamsFree(struct name *func);
 #define TF_VARIADIC     0x80    // for functions: has ... parameter
 
 extern struct type *getbasetype();
-extern int incomplete(struct type *t);
+extern char incomplete(struct type *t);
 extern unsigned char parseSclass();
-extern int isBasicType(struct type *t);
+extern char isBasicType(struct type *t);
 struct type *getType(char flags, struct type *sub, int count);
+char isaddr(struct type *t);
 int typesize(struct type *t);
 struct type *fnArgType(struct type *t, unsigned char i);
 extern char sameRet(struct type *t1, struct type *t2);
 extern char sameType(struct type *a, struct type *b);
+
+/*
+ * The primitive types.  They lived in p1name.h, but they are types,
+ * and a source that reads them should not have to take the name
+ * table's struct and functions to do it.
+ */
+extern struct type *chartype;
+extern struct type *inttype;
+extern struct type *longtype;
+extern struct type *uchartype;
+extern struct type *ushorttype;
+extern struct type *ulongtype;
+extern struct type *voidtype;
 
 /*
  * Moved out of p1stmt.h, where they sat beside the switch

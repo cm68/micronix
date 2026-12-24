@@ -7,10 +7,7 @@
 extern int nincomplete;
 extern int nbadcase;
 #include "libutil.h"
-#include <fcntl.h>
-#include <unistd.h>
-#include <string.h>
-#include <stdlib.h>
+#include "sys.h"
 #ifdef DEBUG
 #include <stdio.h>
 #endif
@@ -29,6 +26,17 @@ void
 errout(char *buf)
 {
 	write(2, buf, strlen(buf));
+}
+
+static void
+errnum(int n)
+{
+	char buf[8];
+	char *q = buf + 8;
+
+	*--q = 0;
+	do { *--q = '0' + n % 10; n /= 10; } while (n);
+	errout(q);
 }
 
 static char *progname;
@@ -188,29 +196,17 @@ main(int argc, char **argv)
 	 * run never gets that far.
 	 */
 	if (nbadcase) {
-		char nbuf[12];
-		char *q = nbuf + 11;
-		int n = nbadcase;
-
-		*q = 0;
-		do { *--q = '0' + n % 10; n /= 10; } while (n);
 		errout(argv[2]);
 		errout(": ");
-		errout(q);
+		errnum(nbadcase);
 		errout(" switch case value(s) outside 0..255 - the dispatch"
 		    " compares a byte, so those arms can never be reached\n");
 		return 1;
 	}
 	if (nincomplete) {
-		char nbuf[12];
-		char *q = nbuf + 11;
-		int n = nincomplete;
-
-		*q = 0;
-		do { *--q = '0' + n % 10; n /= 10; } while (n);
 		errout(argv[2]);
 		errout(": ");
-		errout(q);
+		errnum(nincomplete);
 		errout(" expression(s) that no rule could build code for -"
 		    " the output is missing them\n");
 		return 1;

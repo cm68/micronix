@@ -18,9 +18,7 @@
  */
 #ifdef CCC
 
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
+#include "sys.h"
 
 static void
 pnomem(void)

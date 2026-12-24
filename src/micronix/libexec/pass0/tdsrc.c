@@ -5,6 +5,7 @@
  * walker above it lives in norm.c; srcget and tdinit are the whole
  * interface.
  */
+#include "sys.h"
 #include "cpp.h"
 #include "lexeme.h"
 #include "flt.h"
@@ -26,6 +27,18 @@ extern void lex_get(struct token *);
  * exactly like #define.
  */
 static struct token eqbuf[2];	/* CHAR + the lookahead, at most */
+static struct token etok;
+
+static void
+elex(void)
+{
+	lex_get(&etok);
+}
+static char edef[32];
+static struct token sinktok;
+static struct token srctok;
+static struct token peek;
+static struct token capname;
 static unsigned char eqn, eqr;
 
 static long enum_expr(struct token *t);
@@ -62,7 +75,7 @@ enum_prim(struct token *t)
 	gripe(ER_C_EV);
 	if (t->type != END && t->type != E_O_F)
 		lex_get(t);
-	return 0;
+	return zret();
 }
 
 static long
@@ -95,11 +108,8 @@ enum_expr(struct token *t)
 }
 
 static void
-epull(struct token *out)
+epull(register struct token *out)
 {
-	struct token t;
-	struct token syn;
-	char def[48];
 	char *p;
 	long val;
 
@@ -110,60 +120,59 @@ epull(struct token *out)
 		return;
 	}
 
-	lex_get(&t);
-	while (t.type == ENUM) {
-		lex_get(&t);			/* consume 'enum' */
-		if (t.type == SYM)
-			lex_get(&t);		/* tag: documentation only */
+	elex();
+	while (etok.type == ENUM) {
+		elex();			/* consume 'enum' */
+		if (etok.type == SYM)
+			elex();		/* tag: documentation only */
 
-		if (t.type == BEGIN) {
+		if (etok.type == BEGIN) {
 			val = 0;
-			lex_get(&t);
-			while (t.type != END && t.type != E_O_F) {
-				if (t.type != SYM) {
+			elex();
+			while (etok.type != END && etok.type != E_O_F) {
+				if (etok.type != SYM) {
 					gripe(ER_C_EV);
-					lex_get(&t);
+					elex();
 					continue;
 				}
 				/* build "NAME=" while the name is live */
-				p = def;
+				p = edef;
 				{
-					char *n = t.v.name;
-					while (*n && p < def + 32)
+					char *n = etok.v.name;
+					while (*n)
 						*p++ = *n++;
 				}
 				*p++ = '=';
-				lex_get(&t);
-				if (t.type == ASSIGN) {
-					lex_get(&t);
-					val = enum_expr(&t);
+				elex();
+				if (etok.type == ASSIGN) {
+					elex();
+					val = enum_expr(&etok);
 				}
 				fmtlong(p, val);
-				addDefine(def);
+				addDefine(edef);
 				val++;
-				if (t.type == COMMA)
-					lex_get(&t);
+				if (etok.type == COMMA)
+					elex();
 			}
-			if (t.type == END)
-				lex_get(&t);	/* consume '}' */
+			if (etok.type == END)
+				elex();	/* consume '}' */
 			else
 				gripe(ER_C_EV);
 		}
 
-		/* t is now the token after the enum construct */
-		if (t.type == SEMI) {
+		/* etok is now the token after the enum construct */
+		if (etok.type == SEMI) {
 			/* bare "enum [tag] { ... };" - swallow entirely */
-			lex_get(&t);
+			elex();
 			continue;
 		}
 		/* type reference: replace with 'unsigned char' */
 		toksynth(out, UNSIGNED);
-		toksynth(&syn, CHAR);
-		tokcpy(&eqbuf[eqn++], &syn);
-		tokcpy(&eqbuf[eqn++], &t);
+		toksynth(&eqbuf[eqn++], CHAR);
+		tokcpy(&eqbuf[eqn++], &etok);
 		return;
 	}
-	tokcpy(out, &t);
+	tokcpy(out, &etok);
 }
 
 /*
@@ -175,10 +184,10 @@ epull(struct token *out)
  */
 struct tdent {
 	char *name;			/* interned */
+	struct tdent *next;
 	struct token *spec, *pre, *post;
 	unsigned char nspec, npre, npost;
 	unsigned char flat;		/* declarator has no hole - see expand */
-	struct tdent *next;
 };
 static struct tdent *tdefs;
 static char *tdfloat, *tddouble;	/* interned, for the marker */
@@ -202,12 +211,7 @@ static struct pendbuf tdq;
 static struct tdent *
 tdfind(char *name)
 {
-	struct tdent *t;
-
-	for (t = tdefs; t; t = t->next)
-		if (t->name == name)	/* interned: pointer compare */
-			return t;
-	return 0;
+	return (struct tdent *)findent(tdefs, name);
 }
 
 /* a sink is the queue (null) or a collection in progress */
@@ -223,19 +227,8 @@ sink1(struct tokarray *sink, struct token *t)
 static void
 sinkn(struct tokarray *sink, struct token *buf, int n)
 {
-	int i;
-
-	for (i = 0; i < n; i++)
-		sink1(sink, &buf[i]);
-}
-
-static void
-sinkt(struct tokarray *sink, unsigned char type)
-{
-	struct token t;
-
-	toksynth(&t, type);
-	sink1(sink, &t);
+	while (n--)
+		sink1(sink, buf++);
 }
 
 /*
@@ -254,7 +247,7 @@ tdpull(struct token *t)
 	}
 	for (;;) {
 		epull(t);
-		if (t->type != NEWLINE && t->type != LINENO)
+		if (!(token_props[t->type] & TF_LINE))
 			return;
 		pend_push(&tdq, t);
 	}
@@ -262,47 +255,6 @@ tdpull(struct token *t)
 
 static void expand(struct tdent *e, struct token *t,
     struct tokarray *sink);
-
-/*
- * Collect one balanced ( ) or [ ] group into the sink, expanding
- * typedef names inside.  On entry t holds the opener; on exit the
- * first token past the closer.
- */
-static void
-group(struct token *t, struct tokarray *sink)
-{
-	unsigned char d = 0;
-	struct tdent *e;
-
-	for (;;) {
-		if (t->type == LBRACK || t->type == LPAR) {
-			d++;
-		} else if (t->type == RBRACK || t->type == RPAR) {
-			d--;
-			sink1(sink, t);
-			tdpull(t);
-			if (!d)
-				return;
-			continue;
-		} else if (t->type == SYM &&
-		    (e = tdfind(t->v.name)) != 0) {
-			expand(e, t, sink);
-			/* the nested expansion sank its own terminator;
-			 * account for it if it closed a level */
-			if (t->type == RBRACK || t->type == RPAR) {
-				d--;
-				if (!d) {
-					tdpull(t);
-					return;
-				}
-			}
-			tdpull(t);
-			continue;
-		}
-		sink1(sink, t);
-		tdpull(t);
-	}
-}
 
 /*
  * Split one (possibly abstract) declarator into pre / name / post,
@@ -336,8 +288,6 @@ splitdecl(struct token *t, struct tokarray *pre, struct token *name,
 			 * fresh K&R type line.  What follows tells them
 			 * apart: a star or another name means type line.
 			 */
-			struct token peek;
-
 			tdpull(&peek);
 			if (peek.type == STAR || peek.type == TIMES ||
 			    peek.type == SYM) {
@@ -357,34 +307,41 @@ splitdecl(struct token *t, struct tokarray *pre, struct token *name,
 			continue;
 		}
 		if (t->type == LBRACK || t->type == LPAR) {
-			group(t, post);
+			unsigned char d = 0;
+			struct tdent *e;
+
+			for (;;) {
+				if (t->type == LBRACK || t->type == LPAR) {
+					d++;
+				} else if (t->type == RBRACK ||
+				    t->type == RPAR) {
+					d--;
+					sink1(post, t);
+					tdpull(t);
+					if (!d)
+						break;
+					continue;
+				} else if (t->type == SYM &&
+				    (e = tdfind(t->v.name)) != 0) {
+					expand(e, t, post);
+					if (t->type == RBRACK ||
+					    t->type == RPAR) {
+						d--;
+						if (!d) {
+							tdpull(t);
+							break;
+						}
+					}
+					tdpull(t);
+					continue;
+				}
+				sink1(post, t);
+				tdpull(t);
+			}
 			continue;
 		}
 		return;
 	}
-}
-
-/*
- * Emit one wrapped declarator: pre_t [(] pre_u name post_u [)]
- * post_t.  Parens exactly when the use-site starts prefix-ish and
- * the hole continues with a postfix.
- */
-static void
-wrap(struct tdent *e, struct tokarray *pre, struct token *name,
-    struct tokarray *post, struct tokarray *sink)
-{
-	int parens = pre->count && e->npost;
-
-	sinkn(sink, e->pre, e->npre);
-	if (parens)
-		sinkt(sink, LPAR);
-	sinkn(sink, pre->buf, pre->count);
-	if (name->type)
-		sink1(sink, name);
-	sinkn(sink, post->buf, post->count);
-	if (parens)
-		sinkt(sink, RPAR);
-	sinkn(sink, e->post, e->npost);
 }
 
 /*
@@ -399,7 +356,6 @@ static struct token *
 keep(struct tokarray *a, unsigned char *n)
 {
 	struct token *p;
-	int i;
 
 	*n = a->count;
 	if (!a->count)
@@ -409,62 +365,8 @@ keep(struct tokarray *a, unsigned char *n)
 	tdkeepB += a->count * sizeof(struct token);
 	tdkeepN++;
 #endif
-	for (i = 0; i < a->count; i++)
-		tokcpy(&p[i], &a->buf[i]);
+	memcpy(p, a->buf, a->count * sizeof(struct token));
 	return p;
-}
-
-/*
- * Pass tokens through until a depth-0 comma or semicolon, expanding
- * typedef names met on the way - an initialiser can hold a cast or
- * a sizeof.  The terminator comes back in t, already sunk.
- */
-static void
-drain(struct token *t, struct tokarray *sink)
-{
-	unsigned char d = 0;
-	struct tdent *e;
-
-	for (;;) {
-		tdpull(t);
-		if (t->type == SYM && (e = tdfind(t->v.name)) != 0) {
-			expand(e, t, sink);
-			if (t->type == SEMI ||
-			    (t->type == COMMA && !d))
-				return;
-			if (t->type == RPAR || t->type == RBRACK) {
-				if (!d)
-					return;
-				d--;
-			}
-			continue;
-		}
-		/*
-		 * BEGIN and END count too.  A comma inside braces
-		 * separates initializers, not declarators - "T a[2] =
-		 * { 1, 2 }" ended the declarator at the comma, and the
-		 * caller then emitted it a second time as the one that
-		 * introduces the next declarator, so pass1 was handed
-		 * "{ 1 , , 2 }".  A single-element initializer has no
-		 * comma and was fine, which is why this survived.
-		 */
-		if (t->type == LPAR || t->type == LBRACK ||
-		    t->type == BEGIN) {
-			d++;
-		} else if (t->type == RPAR || t->type == RBRACK ||
-		    t->type == END) {
-			if (!d) {
-				sink1(sink, t);
-				return;
-			}
-			d--;
-		} else if (t->type == SEMI ||
-		    (t->type == COMMA && !d)) {
-			sink1(sink, t);
-			return;
-		}
-		sink1(sink, t);
-	}
 }
 
 /*
@@ -477,7 +379,7 @@ expand(struct tdent *e, struct token *t, struct tokarray *sink)
 {
 	struct token name;
 	struct tokarray *pre, *post;
-	int have = 0;
+	unsigned char have = 0;
 
 	if (xdepth >= MAXDEPTH) {
 		error("typedefs nested too deep");
@@ -494,7 +396,24 @@ emit:
 			tdpull(t);
 		have = 0;
 		splitdecl(t, pre, &name, post);
-		wrap(e, pre, &name, post, sink);
+		{
+			unsigned char parens = pre->count && e->npost;
+
+			sinkn(sink, e->pre, e->npre);
+			if (parens) {
+				toksynth(&sinktok, LPAR);
+				sink1(sink, &sinktok);
+			}
+			sinkn(sink, pre->buf, pre->count);
+			if (name.type)
+				sink1(sink, &name);
+			sinkn(sink, post->buf, post->count);
+			if (parens) {
+				toksynth(&sinktok, RPAR);
+				sink1(sink, &sinktok);
+			}
+			sinkn(sink, e->post, e->npost);
+		}
 		if (t->type == ASSIGN) {
 			sink1(sink, t);
 			/*
@@ -502,7 +421,7 @@ emit:
 			 * hole in the declarator there is nothing left
 			 * to emit for the declarators that follow, so
 			 * the rest of the declaration can go back to
-			 * the stream - and drain(), which would pull
+			 * the stream - and the initializer drain loop, which would pull
 			 * the whole brace initialiser through the queue
 			 * only to find a comma this loop no longer
 			 * cares about, never runs.  "cell fldtab
@@ -515,7 +434,46 @@ emit:
 				xdepth--;
 				return;
 			}
-			drain(t, sink);
+			{
+				unsigned char d = 0;
+				struct tdent *e;
+
+				for (;;) {
+					tdpull(t);
+					if (t->type == SYM &&
+					    (e = tdfind(t->v.name)) != 0) {
+						expand(e, t, sink);
+						if (t->type == SEMI ||
+						    (t->type == COMMA && !d))
+							break;
+						if (t->type == RPAR ||
+						    t->type == RBRACK) {
+							if (!d)
+								break;
+							d--;
+						}
+						continue;
+					}
+					if (t->type == LPAR ||
+					    t->type == LBRACK ||
+					    t->type == BEGIN) {
+						d++;
+					} else if (t->type == RPAR ||
+					    t->type == RBRACK ||
+					    t->type == END) {
+						if (!d) {
+							sink1(sink, t);
+							break;
+						}
+						d--;
+					} else if (t->type == SEMI ||
+					    (t->type == COMMA && !d)) {
+						sink1(sink, t);
+						break;
+					}
+					sink1(sink, t);
+				}
+			}
 			if (t->type != COMMA)
 				break;
 		}
@@ -578,23 +536,28 @@ static unsigned char tdbody;	/* mid-body: tdcur is live */
 static unsigned char tdfin;	/* body closed: resume the specs */
 static unsigned char tddepth;
 static struct token tdcur;
+
+static void
+tdpullcur(void)
+{
+	tdpull(&tdcur);
+}
 static unsigned char aftertag;
 
 static void capture2(struct token *t);
 
-static void
-capture(struct token *t)
-{
-	tarr_reset(&tdspec);
-	tdpull(t);
-	capture2(t);
-}
-
+/*
+ * Is this typedef's base spec a long?  Only `typedef long float;` (and
+ * the same for double) is the float.h switch; an ordinary program may
+ * also write `typedef struct ... float;` or `typedef struct ... double;`
+ * and keep using the words as ordinary identifiers.  The marker makes
+ * the type a 32-bit long, so it is only valid when the underlying spec
+ * actually named long.
+ */
 static void
 capture2(struct token *t)
 {
 	struct tdent *e;
-	struct token name;
 
 	/*
 	 * specs: a struct/union head, keywords, or an earlier typedef.
@@ -602,7 +565,7 @@ capture2(struct token *t)
 	 * and leave the tag looking like a name.
 	 */
 	for (;;) {
-		if (t->type == STRUCT || t->type == UNION) {
+		if (token_props[t->type] & TF_AGG) {
 			tarr_push(&tdspec, t);
 			tdpull(t);
 			if (t->type != SYM) {
@@ -624,7 +587,7 @@ capture2(struct token *t)
 			}
 			continue;
 		}
-		if (is_type_kw(t->type)) {
+		if (token_props[t->type] & TF_TYPE) {
 			tarr_push(&tdspec, t);
 			tdpull(t);
 			continue;
@@ -641,14 +604,15 @@ capture2(struct token *t)
 
 	/* declarators: each one becomes an entry */
 	for (;;) {
-		splitdecl(t, &pres[0], &name, &posts[0]);
-		if (!name.type) {
+		splitdecl(t, &pres[0], &capname, &posts[0]);
+		if (!capname.type) {
 			error("typedef with no name");
 			return;
 		}
 		e = (struct tdent *)permalloc(sizeof(*e));
-		e->name = name.v.name;
-		if (name.v.name == tdfloat || name.v.name == tddouble) {
+		e->name = capname.v.name;
+		if ((capname.v.name == tdfloat || capname.v.name == tddouble) &&
+		    tokhas(&tdspec, LONG)) {
 			/*
 			 * "typedef long float;" is the switch.  The
 			 * underlying type is the representation and is
@@ -658,10 +622,10 @@ capture2(struct token *t)
 			struct token *m =
 			    (struct token *)permalloc(sizeof(*m));
 
-			m->type = name.v.name == tdfloat ? FLOAT : DOUBLE;
+			m->type = capname.v.name == tdfloat ? FLOAT : DOUBLE;
 			m->v.numeric = 0;
-			m->lineno = name.lineno;
-			m->filename = name.filename;
+			m->lineno = capname.lineno;
+			m->filename = capname.filename;
 			e->spec = m;
 			e->nspec = 1;
 			flt_active = 1;
@@ -692,7 +656,6 @@ capture2(struct token *t)
 void
 srcget(struct token *out)
 {
-	struct token t;
 	struct tdent *e;
 
 	for (;;) {
@@ -707,7 +670,7 @@ srcget(struct token *out)
 				else if (tdcur.type == END) {
 					if (--tddepth == 0) {
 						pend_push(&tdq, &tdcur);
-						tdpull(&tdcur);
+						tdpullcur();
 						pend_tok(&tdq, SEMI);
 						tdbody = 0;
 						tdfin = 1;
@@ -728,11 +691,11 @@ srcget(struct token *out)
 					 * declaration must still stream.
 					 */
 					if (tdcur.type == SEMI)
-						tdpull(&tdcur);
+						tdpullcur();
 					continue;
 				}
 				pend_push(&tdq, &tdcur);
-				tdpull(&tdcur);
+				tdpullcur();
 				break;
 			}
 		}
@@ -740,28 +703,30 @@ srcget(struct token *out)
 			/* the body has drained; the declarators follow,
 			 * starting with the token already in hand */
 			tdfin = 0;
-			tokcpy(&t, &tdcur);
-			capture2(&t);
+			tokcpy(&srctok, &tdcur);
+			capture2(&srctok);
 			continue;
 		}
 		if (pend_has(&tdq)) {
 			pend_pop(&tdq, out);
 			return;
 		}
-		epull(&t);
-		if (t.type == E_O_F) {
-			tokcpy(out, &t);
+		epull(&srctok);
+		if (srctok.type == E_O_F) {
+			tokcpy(out, &srctok);
 			return;
 		}
 
-		if (t.type == TYPEDEF) {
-			capture(&t);
+		if (srctok.type == TYPEDEF) {
+			tarr_reset(&tdspec);
+			tdpull(&srctok);
+			capture2(&srctok);
 			continue;	/* nothing but the queue */
 		}
 
-		if (t.type == SYM && !aftertag &&
-		    (e = tdfind(t.v.name)) != 0) {
-			expand(e, &t, 0);
+		if (srctok.type == SYM && !aftertag &&
+		    (e = tdfind(srctok.v.name)) != 0) {
+			expand(e, &srctok, 0);
 			continue;
 		}
 
@@ -770,10 +735,10 @@ srcget(struct token *out)
 		 * Expr" must not have its tag expanded even though
 		 * Expr is also a typedef name.  Member access likewise.
 		 */
-		aftertag = (t.type == STRUCT || t.type == UNION ||
-		    t.type == DOT || t.type == ARROW);
+		aftertag = (srctok.type == STRUCT || srctok.type == UNION ||
+		    srctok.type == DOT || srctok.type == ARROW);
 
-		tokcpy(out, &t);
+		tokcpy(out, &srctok);
 		return;
 	}
 }
@@ -785,16 +750,16 @@ srcget(struct token *out)
 void
 tdinit(void)
 {
-	int i;
+	unsigned char i;
 
 	tdfloat = intern("float");
 	tddouble = intern("double");
 	eqn = eqr = 0;
-	pend_setup(&tdq, 16);
-	tarr_setup(&tdspec, 8);
+	pend_init(&tdq, 16);
+	tarr_init(&tdspec, 8);
 	for (i = 0; i < MAXDEPTH; i++) {
-		tarr_setup(&pres[i], 8);
-		tarr_setup(&posts[i], 8);
+		tarr_init(&pres[i], 8);
+		tarr_init(&posts[i], 8);
 	}
 	tdefs = 0;
 	xdepth = 0;

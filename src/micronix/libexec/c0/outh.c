@@ -3,11 +3,14 @@
  * unit carries both the emitters and their support machinery.
  */
 
-#include <stdlib.h>
+#include "p1null.h"
 #include "p1core.h"
-#include "p1expr.h"
+#include "lexeme.h"
+#include "p1exprdef.h"
+#include "p1outh.h"
+#include "p1emit.h"
 #include "p1type.h"
-#include "p1name.h"
+#include "p1namedef.h"
 #include "p1stmt.h"
 #include "p1lex.h"
 
@@ -42,30 +45,6 @@ findInLocals(struct name *want)
 	}
 	return NULL;
 }
-
-/*
- * Assignment operators: plain = plus the ten compound forms.
- */
-int
-isAssignOp(unsigned char op)
-{
-	switch (op) {
-	case ASSIGN:
-	case PLUSEQ:
-	case SUBEQ:
-	case MULTEQ:
-	case DIVEQ:
-	case MODEQ:
-	case RSHIFTEQ:
-	case LSHIFTEQ:
-	case ANDEQ:
-	case OREQ:
-	case XOREQ:
-		return 1;
-	}
-	return 0;
-}
-
 
 /*
  * Check if expression is a SYM that maps to a REGVAR.
@@ -106,53 +85,10 @@ dchainreg(struct expr *e)
 }
 
 /*
- * Truncation-transparent operators: the low n bits of the result
- * depend only on the low n bits of the operands, whatever the signs.
- * So if the value is about to be narrowed anyway, the whole
- * computation can be done narrow.
- *
- * / and % need the full value to pick a quotient, >> pulls down bits
- * from above, and a comparison yields int regardless of what its
- * operands were - none of them belong here.
- */
-int
-truncok(unsigned char op)
-{
-	switch (op) {
-	case PLUS:
-	case MINUS:
-	/*
-	 * STAR belongs here on the maths - the low n bits of a product
-	 * depend only on the low n bits of the operands - but there is no
-	 * 8-bit multiply helper, so demoting one only produces a shape
-	 * nothing can generate.  Leave it wide and let the narrowing
-	 * store take the low byte.
-	 */
-	case AND:
-	case OR:
-	case XOR:
-	case LSHIFT:
-	case NEG:
-	case NOT:
-	/*
-	 * A widening is the identity on the bytes it keeps, so
-	 * narrowing back through one lands on what it widened.  This
-	 * is what lets an equality test between byte-valued operands
-	 * be a byte test - the integer promotions put the WIDEN there
-	 * in the first place.
-	 */
-	case WIDEN:
-	case SEXT:
-		return 1;
-	}
-	return 0;
-}
-
-/*
  * Can this subtree be computed in 'size' bytes without changing the
  * low 'size' bytes of its value?
  */
-int
+char
 candemote(struct expr *e, int size)
 {
 	if (!e)
@@ -180,8 +116,21 @@ candemote(struct expr *e, int size)
 			return 0;
 		return !(e->left->op == SYM && isRegvar(e->left));
 	}
-	if (!truncok(e->op))
+	switch (e->op) {
+	case PLUS:
+	case MINUS:
+	case AND:
+	case OR:
+	case XOR:
+	case LSHIFT:
+	case NEG:
+	case NOT:
+	case WIDEN:
+	case SEXT:
+		break;
+	default:
 		return 0;
+	}
 	/* a shift count keeps its own width; only the value narrows */
 	if (e->op == LSHIFT)
 		return candemote(e->left, size);
@@ -197,7 +146,7 @@ candemote(struct expr *e, int size)
  * merge of those - so an equality test between two of them means
  * the same thing at either width, whatever the promotions did.
  */
-int
+char
 bytevalued(struct expr *e)
 {
 	if (!e)
@@ -259,42 +208,6 @@ demote(struct expr *e, struct type *t)
 	return e;
 }
 
-int
-iscmpop(unsigned char op)
-{
-	switch (op) {
-	case EQ:
-	case NEQ:
-	case LT:
-	case GT:
-	case LE:
-	case GE:
-		return 1;
-	}
-	return 0;
-}
-
-/*
- * Is a byte comparison between a signed and an unsigned byte safe to
- * stay byte-wide?  Only when the unsigned side is a constant below 128:
- * its sign bit is clear, so it reads the same signed and unsigned and
- * the order cannot come out backwards.  A variable is not known to be,
- * and a constant at or above 128 is negative as a signed byte.
- */
-static int
-bytesafe(struct expr *e)
-{
-	struct expr *u;
-
-	if (!e->right)
-		return 1;
-	u = (e->right->type->flags & TF_UNSIGNED) ? e->right :
-	    (e->left->type->flags & TF_UNSIGNED) ? e->left : 0;
-	if (!u)
-		return 1;
-	return u->op == CONST && u->v < 128;
-}
-
 /*
  * The width an operator actually works at.  For most that is the node
  * type, but a comparison yields int whatever it compared, so its own
@@ -310,7 +223,7 @@ bytesafe(struct expr *e)
 unsigned char
 valwidth(struct type *t)
 {
-	if (!t || (t->flags & (TF_POINTER | TF_ARRAY | TF_FUNC)))
+	if (!t || isaddr(t))
 		return 2;
 	return t->size;
 }
@@ -319,8 +232,10 @@ struct type *
 opwidth(struct expr *e)
 {
 	struct type *lt, *rt;
+	struct expr *u;
 
-	if (!iscmpop(e->op))
+	if (e->op != EQ && e->op != NEQ && e->op != LT &&
+	    e->op != GT && e->op != LE && e->op != GE)
 		return e->type;
 	if (!e->left)
 		return e->type;
@@ -338,9 +253,12 @@ opwidth(struct expr *e)
 	 * and which therefore reads the same either way.
 	 */
 	if (valwidth(lt) == 1 && valwidth(rt) == 1 &&
-	    (lt->flags & TF_UNSIGNED) != (rt->flags & TF_UNSIGNED) &&
-	    !bytesafe(e))
-		return inttype;
+	    (lt->flags & TF_UNSIGNED) != (rt->flags & TF_UNSIGNED)) {
+		u = (e->right->type->flags & TF_UNSIGNED) ?
+		    e->right : e->left;
+		if (!(u->op == CONST && u->v < 128))
+			return inttype;
+	}
 	return valwidth(lt) >= valwidth(rt) ? lt : rt;
 }
 
@@ -358,49 +276,22 @@ typeSfx(struct type *t)
 	if (!t)
 		return 's';  /* default to short */
 
-	if (t->flags & (TF_POINTER | TF_ARRAY | TF_FUNC))
+	if (isaddr(t))
 		return 's';  /* address-valued: 16 bits, whatever the extent */
 
 	/* Check primitive types by size */
 	if (t->size == 0)
 		return 'v';  /* void */
-	else if (t->size == 1)
+	c = 's';  /* short/int, and default */
+	if (t->size == 1)
 		c = 'b';  /* char/byte */
-	else if (t->size == 2)
-		c = 's';  /* short/int */
 	else if (t->size == 4)
 		c = 'l';  /* long */
-	else
-		c = 's';  /* default to short */
 
 	/* Uppercase for unsigned */
 	if (t->flags & TF_UNSIGNED)
 		c = c - 'a' + 'A';
 	return c;
-}
-
-/* Helper: build label name from base+suffix */
-static char lblBuf[16];
-
-char *
-mkLbl(char *base, char *suffix)
-{
-	fmtstr(lblBuf, "%s%s", base, suffix);
-	return lblBuf;
-}
-
-void
-emitLabel(char *base, char *suffix)
-{
-	emit1(LABEL);
-	emitS(mkLbl(base, suffix));
-}
-
-void
-emitGoto(char *base, char *suffix)
-{
-	emit1(GOTO);
-	emitS(mkLbl(base, suffix));
 }
 
 void emitExpr(struct expr *e);  /* forward decl */
@@ -418,25 +309,57 @@ cntCondLbls(struct expr *e)
 	cnt += cntCondLbls(e->left);
 	cnt += cntCondLbls(e->right);
 	/* && and || each need one label for short-circuit */
-	if (e->op == LAND || e->op == LOR)
+	if (e->op >= LAND && e->op <= LOR)
 		cnt++;
 	return cnt;
 }
 
+
+
+/* moved from outast.c */
 /*
- * Where a local ended up.  outast.c wants the register and the frame
- * offset and nothing else about a local, and reaching into the struct
- * for two fields cost it the whole of p1stmt.h.  Asking is cheaper
- * than knowing.
+ * Helper: emit child expression (if non-null)
+ */
+void
+emitChild(struct expr *e)
+{
+	if (e)
+		emitExpr(e);
+}
+/*
+ * pass2 takes the signedness of a comparison from its operands' width
+ * letters, and an address arrives there as a plain sixteen bit integer
+ * - a signed one, because pointers have no type of their own that far
+ * down.  Two addresses either side of 0x8000 then compare backwards.
+ *
+ * Only the comparison needs saying: a store or a load of an address
+ * does not care which way it would have been signed, and retyping
+ * those would just miss the rules that already match them.  So the
+ * ordered comparisons retype their own operands here, and nothing else
+ * changes.  See SIGNEDPOINTER.
+ */
+void
+cmpunsigned(struct expr *e)
+{
+	if (e && isaddr(e->type))
+		e->type = ushorttype;
+}
+/*
+ * Does evaluating this subtree do anything besides produce a value?
+ *
+ * Asked of an lvalue that is about to be emitted a second time, so
+ * the question is whether reading it twice is the same as reading it
+ * once.  Anything that steps a variable, stores, or calls out is not,
+ * and the answer has to be yes for the whole subtree - the address in
+ * "*p++" is a plain DEREF at the top with the step underneath it.
  */
 char
-localReg(struct local *l)
+sideeffect(struct expr *e)
 {
-	return l->reg;
-}
-
-short
-localOff(struct local *l)
-{
-	return l->frm_off;
+	if (!e)
+		return 0;
+	if (e->op == INCR || e->op == DECR || e->op == CALL ||
+	    e->op == BFASSIGN || isasgn(e->op))
+		return 1;
+	return sideeffect(e->left) || sideeffect(e->right);
 }

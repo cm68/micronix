@@ -17,6 +17,21 @@ typedef unsigned short word;
 typedef unsigned long dword;
 
 /*
+ * The two typedefs every pass1 source needs, kept here rather than in
+ * token.h and error.h: a source that uses neither token values nor an
+ * error code should not have to buy all 128 token macros and all 81
+ * error macros to learn what a token_t or an error_t is.
+ */
+#ifndef _TOKEN_T
+typedef unsigned char token_t;
+#define _TOKEN_T
+#endif
+#ifndef _ERROR_T
+typedef int error_t;
+#define _ERROR_T
+#endif
+
+/*
  * Compiler limits - adjust these for larger files
  */
 #define MAXPARMS 10            // macro parameters

@@ -29,6 +29,16 @@
 #define RF_B     0xe0    /* require reg is B (high byte of BC) */
 
 /*
+ * The two combinations the rules spell out.  They are named so the
+ * rule table can turn a (flags, dest) pair into a one-byte code by
+ * token pasting - "RF_SIGNL|RF_B" is not a token, and the table is
+ * built from what the source writes, not from a run-time evaluation.
+ */
+#define RF_POW2_IX  (RF_POW2 | RF_IX)
+#define RF_SIGNL_B  (RF_SIGNL | RF_B)
+#define RF_SIGNL_C  (RF_SIGNL | RF_C)
+
+/*
  * Path constants for compact navigation
  */
 #define P_NONE   0
@@ -54,36 +64,56 @@
  * carries a width of its own.  DEBUG keeps the spellings in rulepat[]
  * for the trace to print.
  */
+#ifdef RULEGEN
 struct rule {
 	char *asmtpl;   /* asm template: $L/$R/$LL/etc for interpolation */
-#ifdef RULEGEN
-	/*
-	 * Only the table generator sees the root op.  The pass does
-	 * not: the table is sorted by it and the generated index
-	 * carries the run's start and length, so a byte per rule
-	 * saying what the index already said is 784 bytes of image.
-	 */
 	unsigned char op;    /* pattern letter of the root */
-#endif
 	unsigned char lop;   /* left operand, 0 if the root has no children */
 	unsigned char rop;   /* right operand, 0 if unary */
-	/*
-	 * The grandchild pattern: what sits under one of the two
-	 * operands.  No rule in the table has ever named both - a
-	 * shape that deep on both sides has never been worth a rule -
-	 * so the two share a byte and a spare bit of paths says which
-	 * side it belongs to.  That bit is 682 bytes of table, which
-	 * on the machine this has to fit is a real number.
-	 */
 	unsigned char subop;
 	unsigned char sfx;   /* width | dest << 3 | left child's width << 5 */
-#ifdef RULEGEN
 	unsigned char rep;   /* replacement op char; exceptions are indexed */
-#endif
 	unsigned char paths; /* lsrc | rsrc<<2 | dsrc<<4 | REPALT */
 	unsigned char flags;
 	unsigned char destval; /* result location: R_HL, R_A, etc (0=none) */
 };
+extern struct rule rules[];
+#else
+/*
+ * The decoded rule the engine works with, and the compact entry the
+ * table actually stores.  Four bytes hold the three small codes, the
+ * paths byte and the flag/destination byte: lp and the two pattern
+ * fields are five bits each, packed across the first two bytes.
+ */
+struct rule {
+	char *asmtpl;
+	unsigned char lp;
+	unsigned char rop;
+	unsigned char sfx;
+	unsigned char paths;
+	unsigned char fd;
+};
+struct rulep {
+	char *asmtpl;
+	unsigned char a, b;	/* lp/rop codes and the sfx/path pair */
+	unsigned char fd;
+};
+extern struct rulep rules[];
+extern unsigned char lpdec[28];
+extern unsigned char ropdec[29];
+extern unsigned char sfxdec[64];
+extern unsigned char pathdec[64];
+#endif
+#ifndef RULEGEN
+extern unsigned char flagv[16];
+extern unsigned char destv[16];
+extern unsigned char lopv[16];
+extern unsigned char subopv[8];
+#define RFLAGS(rp) (flagv[(unsigned)((rp)->fd) >> 4])
+#define RDEST(rp)  (destv[(rp)->fd & 15])
+#define RLOP(rp)   (lopv[(unsigned)((rp)->lp) >> 3])
+#define RSUBOP(rp) (subopv[(rp)->lp & 7])
+#endif
 
 /* Special pattern values */
 #define P_ANY    234
@@ -146,11 +176,9 @@ struct rule {
 #define RP_D(rp)  (((rp)->paths >> 4) & 3)	/* data source path */
 #define RP_SUBR	0x40		/* subop belongs to the right operand */
 #define REPALT	0x80		/* this rule's rep is in repalt[], not op */
-#define RP_LLOP(rp) (((rp)->paths & RP_SUBR) ? 0 : (rp)->subop)
-#define RP_RLOP(rp) (((rp)->paths & RP_SUBR) ? (rp)->subop : 0)
+#define RP_LLOP(rp) (((rp)->paths & RP_SUBR) ? 0 : RSUBOP(rp))
+#define RP_RLOP(rp) (((rp)->paths & RP_SUBR) ? RSUBOP(rp) : 0)
 
-/* Rule table (defined in rules.c) */
-extern struct rule rules[];
 
 #ifdef RULEGEN
 /*

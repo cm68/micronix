@@ -40,6 +40,15 @@ MANSRCS	= ccc.1
 include $(DEPTH)/GNUmakefile.inc
 
 #
+# The CP/M driver.  Same source with CPM defined: no fork/exec, a
+# CCC.SUB writer with SUBMIT's ':' prefixes, and the pass names
+# without paths.  Built with the tree's ccc for the CP/M target;
+# ccc.com is a raw image because the driver links with ld -R.
+#
+cpm: ccc.c
+	$(CCC) -m cpm -O -DCCC -o ccc.com ccc.c
+
+#
 # and the host driver: the same source without -DCCC, so it looks for
 # mxld rather than ld - on this machine "ld" is the host's linker and
 # emphatically not ours.  It goes in bin and not libexec, being the

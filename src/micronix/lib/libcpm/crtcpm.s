@@ -110,13 +110,21 @@ nobss:
 	djnz	2b				; loop for cmd bytes
 
 6:
-	push	hl
+	push	hl			; the first word pointer
 
+;
+;	main(argc, argv): the first argument rides in HL and the
+;	second is on the stack, directly below the return address -
+;	the same shape crt0.s gives it.  The argv vector itself is the
+;	pointer array just built on the stack, terminator and all, and
+;	it stays there for the life of the program.
+;
 	ld		hl,0
-	add		hl,sp
-	push	hl
-	push	bc
-
+	add		hl,sp			; hl = &argv[0]
+	ex		de,hl
+	push	de			; argv, the stack argument
+	ld		h,b			; argc, the first argument
+	ld		l,c
 	call	_main			; exit(main(argc, argv))
 	push	hl
 	call	_exit

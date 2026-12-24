@@ -6,11 +6,12 @@
 #include "expr.h"
 #include "astops.h"
 #include "opcodes.h"
-#include <stdlib.h>
+#include "sys.h"
 
 extern void errout(char *);
-#include <string.h>
+#ifdef DEBUG
 #include <stdio.h>
+#endif
 
 #ifdef DEBUG
 #include "debug.h"

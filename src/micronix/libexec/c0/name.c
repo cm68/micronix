@@ -6,9 +6,11 @@
  * and popping for close.  very simple and fast
  */
 
-#include <stdlib.h>
+#include "p1mem.h"
 #include "p1core.h"
+#include "error.h"
 #include "p1name.h"
+#include "p1type.h"
 #include "p1stmt.h"
 #include "p1lex.h"
 #include "p1pblk.h"
@@ -60,7 +62,7 @@ void
 popScope()
 {
     struct name **pp, *n;
-    struct local *grabbed, *grabtail;
+    struct local *grabbed, **grabtail;
 
 #ifdef DEBUG
     if (VERBOSE(V_SCOPE)) {
@@ -83,7 +85,7 @@ popScope()
      * Names may be interleaved due to phase 1 preserving globals.
      */
     grabbed = NULL;
-    grabtail = NULL;
+    grabtail = &grabbed;
     pp = &names;
     while ((n = *pp) != NULL) {
         if (n->level > lexlevel) {
@@ -124,15 +126,13 @@ popScope()
              * declaration one block deeper still became a slot.
              */
             if (phase == 1 && lexlevel >= 2 && !n->is_tag &&
-                !notaslot(n) &&
+                !((n->type && (n->type->flags & TF_FUNC)) ||
+                  (n->sclass & SC_EXTERN)) &&
                 (n->kind == kvar || n->kind == klocal)) {
                 struct local *copy = mklocal(n);
 
-                if (grabtail)
-                    grabtail->next = copy;
-                else
-                    grabbed = copy;
-                grabtail = copy;
+                *grabtail = copy;
+                grabtail = &copy->next;
             }
             *pp = n->chain;  /* Unlink from list */
             n->chain = deadNames;  /* park on graveyard for cleanupParse */
@@ -149,10 +149,8 @@ popScope()
      * block has to come before anything nested in it or the two share
      * space they cannot share.  Going in front restores that order.
      */
-    if (grabbed) {
-        grabtail->next = blockLocals;
-        blockLocals = grabbed;
-    }
+    *grabtail = blockLocals;
+    blockLocals = grabbed;
 }
 
 /*
@@ -192,13 +190,8 @@ dropName(struct name *n)
  *   n - Scope name for debugging (currently unused)
  */
 void
-pushScope(char *n)
+pushScope(void)
 {
-#ifdef DEBUG
-    if (VERBOSE(V_SCOPE)) {
-        fdprintf(2, "pushScope(%s): %d -> %d (phase=%d)\n", n ? n : "?", lexlevel, lexlevel + 1, phase);
-    }
-#endif
     lexlevel++;
     /*
      * Number the blocks within a function as they are entered, so a
@@ -221,16 +214,6 @@ unsigned char
 curblk(void)
 {
     return lexlevel < MAXBLKLVL ? blkIdAt[lexlevel] : 0;
-}
-
-/*
- * Hand the pending block locals back, so the next function starts
- * empty.  Called by capLocals once it has taken the list.
- */
-void
-clrblklocs(void)
-{
-    blockLocals = NULL;
 }
 
 /*

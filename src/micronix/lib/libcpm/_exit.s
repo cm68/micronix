@@ -17,6 +17,24 @@ __exit:
 	call	__cpm_clean
 	pop	hl		;return address
 	pop	de		;exit status, straight into de for bdos
+	;CP/M 3 return code: non-zero status must be in FFxx, but
+	;FFFD (BDOS fatal), FFFE (CTRL-C) and FFFF (108 get) are special.
+	ld	a,d
+	or	e
+	jr	z,9f
+	ld	d,0ffh
+	ld	a,e
+	cp	0fdh
+	jr	z,8f
+	cp	0feh
+	jr	z,8f
+	cp	0ffh
+	jr	z,8f
+	jr	7f
+8:	ld	de,0ff01h
+	jr	7f
+9:	ld	de,0
+7:
 	ld	c,RETCODE
 	call	5
 	jp	0		;warm boot
