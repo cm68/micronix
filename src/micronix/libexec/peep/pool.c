@@ -17,8 +17,11 @@
  * quotes only, because the corpus itself contains "str%d".
  *
  * The state is two fields per string id - a long offset/map and a
- * one-byte hash - with only the first 256 ids in static storage and
- * further chunks allocated only when a file reaches them.
+ * 16-bit hash - with only the first 256 ids in static storage and
+ * further chunks allocated only when a file reaches them.  The hash
+ * folds its high bits back in on every byte; an 8-bit shift-only hash
+ * kept just the last three characters, so every .db line collided and
+ * the pool scan became quadratic.
  */
 #include <string.h>
 #include <stdlib.h>
@@ -47,9 +50,9 @@
  */
 #define POOLBASE	256
 static long spos0[POOLBASE];
-static unsigned char shash0[POOLBASE];
+static unsigned short shash0[POOLBASE];
 static long *spos_ch[POOLMAX / POOLBASE + 1];
-static unsigned char *shash_ch[POOLMAX / POOLBASE + 1];
+static unsigned short *shash_ch[POOLMAX / POOLBASE + 1];
 #define SPOS(i) (spos_ch[(i) >> 8][(i) & (POOLBASE - 1)])
 #define SHASH(i) (shash_ch[(i) >> 8][(i) & (POOLBASE - 1)])
 static int nstr;			/* highest id seen + 1 */
@@ -59,7 +62,7 @@ growpool(int id)
 {
 	int base, n, i, c;
 	long *sp;
-	unsigned char *sh;
+	unsigned short *sh;
 
 	if (id < POOLBASE)
 		return;
@@ -71,7 +74,7 @@ growpool(int id)
 	if (n > POOLBASE)
 		n = POOLBASE;
 	sp = malloc(n * sizeof(long));
-	sh = malloc(n);
+	sh = malloc(n * sizeof(unsigned short));
 	if (!sp || !sh) {
 		errout("peep: out of memory\n");
 		exit(1);
@@ -180,7 +183,7 @@ poolscan(void)
 	char line[KLEN];
 	int id, i, j, n;
 	long at;
-	unsigned char h;
+	unsigned short h;
 	char *p;
 
 	nstr = 0;
@@ -208,7 +211,7 @@ poolscan(void)
 				SPOS(id) = at;
 			h = SHASH(id);
 			for (p = line; *p; p++)
-				h = (h << 3) + (unsigned char)*p;
+				h = (h << 3) + (h >> 13) + (unsigned char)*p;
 			SHASH(id) = h;
 		} else {
 			id = -1;
