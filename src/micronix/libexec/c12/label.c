@@ -210,6 +210,8 @@ label(Expr *e)
 	case NEG:
 	case NOT:
 		e->regs = l ? l : 1;
+		if (e->op == NOT && z280imm(e->left) && e->regs < 2)
+			e->regs = 2;
 		return;
 
 	/*
@@ -243,9 +245,10 @@ label(Expr *e)
 		/* A struct pointer step in IX/IY is LDA IX/IY,(IX/IY+dd)
 		 * and needs no second register. */
 		e->regs = l;
-		if (e->regs < 2 && !z280imm(e) &&
+		if (e->regs < 2 &&
 		    (e->u.incdec.amt != 1 ||
-		     (e->left->op != LOCALVAR && e->left->op != INDEX)))
+		     (!z280imm(e) &&
+		      e->left->op != LOCALVAR && e->left->op != INDEX)))
 			e->regs = 2;
 		if (!e->regs)
 			e->regs = 1;
@@ -269,7 +272,8 @@ label(Expr *e)
 			goto binary;
 		/* fall through */
 	case PLUS:
-		if (z280imm(e)) {
+		if (z280imm(e) && !(e->left &&
+		    (e->left->op == SYM || e->left->op == SYMREF))) {
 			e->regs = l ? l : 1;
 			return;
 		}
