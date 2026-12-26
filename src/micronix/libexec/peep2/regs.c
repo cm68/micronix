@@ -176,7 +176,9 @@ memok(char *p)
 	if (*p != '(')
 		return 0;
 	r = regat(p + 1);
-	return r == R_HL || r == R_IX || r == R_IY;
+	if (r == R_HL)
+		return p[3] == ')';
+	return r == R_IX || r == R_IY;
 }
 
 /*
@@ -272,6 +274,8 @@ reads(char *insn)
 	}
 	if (strcmp(m, "lda") == 0)
 		return allregs(o2);
+	if (strcmp(m, "exts") == 0)
+		return strcmp(op, "hl") == 0 ? R_HL : R_A;
 	if (strcmp(m, pstr34) == 0)
 		return allregs(op);
 	if (strcmp(m, pstr33) == 0)
@@ -348,6 +352,8 @@ writes(char *insn)
 		return dstregs(op, &rd);
 	if (strcmp(m, "lda") == 0)
 		return dstregs(op, &rd);
+	if (strcmp(m, "exts") == 0)
+		return strcmp(op, "hl") == 0 ? R_DE : R_HL;
 	if (strcmp(m, pstr33) == 0)
 		return allregs(op);
 	if (strcmp(m, pstr34) == 0)

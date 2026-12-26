@@ -65,6 +65,8 @@ int n_hlarg = 0;
 int n_pushimm = 0;
 int n_ldamove = 0;
 int n_ldaload = 0;
+int n_hlidx = 0;
+int n_exts = 0;
 int n_idxbase = 0;
 int n_exadd = 0;
 int n_shiftrun = 0;
@@ -1803,12 +1805,255 @@ r_ldhla(void)
 	return 1;
 }
 
+/*
+ * Runs of pointer steps before a memory operation.  On the Z280 an
+ * HL-relative address can carry a displacement, so:
+ *
+ *	inc hl / inc hl / inc hl / inc hl / ld a,(hl)
+ *
+ * is one "ld a,(hl+4)".  The steps only move HL and touch no flags;
+ * once the displacement is folded into the instruction, the sequence
+ * is gone.  HL must be dead after the operation because it no longer
+ * ends up stepped, except when the operation itself overwrites HL.
+ * A net-zero run is always removable.
+ */
+static int
+hlstep(char *k, int *d)
+{
+	if (strcmp(k, "inc hl") == 0) {
+		*d = 1;
+		return 1;
+	}
+	if (strcmp(k, "dec hl") == 0) {
+		*d = -1;
+		return 1;
+	}
+	return 0;
+}
+
+/*
+ * The target forms the Z280 assembler can spell with (hl+dd), with
+ * their original and folded sizes.  usesval marks ld (hl),hl, whose
+ * stored value is HL itself and would change along with the address.
+ * writeshl marks ld hl,(hl), which replaces HL with the loaded word.
+ */
+static char *hlu[] = {
+	"add a,(hl)", "adc a,(hl)", "sub (hl)", "sbc a,(hl)",
+	"and (hl)", "xor (hl)", "or (hl)", "cp (hl)", 0
+};
+
+static int
+hlindexed(char *key, int delta, char *out, int *oldlen, int *newlen,
+	int *writeshl, int *usesval)
+{
+	char *p, *q, *r;
+	int i;
+
+	*oldlen = 1;
+	*newlen = 4;
+	*writeshl = 0;
+	*usesval = 0;
+
+	if (strcmp(key, "ld a,(hl)") == 0 ||
+	    strcmp(key, "ld (hl),a") == 0) {
+		/* byte load/store */
+	} else if (strcmp(key, "ld hl,(hl)") == 0) {
+		*writeshl = 1;
+	} else if (strcmp(key, "ld (hl),hl") == 0) {
+		*usesval = 1;
+	} else if (strcmp(key, "inc (hl)") == 0 ||
+		   strcmp(key, "dec (hl)") == 0) {
+		/* read-modify-write */
+	} else {
+		for (i = 0; hlu[i]; i++)
+			if (strcmp(key, hlu[i]) == 0)
+				break;
+		if (!hlu[i]) {
+			if (strncmp(key, "ld (hl),", 8) != 0)
+				return 0;
+			if (key[8] == 0 || regat(key + 8) != 0)
+				return 0;
+			*oldlen = 2;
+			*newlen = 5;
+		}
+	}
+
+	for (p = key; *p; p++)
+		if (p[0] == '(' && p[1] == 'h' && p[2] == 'l' &&
+		    p[3] == ')')
+			break;
+	if (!*p)
+		return 0;
+	q = out;
+	for (r = key; r < p; r++)
+		*q++ = *r;
+	if (delta > 0)
+		q = fmtstr(q, "(hl+%d)", delta);
+	else
+		q = fmtstr(q, "(hl-%d)", -delta);
+	for (r = p + 4; *r; r++)
+		*q++ = *r;
+	*q = 0;
+	return 1;
+}
+
+int
+r_hlidx(void)
+{
+	char buf[KLEN + 16];
+	char key[KLEN + 16];
+	int d, delta, n, i, k, last, oldlen, newlen, writeshl, usesval;
+
+	if (win[0].kind != L_INSN || !hlstep(win[0].key, &d))
+		return 0;
+	delta = d;
+	n = 1;
+	last = 0;
+	for (;;) {
+		i = nextsig(last);
+		if (i < 0 || win[i].kind != L_INSN || !hlstep(win[i].key, &d))
+			break;
+		delta += d;
+		n++;
+		last = i;
+	}
+	k = nextsig(last);
+	if (delta == 0) {
+		for (i = last; i >= 0; i--)
+			if (win[i].kind == L_INSN)
+				delline(i, 1);
+		n_hlidx++;
+		saved += n;
+		return 1;
+	}
+	if (k < 0 || win[k].kind != L_INSN)
+		return 0;
+	if (!hlindexed(win[k].key, delta, key, &oldlen, &newlen,
+	    &writeshl, &usesval))
+		return 0;
+	if (usesval)
+		return 0;
+	if (!writeshl && !isdead(R_HL, k + 1))
+		return 0;
+	if (n + oldlen < newlen)
+		return 0;
+
+	fmtstr(buf, "\t%s\n", key);
+	delline(k, 1);
+	insline(k, buf);
+	for (i = last; i >= 0; i--)
+		if (win[i].kind == L_INSN)
+			delline(i, 1);
+	n_hlidx++;
+	saved += n + oldlen - newlen;
+	return 1;
+}
+
+/*
+ * Sign extension of A into HL:
+ *
+ *	ld l,a / rla / sbc a,a / ld h,a
+ *
+ * is one EXTS A.  The same shape with the byte already in L, H or B
+ * starts with a load of that register into A and L, and folds to
+ * "ld a,r / exts a".  The original leaves A holding the sign mask
+ * (00 or ff) and sets the flags through rla/sbc, so A and the flags
+ * have to be dead afterwards for the one-instruction form to stand in.
+ */
+int
+r_exts(void)
+{
+	char buf[KLEN + 8];
+	char *k;
+	int j1, j2, j3, j4, r;
+
+	if (win[0].kind != L_INSN)
+		return 0;
+	k = win[0].key;
+
+	if (strcmp(k, "ld l,a") == 0) {
+		j1 = nextsig(0);
+		if (j1 < 0 || !is(j1, "rla"))
+			return 0;
+		j2 = nextsig(j1);
+		if (j2 < 0 || !is(j2, "sbc a,a"))
+			return 0;
+		j3 = nextsig(j2);
+		if (j3 < 0 || !is(j3, "ld h,a"))
+			return 0;
+		if (!isdead(R_A | R_F, j3 + 1))
+			return 0;
+		delline(j3, 1);
+		delline(j2, 1);
+		delline(j1, 1);
+		replace(1, "\texts a\n");
+		n_exts++;
+		saved += 2;
+		return 1;
+	}
+
+	if (strcmp(k, "ld a,l") == 0) {
+		j1 = nextsig(0);
+		if (j1 < 0 || !is(j1, "rla"))
+			return 0;
+		j2 = nextsig(j1);
+		if (j2 < 0 || !is(j2, "sbc a,a"))
+			return 0;
+		j3 = nextsig(j2);
+		if (j3 < 0 || !is(j3, "ld h,a"))
+			return 0;
+		if (!isdead(R_A | R_F, j3 + 1))
+			return 0;
+		delline(j3, 1);
+		delline(j2, 1);
+		delline(j1, 1);
+		insline(j1, "\texts a\n");
+		n_exts++;
+		saved += 1;
+		return 1;
+	}
+
+	if (strncmp(k, "ld l,", 5) != 0 || k[5] == 0 || k[6] != 0)
+		return 0;
+	if (!strchr("bcdehl", k[5]))
+		return 0;
+	r = k[5];
+	j1 = nextsig(0);
+	if (j1 < 0 || win[j1].kind != L_INSN ||
+	    strncmp(win[j1].key, "ld a,", 5) != 0 ||
+	    win[j1].key[5] != r || win[j1].key[6] != 0)
+		return 0;
+	j2 = nextsig(j1);
+	if (j2 < 0 || !is(j2, "rla"))
+		return 0;
+	j3 = nextsig(j2);
+	if (j3 < 0 || !is(j3, "sbc a,a"))
+		return 0;
+	j4 = nextsig(j3);
+	if (j4 < 0 || !is(j4, "ld h,a"))
+		return 0;
+	if (!isdead(R_A | R_F, j4 + 1))
+		return 0;
+	delline(j4, 1);
+	delline(j3, 1);
+	delline(j2, 1);
+	delline(j1, 1);
+	insline(j1, "\texts a\n");
+	fmtstr(buf, "\tld a,%c\n", r);
+	replace(1, buf);
+	n_exts++;
+	saved += 2;
+	return 1;
+}
+
 int
 applyrules(void)
 {
 	char *k = win[0].key;
 
 	switch (k[0]) {
+	case 'd':
+		return r_hlidx();
 	case 'e':
 		if (r_exx())
 			return 1;
@@ -1822,7 +2067,9 @@ applyrules(void)
 	case 'c':
 		return r_hlarg();
 	case 'i':
-		return r_incsp();
+		if (r_incsp())
+			return 1;
+		return r_hlidx();
 	case 'o':
 		if (r_masknoop())
 			return 1;
@@ -1895,6 +2142,8 @@ applyrules(void)
 			return 1;
 		if (r_reuse())			/* ld de,n ; add hl,de -> add hl,bc */
 			return 1;
+		if (r_exts())			/* sign extend A into HL -> exts a */
+			return 1;
 		return r_constdup();		/* ld reg,const already there */
 	}
 	return 0;
@@ -1935,6 +2184,8 @@ report(void)
 		"  ldamove %d  ldaload %d\n",
 		n_masknoop, n_ldhla, n_idxbase, n_exadd, n_ldamove,
 		n_ldaload);
+	errout(buf);
+	p = fmtstr(buf, "peep: hlidx %d  exts %d\n", n_hlidx, n_exts);
 	errout(buf);
 }
 
