@@ -39,17 +39,66 @@ shouldpres(Expr *e)
  * wants the bit number subtracts the one (the RF_POW2 transform and the
  * SET/RES emitters in lower.c).
  */
+#ifdef CCC
+/*
+ * Native build: the long arrives in HL':HL and the biased answer goes
+ * back in A.  Shifting in registers avoids a qshr call per bit; the
+ * body only uses E besides the argument and flags, so BC and the index
+ * registers survive as the calling convention requires.
+ */
+asm {
+	.text
+_ispow2::
+	.abi	_ispow2,2
+	ld	a,h
+	or	l
+	exx
+	or	h
+	or	l
+	exx
+	ret	z		; n == 0, and A is already 0
+	ld	e,1		; exponent+1 for n == 1
+isp2loop:
+	bit	0,l
+	jr	nz,isp2one
+	exx
+	srl	h
+	rr	l
+	exx
+	rr	h
+	rr	l
+	inc	e
+	jr	isp2loop
+isp2one:
+	ld	a,l
+	cp	1
+	jr	nz,isp2fail
+	ld	a,h
+	or	a
+	jr	nz,isp2fail
+	exx
+	ld	a,h
+	or	l
+	exx
+	jr	nz,isp2fail
+	ld	a,e
+	ret
+isp2fail:
+	xor	a
+	ret
+}
+#else
 unsigned char
 ispow2(unsigned long n)
 {
 	int i;
 	/*
-	 * Divide down rather than shift up: a constant shifted by the
-	 * loop counter has twice now found untested corners of this
+	 * Host build: divide down rather than shift up: a constant shifted
+	 * by the loop counter has twice now found untested corners of this
 	 * compiler's own shift lowering, and this predicate must agree
 	 * between the host build and the self-hosted one before either
-	 * can be trusted.  Right shift by constant 1 is the dullest
-	 * long operation there is.
+	 * can be trusted.  Right shift by constant 1 is the dullest long
+	 * operation there is.
 	 */
 	if (n == 0) return 0;
 	for (i = 1; n != 1; i++) {
@@ -59,6 +108,7 @@ ispow2(unsigned long n)
 	}
 	return i;
 }
+#endif
 /*
  * Match pattern byte against expression
  */
