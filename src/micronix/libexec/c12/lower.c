@@ -50,6 +50,7 @@ void matflag(unsigned char r);
 void normtree(Expr *e);
 Expr * step(Expr *e);
 static void longincomplete(Expr *e);
+void loadlongc(long v);
 Expr * valtohl(Expr *e);
 
 /*
@@ -347,6 +348,167 @@ trycpwcmp(Expr *e)
 		out("\tjr nz,$+3\n\tscf\n");
 	dest = e->dest;
 	freeexpr(e);
+	if (dest == DEST_FLAGS) {
+		n = mkcode('B', f);
+	} else {
+		matflag(f);
+		n = mkcode('B', R_A);
+		n->op = INA;
+	}
+	n->dest = dest;
+	return n;
+}
+
+/*
+ * Emit the failure marker after an operand of a bit comparison has
+ * already been evaluated; there is no way back to the generic path
+ * without evaluating it twice.
+ */
+static Expr *
+bitcmpfail(Expr *x, unsigned char dest)
+{
+	Expr *n;
+
+	longincomplete(x);
+	freeexpr(x);
+	if (dest == DEST_FLAGS) {
+		n = mkcode('B', F_Z);
+	} else {
+		matflag(F_Z);
+		n = mkcode('B', R_A);
+		n->op = INA;
+	}
+	n->dest = dest;
+	return n;
+}
+
+/*
+ * (x & mask) == 0 or != 0, where mask is one bit: the result is just
+ * that bit of x, in Z or NZ.  The generic paths turn the AND into qand
+ * (or a byte-pair AND) and then the equality into qcmp (or sbc/or), but
+ * the value of the AND is never wanted, only whether the one bit is
+ * clear.  Lower it before dolongbin or the word comparison staging:
+ * evaluate x once where it naturally lands, then test the appropriate
+ * byte and bit.  For a long in HL':HL the low word is HL and the high
+ * word is HL', so a bit in the high word is tested between exx pairs;
+ * exx does not disturb flags.
+ */
+static Expr *
+trybitcmp(Expr *e)
+{
+	Expr *andn, *x, *maskn, *n;
+	unsigned long mask;
+	unsigned char op = e->op;
+	unsigned char w, f, dest, bit;
+	int k, shadow;
+	char r;
+
+	if (op != EQ && op != NEQ)
+		return 0;
+	if (!e->left || !e->right)
+		return 0;
+	if (e->right->op == NUMBER && e->right->u.val == 0)
+		andn = e->left;
+	else if (e->left->op == NUMBER && e->left->u.val == 0)
+		andn = e->right;
+	else
+		return 0;
+	if (!andn || andn->op != AND)
+		return 0;
+	if (andn->right && andn->right->op == NUMBER) {
+		maskn = andn->right;
+		x = andn->left;
+	} else if (andn->left && andn->left->op == NUMBER) {
+		maskn = andn->left;
+		x = andn->right;
+	} else
+		return 0;
+	if (!x || x->op == NUMBER)
+		return 0;
+	w = andn->width;
+	if (!ISBYTE(w) && !ISWORD(w) && !ISLONG(w))
+		return 0;
+	mask = (unsigned long)maskn->u.val;
+	if (ISBYTE(w))
+		mask &= 0xffL;
+	else if (ISWORD(w))
+		mask &= 0xffffL;
+	bit = ispow2(mask);
+	if (bit == 0)
+		return 0;
+	k = (int)bit - 1;
+	if (ISBYTE(w) && k > 7)
+		return 0;
+	if (ISWORD(w) && k > 15)
+		return 0;
+	if (ISLONG(w) && k > 31)
+		return 0;
+
+	/* Detach x and discard the comparison and AND wrappers. */
+	if (e->left == andn)
+		e->left = 0;
+	else
+		e->right = 0;
+	if (andn->left == x)
+		andn->left = 0;
+	else
+		andn->right = 0;
+	freeexpr(andn);
+	dest = e->dest;
+	freeexpr(e);
+
+	/* Evaluate x once, keeping its value out of the way of the test. */
+	setdest(x, DEST_VALUE);
+	assign(x, R_HL);
+	x = rewrite1(x);
+	if (!x)
+		return bitcmpfail(x, dest);
+	if (x->op == NUMBER) {
+		if (ISBYTE(w)) {
+			outf(p2_lda, (int)(x->u.val & 0xff));
+			freeexpr(x);
+			x = mkcode(w, R_A);
+			x->op = INA;
+		} else {
+			if (ISLONG(w))
+				loadlongc(x->u.val);
+			else
+				outf(p2_ldhl, (int)(x->u.val & 0xffff));
+			freeexpr(x);
+			x = mkcode(w, R_HL);
+			x->op = INHL;
+		}
+	}
+
+	shadow = 0;
+	if (ISBYTE(w)) {
+		if (x->op != INA) {
+			switch (x->op) {
+			case INE: out("\tld a,e\n"); break;
+			case INHL: out("\tld a,l\n"); break;
+			default:
+				return bitcmpfail(x, dest);
+			}
+		}
+		r = 'a';
+	} else if (ISWORD(w)) {
+		x = valtohl(x);
+		if (!x || x->op != INHL)
+			return bitcmpfail(x, dest);
+		r = (k & 8) ? 'h' : 'l';
+	} else {
+		if (x->op != INHL)
+			return bitcmpfail(x, dest);
+		shadow = (k >= 16);
+		r = (k & 8) ? 'h' : 'l';
+	}
+	if (shadow)
+		out("\texx\n");
+	outf("\tbit %d,%c\n", k & 7, r);
+	if (shadow)
+		out("\texx\n");
+	freeexpr(x);
+	f = (op == EQ) ? F_Z : F_NZ;
 	if (dest == DEST_FLAGS) {
 		n = mkcode('B', f);
 	} else {
@@ -2154,6 +2316,10 @@ rewrite1(Expr *e)
 	if (!e) return 0;
 
 	n = trycpwcmp(e);
+	if (n)
+		return n;
+
+	n = trybitcmp(e);
 	if (n)
 		return n;
 
