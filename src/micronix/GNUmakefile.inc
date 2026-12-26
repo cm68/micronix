@@ -316,6 +316,13 @@ INSTALLMODE = @if [ -n "$(strip $(MODE))" ] ; then \
 .DELETE_ON_ERROR:
 
 #
+# Per-directory additions: variant objects to remove on clean, and
+# extra commands run after the generic library install.
+#
+CLEANMORE	?=
+INSTALLMORE	?= :
+
+#
 # "make" means "make all".
 #
 # The default goal is otherwise the first real target below, which is
@@ -474,6 +481,7 @@ install: $(TARGET)
 	mkdir -p $(LIBINSTDIR)
 	rm -f $(LIBINSTDIR)/$(TARGET)
 	cp $(TARGET) $(LIBINSTDIR)/$(TARGET)
+	$(INSTALLMORE)
 	$(INSTALLMAN)
 else
 #
@@ -607,7 +615,7 @@ install-hwsim: $(MNIX) $(SETDEV)
 ifndef OWN_CLEAN
 clean:
 	$(RECURSE)
-	rm -f $(OBJS) $(DOCFILES) *.nam *.tok *.x
+	rm -f $(OBJS) $(CLEANMORE) $(DOCFILES) *.nam *.tok *.x
 endif
 
 clobber: clean

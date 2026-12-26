@@ -515,11 +515,17 @@ src/micronix/cmd/yacc/yacc
 src/micronix/cmd/yacc/liby.a
 src/micronix/libexec/astpp/astpp
 src/micronix/libexec/c0/c0
+src/micronix/libexec/c02/c02
 src/micronix/libexec/c1/c1
 src/micronix/libexec/c1/mkruleidx
 src/micronix/libexec/c1/ruleidx.c
+src/micronix/libexec/c12/c12
+src/micronix/libexec/c12/mkruleidx
+src/micronix/libexec/c12/ruleidx.c
 src/micronix/libexec/pass0/pass0
+src/micronix/libexec/pass02/pass02
 src/micronix/libexec/peep/peep
+src/micronix/libexec/peep2/peep2
 src/micronix/lib/libccc/libccc.a
 src/micronix/lib/libu/libu.a
 src/micronix/lib/libutil/libutil.a

@@ -30,6 +30,7 @@ CFLAGS	= -O -x
 AR	= ar
 LIBDIR	= /lib
 TARGET	= libunix.a
+Z2TARGET = libunix2.a
 
 #
 # The man2 pages, listed outright: cmd/make has no $(wildcard), so a
@@ -69,6 +70,29 @@ COBJS	= signal.o lseek.o seek.o rename.o execvpe.o \
 OBJS	= $(AOBJS) $(COBJS)
 
 #
+# The Z280 variant of the system-call layer and startup object.
+#
+Z2AOBJS1 = access.2.o alarm.2.o _break.2.o chdir.2.o chmod.2.o chown.2.o \
+	close.2.o creat.2.o dup.2.o dup2.2.o errno.2.o exec.2.o execve.2.o \
+	execv.2.o exit.2.o _exit.2.o fork.2.o fstat.2.o getpid.2.o getuid.2.o \
+	jobctl.2.o kill.2.o link.2.o mkdir.2.o mknod.2.o mount.2.o nice.2.o \
+	rmdir.2.o
+
+Z2AOBJS2 = sysopen.2.o pause.2.o perror.2.o pipe.2.o read.2.o reboot.2.o \
+	seekraw.2.o select.2.o setuid.2.o _signal.2.o sleep.2.o stat.2.o \
+	stime.2.o sbrk.2.o sync.2.o time.2.o times.2.o umount.2.o \
+	unlink.2.o wait.2.o write.2.o ioctl.2.o fputc.2.o fgetc.2.o \
+	ftruncate.2.o
+
+Z2COBJS = signal.2.o lseek.2.o seek.2.o rename.2.o execvpe.2.o \
+	buf.2.o cleanup.2.o fclose.2.o fflush.2.o filbuf.2.o flsbuf.2.o \
+	fopen.2.o fread.2.o freopen.2.o fwrite.2.o fseek.2.o ftell.2.o \
+	rewind.2.o setbuf.2.o ungetc.2.o gets.2.o puts.2.o putchar.2.o \
+	printf.2.o fprintf.2.o scanf.2.o fscanf.2.o isatty.2.o open.2.o
+
+Z2OBJS	= $(Z2AOBJS1) $(Z2AOBJS2) $(Z2COBJS)
+
+#
 # crt0 is not in the archive.  It is the startup the linker puts in
 # front of every program, named by the driver, so it is installed
 # beside libunix.a rather than packed into it.
@@ -84,13 +108,19 @@ OBJS	= $(AOBJS) $(COBJS)
 #
 CRT0	= crt0.o
 
-all: $(TARGET) $(CRT0)
+all: $(TARGET) $(Z2TARGET) $(CRT0) crt02.o
 
 $(TARGET): $(OBJS)
 	rm -f $(TARGET)
 	$(AR) cr $(TARGET) $(AOBJS1)
 	$(AR) r $(TARGET) $(AOBJS2)
 	$(AR) r $(TARGET) $(COBJS)
+
+$(Z2TARGET): $(Z2OBJS)
+	rm -f $(Z2TARGET)
+	$(AR) cr $(Z2TARGET) $(Z2AOBJS1)
+	$(AR) r $(Z2TARGET) $(Z2AOBJS2)
+	$(AR) r $(Z2TARGET) $(Z2COBJS)
 
 #
 # One entry for each group: $* is the target without its suffix,
@@ -106,10 +136,33 @@ $(COBJS): $*.c
 $(CRT0): crt0.s
 	$(CC) $(CFLAGS) -c crt0.s
 
-install: $(TARGET) $(CRT0)
+crt02.o: crt0.s
+	$(CC) -2 $(CFLAGS) -c -o $@ crt0.s
+
+#
+# The Z280 variant compiles the same sources with -2.
+#
+# Clear the built-in suffix list first.  A target foo.2.o ends in .o as
+# well as .2.o, and with both suffixes make scans the directory twice
+# for every object; on the libc source directory that exhausts its
+# heap.  The normal objects have explicit rules below and need no
+# suffix list at all.
+#
+.SUFFIXES :
+.SUFFIXES : .s .c .2.o
+
+.s.2.o :
+	$(CC) -2 $(CFLAGS) -c -o $@ $<
+
+.c.2.o :
+	$(CC) -2 $(CFLAGS) -c -o $@ $<
+
+install: $(TARGET) $(Z2TARGET) $(CRT0) crt02.o
 	mkdir -p $(LIBDIR)
 	cp $(TARGET) $(LIBDIR)/$(TARGET)
+	cp $(Z2TARGET) $(LIBDIR)/$(Z2TARGET)
 	cp $(CRT0) $(LIBDIR)/$(CRT0)
+	cp crt02.o $(LIBDIR)/crt02.o
 	mkdir -p $(MANDIR)
 	cp $(MAN) $(MANDIR)
 
@@ -125,7 +178,7 @@ clean:
 	find . -name "*.o" -print -o -name "*.nam" -print -o -name "*.tok" -print -o -name "*.x" -print | xargs rm -f
 
 clobber: clean
-	rm -f $(TARGET)
+	rm -f $(TARGET) $(Z2TARGET) crt02.o
 
 #
 # verify - the inverse of install: every installed artifact against
@@ -133,9 +186,11 @@ clobber: clean
 # second build to prove the rebuild matches what the first
 # generation installed.
 #
-verify: $(TARGET) $(CRT0)
+verify: $(TARGET) $(Z2TARGET) $(CRT0) crt02.o
 	cmp $(TARGET) $(LIBDIR)/$(TARGET)
+	cmp $(Z2TARGET) $(LIBDIR)/$(Z2TARGET)
 	cmp $(CRT0) $(LIBDIR)/$(CRT0)
+	cmp crt02.o $(LIBDIR)/crt02.o
 	cmp Intro.2 $(MANDIR)/Intro.2
 	cmp access.2 $(MANDIR)/access.2
 	cmp break.2 $(MANDIR)/break.2

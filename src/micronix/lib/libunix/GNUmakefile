@@ -79,7 +79,32 @@ ASSRCS	= access.s alarm.s _break.s chdir.s chmod.s chown.s close.s select.s \
 	 unlink.s wait.s write.s ioctl.s fputc.s fgetc.s ftruncate.s
 OBJS	= $(ASSRCS:.s=.o) $(CSRCS:.c=.o)
 
+#
+# Z280 variant of the system-call layer and startup object.
+#
+Z2OBJS	= $(ASSRCS:.s=.2.o) $(CSRCS:.c=.2.o)
+TARGETS	= libunix2.a crt02.o
+CLEANMORE = $(Z2OBJS)
+INSTALLMORE = mkdir -p $(LIBINSTDIR); rm -f $(LIBINSTDIR)/libunix2.a $(LIBINSTDIR)/crt02.o; cp libunix2.a crt02.o $(LIBINSTDIR)
+
 include $(DEPTH)/GNUmakefile.inc
+
+install: $(TARGETS)
+
+$(Z2OBJS): $(HSRCS) $(SYSHDRS)
+
+%.2.o: %.c
+	$(CCC) -2 $(CCFLAGS) $(INC) -c -o $@ $<
+
+%.2.o: %.s
+	$(CCC) -2 $(CCFLAGS) -c -o $@ $<
+
+libunix2.a: $(Z2OBJS)
+	rm -f $@
+	$(LIB) cr $@ $(Z2OBJS)
+
+crt02.o: crt0.s
+	$(CCC) -2 $(CCFLAGS) -c -o $@ $<
 
 all: $(CRT0)
 

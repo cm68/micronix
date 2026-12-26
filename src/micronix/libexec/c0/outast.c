@@ -222,8 +222,10 @@ expr_use(struct expr *e)
 		       (e->op == PLUS && isconst(e->left)))) ||
 		     (e->type->size == 2 &&
 		      ((e->op == PLUS &&
-			(smallconst(e->right) ||
-			 smallconst(e->left))) ||
+			((smallconst(e->right) &&
+			  !isregvalue(e->left)) ||
+			 (smallconst(e->left) &&
+			  !isregvalue(e->right)))) ||
 		       (e->op == MINUS && smallconst(e->right) &&
 			(l & AST_RES_MASK) == AST_RES_HL &&
 			!isregvalue(e->left)))))))

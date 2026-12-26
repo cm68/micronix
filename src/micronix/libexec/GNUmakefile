@@ -25,7 +25,7 @@
 #
 # vim: tabstop=4 shiftwidth=4 noexpandtab:
 
-DIRS = pass0 c0 c1 peep astpp
+DIRS = pass0 c0 c1 peep astpp pass02 c02 c12 peep2
 
 RECURSE = @for d in $(DIRS) ; do \
 		( cd $$d && $(MAKE) $@ ) || exit 1 ; \

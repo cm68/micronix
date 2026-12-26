@@ -267,6 +267,7 @@ $(MXTAR): $(MXTARSRC)
 #	make hostrt		put the runtime where it can find it
 #
 HOSTCCDIRS = libexec/pass0 libexec/c0 libexec/c1 libexec/peep \
+	     libexec/pass02 libexec/c02 libexec/c12 libexec/peep2 \
 	     cmd/asz cmd/ld libexec/astpp cmd/ccc
 
 hostcc: $(ARMX)
@@ -275,7 +276,9 @@ hostcc: $(ARMX)
 
 hostrt:
 	@mkdir -p $(HOSTROOT)/ccc/lib $(HOSTROOT)/ccc/include/sys $(HOSTROOT)/ccc/include/cpm
-	cp lib/libc/libc.a lib/libunix/libunix.a lib/libunix/crt0.o \
+	cp lib/libc/libc.a lib/libc/libc2.a \
+	   lib/libunix/libunix.a lib/libunix/libunix2.a \
+	   lib/libunix/crt0.o lib/libunix/crt02.o \
 	   lib/libccc/libccc.a lib/libfloat/libfloat.a $(HOSTROOT)/ccc/lib
 	#
 	# The CP/M runtime is the pass-only one: a target directory keeps
@@ -407,7 +410,9 @@ sysrt:
 	mkdir -p $(DESTDIR)$(PREFIX)/ccc/lib \
 		  $(DESTDIR)$(PREFIX)/ccc/include/sys \
 		  $(DESTDIR)$(PREFIX)/ccc/include/cpm
-	cp lib/libc/libc.a lib/libunix/libunix.a lib/libunix/crt0.o \
+	cp lib/libc/libc.a lib/libc/libc2.a \
+	   lib/libunix/libunix.a lib/libunix/libunix2.a \
+	   lib/libunix/crt0.o lib/libunix/crt02.o \
 	   lib/libccc/libccc.a lib/libfloat/libfloat.a \
 	   $(DESTDIR)$(PREFIX)/ccc/lib
 	cp include/*.h $(DESTDIR)$(PREFIX)/ccc/include

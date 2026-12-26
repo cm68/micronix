@@ -70,7 +70,7 @@ NOTBUILT_S = \
 
 # float.s is not an object here, but libfloat assembles it.  It has to
 # travel with the sources even though this archive does not contain it.
-EXTRA = float.s
+EXTRA = float.s csv2.s
 
 # Decided: ccc's longjmp.s owns _setjmp and _longjmp both, and the
 # setjmp.s that also defined them is gone.  It was never built, so
@@ -103,4 +103,28 @@ ASSRCS	= abs.s allsh.s alrsh.s asallsh.s asalrsh.s asar.s strdup.s \
 	 memcpy.s
 OBJS	= $(ASSRCS:.s=.o) $(CSRCS:.c=.o)
 
+#
+# Z280 variant: the same sources compiled and assembled with -2, and
+# csv2.s in place of the Z80 frame helpers.
+#
+Z2ASSRCS = $(patsubst csv.s,csv2.s,$(ASSRCS))
+Z2OBJS	= $(Z2ASSRCS:.s=.2.o) $(CSRCS:.c=.2.o)
+TARGETS	= libc2.a
+CLEANMORE = $(Z2OBJS)
+INSTALLMORE = mkdir -p $(LIBINSTDIR); rm -f $(LIBINSTDIR)/libc2.a; cp libc2.a $(LIBINSTDIR)/libc2.a
+
 include $(DEPTH)/GNUmakefile.inc
+
+$(Z2OBJS): $(HSRCS) $(SYSHDRS)
+
+%.2.o: %.c
+	$(CCC) -2 $(CCFLAGS) $(INC) -c -o $@ $<
+
+%.2.o: %.s
+	$(CCC) -2 $(CCFLAGS) -c -o $@ $<
+
+install: $(TARGETS)
+
+libc2.a: $(Z2OBJS)
+	rm -f $@
+	$(LIB) cr $@ $(Z2OBJS)

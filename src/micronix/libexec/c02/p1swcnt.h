@@ -1,0 +1,23 @@
+/*
+ * swcnt.c - switch and statement-count bookkeeping
+ *
+ * What swcnt.c exports.  The AST is written in two phases and the
+ * second needs to know how many statements each block held, which is
+ * what all the counting is for.
+ *
+ * One source's contract in one header, so a caller takes this and not
+ * everything else that used to share p1stmt.h with it.
+ */
+#ifndef _P1SWCNT_H
+#define _P1SWCNT_H
+
+#include "p1base.h"
+struct expr;
+struct type;
+struct name;
+struct local;
+
+void resetSwitch(void);             /* reset for new function */
+void pushSwitch(void);              /* enter switch statement */
+
+#endif

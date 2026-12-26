@@ -27,6 +27,7 @@ CFLAGS	= -O
 AR	= ar
 LIBDIR	= /lib
 TARGET	= libc.a
+Z2TARGET = libc2.a
 
 #
 # The man3 pages, listed outright: cmd/make has no $(wildcard), so a
@@ -90,7 +91,37 @@ COBJS	= rand.o srand1.o mkstemp.o mktemp.o permaloc.o \
 
 OBJS	= $(AOBJS) $(COBJS)
 
-all: $(TARGET)
+# The Z280 variant has the same objects compiled with -2, except that
+# csv2.s replaces csv.s.
+Z2AOBJS1 = abs.2.o allsh.2.o alrsh.2.o asallsh.2.o asalrsh.2.o asar.2.o \
+	strdup.2.o asdiv.2.o asladd.2.o asland.2.o asll.2.o \
+	asllrsh.2.o aslmul.2.o aslor.2.o aslr.2.o aslsub.2.o aslxor.2.o \
+	asmod.2.o asmul.2.o atoi.2.o bitfield.2.o blkclr.2.o bmove.2.o \
+	csv2.2.o brelop.2.o wrelop.2.o getsp.2.o idiv.2.o imul.2.o
+
+Z2AOBJS2 = index.2.o inout.2.o iregset.2.o isalpha.2.o isdigit.2.o islower.2.o \
+	isspace.2.o isupper.2.o ladd.2.o land.2.o lcom.2.o ldiv.2.o \
+	linc.2.o lldst.2.o llrsh.2.o lmul.2.o longjmp.2.o lor.2.o \
+	lrelop.2.o lsub.2.o lushr.2.o lxor.2.o max.2.o swap.2.o \
+	qadd.2.o qsub.2.o qand.2.o qor.2.o qxor.2.o qcom.2.o
+
+Z2AOBJS3 = qcmp.2.o qshl.2.o qsar.2.o qshr.2.o qinc.2.o qldst.2.o \
+	qmul.2.o qdiv.2.o op16.2.o tramp.2.o rcsv.2.o rindex.2.o \
+	shar.2.o shl16.2.o shll.2.o shlr.2.o strcat.2.o \
+	strchr.2.o strcmp.2.o strcpy.2.o swdisp.2.o swdispw.2.o oarg.2.o \
+	strlen.2.o strncat.2.o strncmp.2.o strncpy.2.o strrchr.2.o tolower.2.o \
+	toupper.2.o xtoi.2.o memcpy.2.o
+
+Z2COBJS = rand.2.o srand1.2.o mkstemp.2.o mktemp.2.o permaloc.2.o \
+	timezone.2.o ctime.2.o assert.2.o calloc.2.o malloc.2.o memcmp.2.o \
+	memset.2.o blkcpy.2.o ctype_.2.o getenv.2.o pnum.2.o \
+	qsort.2.o remove.2.o sprintf.2.o doprnt.2.o atol.2.o sscanf.2.o \
+	doscan.2.o fnum.2.o atof.2.o opendir.2.o system.2.o \
+	getpwent.2.o getgrent.2.o crypt.2.o getpass.2.o gtty.2.o stty.2.o
+
+Z2OBJS	= $(Z2AOBJS1) $(Z2AOBJS2) $(Z2AOBJS3) $(Z2COBJS)
+
+all: $(TARGET) $(Z2TARGET)
 
 $(TARGET): $(OBJS)
 	rm -f $(TARGET)
@@ -98,6 +129,13 @@ $(TARGET): $(OBJS)
 	$(AR) r $(TARGET) $(AOBJS2)
 	$(AR) r $(TARGET) $(AOBJS3)
 	$(AR) r $(TARGET) $(COBJS)
+
+$(Z2TARGET): $(Z2OBJS)
+	rm -f $(Z2TARGET)
+	$(AR) cr $(Z2TARGET) $(Z2AOBJS1)
+	$(AR) r $(Z2TARGET) $(Z2AOBJS2)
+	$(AR) r $(Z2TARGET) $(Z2AOBJS3)
+	$(AR) r $(Z2TARGET) $(Z2COBJS)
 
 #
 # One entry for each group: $* is the target without its suffix,
@@ -110,9 +148,28 @@ $(AOBJS): $*.s
 $(COBJS): $*.c
 	$(CC) $(CFLAGS) -c $*.c
 
-install: $(TARGET)
+#
+# The Z280 variant compiles the same sources with -2.
+#
+# Clear the built-in suffix list first.  A target foo.2.o ends in .o as
+# well as .2.o, and with both suffixes make scans the directory twice
+# for every object; on the libc source directory that exhausts its
+# heap.  The normal objects have explicit rules below and need no
+# suffix list at all.
+#
+.SUFFIXES :
+.SUFFIXES : .s .c .2.o
+
+.s.2.o :
+	$(CC) -2 $(CFLAGS) -c -o $@ $<
+
+.c.2.o :
+	$(CC) -2 $(CFLAGS) -c -o $@ $<
+
+install: $(TARGET) $(Z2TARGET)
 	mkdir -p $(LIBDIR)
 	cp $(TARGET) $(LIBDIR)/$(TARGET)
+	cp $(Z2TARGET) $(LIBDIR)/$(Z2TARGET)
 	mkdir -p $(MANDIR)
 	cp $(MAN) $(MANDIR)
 
@@ -128,7 +185,7 @@ clean:
 	find . -name "*.o" -print -o -name "*.nam" -print -o -name "*.tok" -print -o -name "*.x" -print | xargs rm -f
 
 clobber: clean
-	rm -f $(TARGET)
+	rm -f $(TARGET) $(Z2TARGET)
 
 #
 # verify - the inverse of install: every installed artifact against
@@ -136,8 +193,9 @@ clobber: clean
 # second build to prove the rebuild matches what the first
 # generation installed.
 #
-verify: $(TARGET)
+verify: $(TARGET) $(Z2TARGET)
 	cmp $(TARGET) $(LIBDIR)/$(TARGET)
+	cmp $(Z2TARGET) $(LIBDIR)/$(Z2TARGET)
 	cmp strcat.3 $(MANDIR)/strcat.3
 	cmp strchr.3 $(MANDIR)/strchr.3
 	cmp strcmp.3 $(MANDIR)/strcmp.3
