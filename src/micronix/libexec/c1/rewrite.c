@@ -815,6 +815,8 @@ tryrule(struct rulep *rpp, Expr *e)
 		return n;
 	}
 
+	if (changed)
+		e->use = AST_USE_UNKNOWN;
 	return changed ? e : 0;
 }
 

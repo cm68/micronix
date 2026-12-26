@@ -25,10 +25,28 @@ unsigned char isdestreg(Expr *e);
  *   2 = needs both HL and DE
  *   3+ = needs spill to stack
  */
+static unsigned char
+use_cost(Expr *e)
+{
+	unsigned char u, c;
+
+	if (!e)
+		return 0xff;
+	u = e->use;
+	if (u == AST_USE_UNKNOWN)
+		return 0xff;
+	c = u & AST_USE_CLOB;
+	if ((c & (AST_USE_HL | AST_USE_DE)) == (AST_USE_HL | AST_USE_DE))
+		return 2;
+	if (c || (u & AST_RES_MASK))
+		return 1;
+	return 0;
+}
+
 void
 label(Expr *e)
 {
-	unsigned char l, r;
+	unsigned char l, r, uc;
 
 	if (!e) return;
 
@@ -44,6 +62,7 @@ label(Expr *e)
 	 */
 	l = e->left ? e->left->regs : 1;
 	r = e->right ? e->right->regs : 1;
+	uc = use_cost(e);
 
 	switch (e->op) {
 	/* Already in register: 0 */
@@ -261,6 +280,8 @@ label(Expr *e)
 		 * stack and uses both on the way back.  Scoring it as one
 		 * would let a parent believe a register survives it.
 		 */
+		if (uc != 0xff && uc > e->regs)
+			e->regs = uc;
 		if (baseop(e->op) && e->regs < 2)
 			e->regs = 2;
 		return;

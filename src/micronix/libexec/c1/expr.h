@@ -4,6 +4,8 @@
 #ifndef EXPR_H
 #define EXPR_H
 
+#include "astuse.h"
+
 
 /* destination values */
 #define DEST_NONE	0	/* statement expression, discard result */
@@ -40,6 +42,7 @@ typedef struct Expr {
 	unsigned char	regs;	/* Sethi-Ullman label: regs needed */
 	unsigned char	tgt;	/* target register (R_HL, R_DE, 0=any) */
 	unsigned char	nored;	/* NR_* flags below */
+	unsigned char	use;	/* AST address/register-use demand */
 	struct Expr	*left;	/* left child (unary: only child) */
 	struct Expr	*right;	/* right child (binary ops only) */
 	union {

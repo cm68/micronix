@@ -138,6 +138,14 @@ bitfieldtest: toolchain src/usersim/sim
 	$(MAKE) -C src/micronix/test/bitfieldtest test
 
 #
+# The pass2 rule-pin and spill-lowering harness.  Builds with the tree's
+# compiler and runs the pinned rule shapes and byte stores under usersim.
+#
+.PHONY: rulepintest
+rulepintest: toolchain src/usersim/sim
+	$(MAKE) -C src/micronix/test/rulepintest test
+
+#
 # The native self-compile, timed.  /usr/src inside the simulator's
 # filesystem is rebuilt by the guest's own make and ccc: build and
 # install, clobber, build a second generation, then verify it against

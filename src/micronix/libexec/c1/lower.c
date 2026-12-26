@@ -2436,6 +2436,71 @@ rewrite1(Expr *e)
 	if ((e->regs >= 3 || (e->right && e->right->op == BFEXTRACT)) &&
 	    e->left && e->right && e->op != ASSIGN &&
 	    e->right->op != NUMBER) {
+		unsigned char luse, ruse, fast, sides;
+
+		luse = e->left->use;
+		ruse = e->right->use;
+		fast = 0;
+		sides = 1;
+		/*
+		 * When the estimate says both operands need two registers,
+		 * the demand byte can show one of them does not use DE at
+		 * all.  Keep that result in DE while the other is worked
+		 * out in HL instead of pushing it to the stack.  If the
+		 * left side avoids DE, work the right out first and move
+		 * it down; otherwise the left waits in DE and the right
+		 * lands in HL, then a single exchange swaps them back.
+		 */
+		if (e->regs >= 3 &&
+		    !ISLONG(e->left->width) && !ISLONG(e->right->width) &&
+		    (luse & AST_RES_MASK) == AST_RES_HL &&
+		    (ruse & AST_RES_MASK) == AST_RES_HL) {
+			if (!(luse & AST_USE_DE))
+				fast = 1;
+			else if (!(ruse & AST_USE_DE))
+				fast = 2;
+		}
+		if (fast == 1) {
+			e->right = valtohl(rewrite1(e->right));
+			if (e->right->op != INHL) {
+				longincomplete(e->right);
+				freeexpr(e->left);
+				freeexpr(e->right);
+				e->left = e->right = 0;
+				return donehl(e, INHL);
+			}
+			e->right = movetotgt(e->right, R_DE);
+			e->left = valtohl(rewrite1(e->left));
+			if (e->left->op != INHL) {
+				longincomplete(e->left);
+				freeexpr(e->left);
+				freeexpr(e->right);
+				e->left = e->right = 0;
+				return donehl(e, INHL);
+			}
+			goto spill_sides;
+		}
+		if (fast == 2) {
+			e->left = valtohl(rewrite1(e->left));
+			if (e->left->op != INHL) {
+				longincomplete(e->left);
+				freeexpr(e->left);
+				freeexpr(e->right);
+				e->left = e->right = 0;
+				return donehl(e, INHL);
+			}
+			e->left = movetotgt(e->left, R_DE);
+			e->right = valtohl(rewrite1(e->right));
+			if (e->right->op != INHL) {
+				longincomplete(e->right);
+				freeexpr(e->left);
+				freeexpr(e->right);
+				e->left = e->right = 0;
+				return donehl(e, INHL);
+			}
+			out(p2_exdehl);
+			goto spill_sides;
+		}
 		/* Evaluate left subtree (result in HL) */
 		e->left = rewrite1(e->left);
 		/*
@@ -2488,6 +2553,7 @@ rewrite1(Expr *e)
 		 */
 		if (e->left->op == INA) {
 			bytepair(e);
+			sides = 0;
 		} else {
 		/*
 		 * Nothing was loaded into HL when the left operand did not
@@ -2544,6 +2610,8 @@ rewrite1(Expr *e)
 		} else
 			/* Pop left result, exchange so left in HL, right in DE */
 			out("\tpop de\n\tex de,hl\n");
+		}
+spill_sides:
 		/*
 		 * Now left in HL, right in DE - convert children to register
 		 * nodes, each keeping the width it had.  Taking the parent's
@@ -2553,14 +2621,15 @@ rewrite1(Expr *e)
 		 * so "f(x) < g(y)" on two negative shorts read the carry and
 		 * answered an unsigned question.
 		 */
-		lw = e->left->width;
-		rw = e->right->width;
-		freeexpr(e->left);
-		freeexpr(e->right);
-		e->left = mkcode(lw, R_HL);
-		e->left->op = INHL;
-		e->right = mkcode(rw, R_DE);
-		e->right->op = INDE;
+		if (sides) {
+			lw = e->left->width;
+			rw = e->right->width;
+			freeexpr(e->left);
+			freeexpr(e->right);
+			e->left = mkcode(lw, R_HL);
+			e->left->op = INHL;
+			e->right = mkcode(rw, R_DE);
+			e->right->op = INDE;
 		}
 		/* Fall through to step() to apply operation */
 	} else {
@@ -2768,12 +2837,44 @@ if (flagbitop(e)) {
 		} else if (e->op == ASSIGN && e->left &&
 			   !islocdesc(e->left) && !isdestreg(e->left)) {
 			unsigned char split;
+			unsigned char de_safe, uses_hl;
 			Expr *addr;
 			Expr *w;
 
 			split = e->left->op != DEREF && e->right &&
 			    !islocdesc(e->right) && e->right->op != NUMBER;
+			de_safe = e->right && !(e->right->use & AST_USE_DE);
+			uses_hl = e->right && (e->right->use & AST_USE_HL);
 			addr = rewrite1(e->left);
+			/*
+			 * A computed lvalue address normally lives in HL.
+			 * If the RHS does not touch HL, keep it there and
+			 * skip the spill.  If the RHS needs HL but leaves
+			 * DE alone, park the address in DE instead and let
+			 * the DE store rules finish the job from the RHS
+			 * node as it reduces (including word values, which
+			 * the DE forms narrow while storing).
+			 */
+			if (ISBYTE(e->width) && e->left->op != DEREF &&
+			    e->right && de_safe && reduced(addr) &&
+			    (addr->op == INHL || addr->op == INBC ||
+			     addr->op == INDE || addr->op == REGVAR)) {
+				addr = valtohl(addr);
+				if (uses_hl) {
+					addr = movetotgt(addr, R_DE);
+					if (addr && addr->op == INDE) {
+						e->left = mkunary(DEREF, e->width, addr);
+						e->right = rewrite1(e->right);
+						goto children_end;
+					}
+				} else {
+					e->left = mkunary(DEREF, e->width, addr);
+					if (ISBYTE(e->width))
+						e->right->nored |= NR_BYTEWANT;
+					e->right = rewrite1(e->right);
+					goto children_end;
+				}
+			}
 			if (split) {
 			/*
 			 * Storing through an address the tree has to work out,

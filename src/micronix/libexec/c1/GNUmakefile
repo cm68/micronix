@@ -50,7 +50,7 @@ SRCS	= $(filter-out ruleidx.c, $(CSRCS)) mkruleidx.c $(HSRCS)
 #
 GENERATED = ruleidx.c ruleidx.c.tmp mkruleidx
 
-HSRCS	= astops.h debug.h expr.h format.h label.h lexeme.h lexops.h \
+HSRCS	= astops.h astuse.h debug.h expr.h format.h label.h lexeme.h lexops.h \
 	 libutil.h match.h null.h opcodes.h pass2.h rules.h sys.h
 
 CSRCS	= astio.c expr.c label.c lower.c match.c parseast.c pass2.c \

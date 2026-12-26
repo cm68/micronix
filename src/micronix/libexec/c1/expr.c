@@ -174,6 +174,7 @@ alloc(void)
 	 * own and left a marker in the file it came from.
 	 */
 	e->nored = 0;
+	e->use = AST_USE_UNKNOWN;
 	e->left = NULL;
 	e->right = NULL;
 	e->u.val = 0;
@@ -432,9 +433,9 @@ isbinary(int op)
 Expr *
 readexpr(void)
 {
-	unsigned char op, t, n, i, wc, aarg;
+	unsigned char op, t, n, i, wc, aarg, use;
 	unsigned long v;
-	Expr *e, *args, *arg;
+	Expr *e, *args, *arg, *rhs;
 
 	op = read1();
 
@@ -453,12 +454,15 @@ readexpr(void)
 
 	case NUMBER:
 		t = read1();
+		use = read1();
 		read4();
 #ifdef DEBUG
 		if (VERBOSE(V_EXPR))
 			fprintf(stderr, "  CONST type=%c val=%lu\n", t, val4);
 #endif
-		return mkconst(t, (long)val4);
+		e = mkconst(t, (long)val4);
+		e->use = use;
+		return e;
 
 	case SYM: {
 		unsigned char kind = read1();
@@ -473,27 +477,34 @@ readexpr(void)
 	case LOCALVAR: {
 		int off;
 		t = read1();
+		use = read1();
 		off = (short)read2();
 #ifdef DEBUG
 		if (VERBOSE(V_EXPR))
 			fprintf(stderr, "  LOCALVAR type=%c off=%d\n", t, off);
 #endif
-		return mklocalvar(t, 0, off);
+		e = mklocalvar(t, 0, off);
+		e->use = use;
+		return e;
 	}
 
 	case REGVAR:
 		t = read1();
+		use = read1();
 		n = read1();
 #ifdef DEBUG
 		if (VERBOSE(V_EXPR))
 			fprintf(stderr, "  REGVAR type=%c reg=%d\n", t, n);
 #endif
-		return mkregvar(t, n);
+		e = mkregvar(t, n);
+		e->use = use;
+		return e;
 
 	case CALL:
 		t = read1();
 		aarg = (t & 0x80) != 0;	/* first argument in A */
 		t &= 0x7f;
+		use = read1();
 		n = read1();
 #ifdef DEBUG
 		if (VERBOSE(V_EXPR))
@@ -508,6 +519,7 @@ readexpr(void)
 			args = arg;
 		}
 		e = mkcall(t, n, e, args);
+		e->use = use;
 		if (aarg)
 			e->nored |= NR_AARG;
 		return e;
@@ -517,40 +529,51 @@ readexpr(void)
 	case PREDEC:
 	case POSTDEC:
 		t = read1();
+		use = read1();
 		e = readexpr();
 		v = read2();
 #ifdef DEBUG
 		if (VERBOSE(V_EXPR))
 			fprintf(stderr, "  INCDEC op=%d type=%c amt=%lu\n", op, t, v);
 #endif
-		return mkincdec(op, t, e, v);
+		e = mkincdec(op, t, e, v);
+		e->use = use;
+		return e;
 
 	case BFEXTRACT:
 		t = read1();
 		n = read1();
 		wc = read1();
+		use = read1();
 #ifdef DEBUG
 		if (VERBOSE(V_EXPR))
 			fprintf(stderr, "  BFEXTRACT off=%d wid=%d type=%c\n",
 				t, n, wc);
 #endif
 		e = readexpr();
-		return mkbfext(t, n, wc, e);
+		e = mkbfext(t, n, wc, e);
+		e->use = use;
+		return e;
 
 	case BFASSIGN:
 		t = read1();
 		n = read1();
 		wc = read1();
+		use = read1();
 #ifdef DEBUG
 		if (VERBOSE(V_EXPR))
 			fprintf(stderr, "  BFASSIGN off=%d wid=%d type=%c\n",
 				t, n, wc);
 #endif
 		e = readexpr();
-		return mkbfass(t, n, wc, e, readexpr());
+		rhs = readexpr();
+		e = mkbfass(t, n, wc, e, rhs);
+		e->use = use;
+		return e;
 
 	case QUES:
 		t = read1();
+		use = read1();
 #ifdef DEBUG
 		if (VERBOSE(V_EXPR))
 			fprintf(stderr, "  TERNARY type=%c\n", t);
@@ -558,6 +581,7 @@ readexpr(void)
 		e = alloc();
 		e->op = QUES;
 		e->width = t;
+		e->use = use;
 		e->left = readexpr();
 		{
 			/*
@@ -621,14 +645,20 @@ readexpr(void)
 
 	default:
 		t = read1();
+		use = read1();
 #ifdef DEBUG
 		if (VERBOSE(V_EXPR))
 			fprintf(stderr, "  OP %d type=%c binary=%d\n", op, t, isbinary(op));
 #endif
 		e = readexpr();
-		if (isbinary(op))
-			return mkbinary(op, t, e, readexpr());
-		return mkunary(op, t, e);
+		if (isbinary(op)) {
+			rhs = readexpr();
+			e = mkbinary(op, t, e, rhs);
+		} else {
+			e = mkunary(op, t, e);
+		}
+		e->use = use;
+		return e;
 	}
 }
 

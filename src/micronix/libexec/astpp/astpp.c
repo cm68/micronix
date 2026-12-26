@@ -105,6 +105,7 @@ static void parseExpr(void) {
         long v;
         advance();
         w = read1();
+        read1();	/* register-use demand */
         v = read4();
         exprAppNum(v);
         exprApp(":");
@@ -117,6 +118,7 @@ static void parseExpr(void) {
         char *opn = (c == PREINC) ? "PREINC" : (c == POSTINC) ? "POSTINC" : (c == PREDEC) ? "PREDEC" : "POSTDEC";
         advance();
         int w = read1();
+        read1();	/* register-use demand */
         exprApp("(");
         exprApp(opn);
         exprApp(":");
@@ -136,6 +138,7 @@ static void parseExpr(void) {
         int off = read1();
         int wid = read1();
         int wt = read1();
+        read1();	/* register-use demand */
         exprApp("(BFEXT ");
         exprAppNum(off);
         exprApp(":");
@@ -159,6 +162,7 @@ static void parseExpr(void) {
         int off = read1();
         int wid = read1();
         int wt = read1();
+        read1();	/* register-use demand */
         exprApp("(BFSET ");
         exprAppNum(off);
         exprApp(":");
@@ -182,6 +186,7 @@ static void parseExpr(void) {
     if (c == SEXT) {
         advance();
         int w = read1();
+        read1();	/* register-use demand */
         exprApp("(SEXT:");
         exprApp(widthName(w));
         exprApp(" ");
@@ -194,6 +199,7 @@ static void parseExpr(void) {
     if (c == REGVAR) {
         advance();
         int w = read1();
+        read1();	/* register-use demand */
         int reg = read1();
         exprApp("(REGVAR:");
         exprApp(widthName(w));
@@ -207,6 +213,7 @@ static void parseExpr(void) {
     if (c == LOCALVAR) {
         advance();
         int w = read1();
+        read1();	/* register-use demand */
         /*
          * TWO bytes - emitExpr writes emit2 for a frame offset,
          * because a local below the callee-save slots passes -128.
@@ -229,6 +236,7 @@ static void parseExpr(void) {
     /* Call */
     if (opChar == CALL) {
         int i, retType = read1() & 0x7f;	/* high bit: first arg in A */
+        read1();	/* register-use demand */
         int argc = read1();
         char buf[32];
         sprintf(buf, "(CALL:%c/%d ", retType, argc);
@@ -245,6 +253,7 @@ static void parseExpr(void) {
     /* Ternary */
     if (opChar == QUES) {
         int w = read1();
+        read1();	/* register-use demand */
         exprApp("(?:");
         exprApp(widthName(w));
         exprApp(" ");
@@ -259,6 +268,7 @@ static void parseExpr(void) {
 
     /* Regular operator with width */
     int w = read1();
+    read1();		/* register-use demand */
     int arity = opArityPP(opChar);
 
     exprApp("(");

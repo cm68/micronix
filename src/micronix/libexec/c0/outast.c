@@ -4,6 +4,7 @@
 #include "p1null.h"
 #include "p1core.h"
 #include "lexeme.h"
+#include "astuse.h"
 #include "p1expr.h"
 #include "p1type.h"
 #include "p1namedef.h"
@@ -62,11 +63,315 @@ emitSym(unsigned char k, unsigned short id)
 	emit2(id);
 }
 
-static void
-emitOT(unsigned char op, struct type *t)
+static unsigned char
+use_home(struct type *t)
+{
+	if (!t || t->size == 0)
+		return AST_RES_NONE;
+	if (isaddr(t))
+		return AST_USE_HL | AST_RES_HL;
+	if (t->size == 1)
+		return AST_USE_A | AST_RES_A;
+	return AST_USE_HL | AST_RES_HL;
+}
+
+static unsigned char
+use_result_only(struct type *t)
+{
+	return (unsigned char)(use_home(t) & AST_RES_MASK);
+}
+
+static unsigned char
+isconst(struct expr *e)
+{
+	return e && e->op == CONST;
+}
+
+static unsigned char
+smallconst(struct expr *e)
+{
+	return e && e->op == CONST && e->v >= 1 && e->v <= 4;
+}
+
+static unsigned char
+pow2const(struct expr *e)
+{
+	unsigned long v;
+
+	if (!e || e->op != CONST)
+		return 0;
+	v = e->v;
+	return v > 0 && (v & (v - 1)) == 0;
+}
+
+static unsigned char
+isregvalue(struct expr *e)
+{
+	if (!e)
+		return 0;
+	if (e->op == SYM)
+		return isRegvar(e) ? 1 : 0;
+	if (e->op == DEREF)
+		return isregvalue(e->left);
+	return 0;
+}
+
+/*
+ * A frame slot beyond the (iy+d) window is an address the tree has
+ * to form with 16-bit arithmetic, which takes both HL and DE.  A
+ * nearer slot stays an addressing mode and writes no register of
+ * its own, so only the far case adds clobbers.
+ */
+static unsigned char
+sym_use(struct expr *e)
+{
+	struct name *np;
+	struct local *local;
+	char reg;
+	short off;
+
+	if (!e || e->op != SYM)
+		return 0;
+	np = (struct name *)e->var;
+	if (np->level <= 1 ||
+	    (np->sclass & (SC_EXTERN | SC_STATIC)))
+		return 0;
+	local = findInLocals(np);
+	reg = local ? local->reg : np->w.r.reg;
+	off = local ? local->frm_off : np->w.r.frm_off;
+	if (!reg && (off < -126 || off > 124))
+		return AST_USE_HL | AST_USE_DE;
+	return 0;
+}
+
+/*
+ * What registers evaluating this expression may write, and where its
+ * result naturally lands.  c0 knows the source shape and width; emit
+ * this byte after every expression's type suffix so c1 does not have
+ * to rediscover it while lowering.  Unknown shapes stay conservative.
+ */
+static unsigned char
+expr_use(struct expr *e)
+{
+	unsigned char u, l, r;
+
+	if (!e)
+		return AST_USE_UNKNOWN;
+	switch (e->op) {
+	case SYM:
+		return sym_use(e);
+	case CONST:
+	case STRING:
+		return AST_RES_NONE;
+	case DEREF:
+		u = expr_use(e->left);
+		return (unsigned char)((u & AST_USE_CLOB) | use_home(e->type));
+	case NARROW:
+	case WIDEN:
+	case SEXT:
+		u = expr_use(e->left);
+		return (unsigned char)((u & AST_USE_CLOB) | use_home(e->type));
+	case BANG:
+	case NEG:
+	case NOT:
+		u = expr_use(e->left);
+		if (e->op == BANG)
+			return (unsigned char)((u & AST_USE_CLOB) |
+			    AST_USE_A | AST_RES_A);
+		return (unsigned char)((u & AST_USE_CLOB) |
+		    use_home(e->type));
+	case CALL:
+		return (unsigned char)(AST_USE_HL | AST_USE_DE |
+		    AST_USE_A | use_result_only(e->type));
+	case COMMA:
+		l = expr_use(e->left);
+		r = expr_use(e->right);
+		return (unsigned char)(((l | r) & AST_USE_CLOB) |
+		    (r & AST_RES_MASK));
+	case ASSIGN:
+		l = expr_use(e->left);
+		r = expr_use(e->right);
+		return (unsigned char)(((l | r) & AST_USE_CLOB) |
+		    use_home(e->type));
+	case RSHIFT:
+	case LSHIFT:
+	case URSHIFT:
+		l = expr_use(e->left);
+		r = expr_use(e->right);
+		u = (unsigned char)((l | r) & AST_USE_CLOB);
+		if (!(e->right && e->right->op == CONST &&
+		    e->type && e->type->size < 4))
+			u |= AST_USE_DE;
+		return (unsigned char)(u | use_home(e->type));
+	case PLUS:
+	case MINUS:
+		l = expr_use(e->left);
+		r = expr_use(e->right);
+		u = (unsigned char)((l | r) & AST_USE_CLOB);
+		/*
+		 * Only the immediate inc/dec forms for a small step avoid DE.
+		 * Anything else - including a pointer plus a larger offset -
+		 * loads the constant into DE and adds or subtracts the pair.
+		 * Byte arithmetic stays in A and is immediate all the way.
+		 * A constant on the left of PLUS is swapped right by c1, so
+		 * the same test covers it.
+		 */
+		if (!(e->type &&
+		    ((e->type->size == 1 &&
+		      (isconst(e->right) ||
+		       (e->op == PLUS && isconst(e->left)))) ||
+		     (e->type->size == 2 &&
+		      ((e->op == PLUS &&
+			(smallconst(e->right) ||
+			 smallconst(e->left))) ||
+		       (e->op == MINUS && smallconst(e->right) &&
+			(l & AST_RES_MASK) == AST_RES_HL &&
+			!isregvalue(e->left)))))))
+			u |= AST_USE_DE;
+		return (unsigned char)(u | use_home(e->type));
+	case STAR:
+	case TIMES:
+		l = expr_use(e->left);
+		r = expr_use(e->right);
+		u = (unsigned char)((l | r) & AST_USE_CLOB);
+		/*
+		 * A power of two becomes a shift by that log, and the word
+		 * shift repeats add hl,hl - no DE either way.  c1 swaps a
+		 * constant left operand to the right.
+		 */
+		if (!(e->type && !isaddr(e->type) && e->type->size == 2 &&
+		    (pow2const(e->right) || pow2const(e->left))))
+			u |= AST_USE_DE;
+		return (unsigned char)(u | use_home(e->type));
+	case DIV:
+	case MOD:
+		l = expr_use(e->left);
+		r = expr_use(e->right);
+		u = (unsigned char)((l | r) & AST_USE_CLOB);
+		if (!(e->type && !isaddr(e->type) && e->type->size == 1 &&
+		    isconst(e->right)))
+			u |= AST_USE_DE;
+		return (unsigned char)(u | use_home(e->type));
+	case AND:
+	case OR:
+	case XOR:
+		l = expr_use(e->left);
+		r = expr_use(e->right);
+		u = (unsigned char)((l | r) & AST_USE_CLOB);
+		/*
+		 * Word bitwise ops against a constant work a byte at a time
+		 * through A and HL, so neither needs DE; other rvalues go
+		 * through HL/DE.  Commutative, so either side may hold the
+		 * constant.
+		 */
+		if (!(e->type && !isaddr(e->type) &&
+		    (e->type->size == 1 || e->type->size == 2) &&
+		    (isconst(e->right) || isconst(e->left))))
+			u |= AST_USE_DE;
+		return (unsigned char)(u | use_home(e->type));
+	case PLUSEQ:
+	case SUBEQ:
+	case MULTEQ:
+	case DIVEQ:
+	case MODEQ:
+	case RSHIFTEQ:
+	case LSHIFTEQ:
+	case ANDEQ:
+	case OREQ:
+	case XOREQ:
+		l = expr_use(e->left);
+		r = expr_use(e->right);
+		return (unsigned char)(((l | r) & AST_USE_CLOB) |
+		    AST_USE_HL | AST_USE_DE | use_home(e->type));
+	case INCR:
+	case DECR:
+		u = (unsigned char)(expr_use(e->left) & AST_USE_CLOB);
+		if (e->left && e->left->op == DEREF)
+			u |= AST_USE_HL | AST_USE_DE;
+		else
+			u |= AST_USE_HL;
+		return (unsigned char)(u | use_home(e->type));
+	case LAND:
+	case LOR:
+		l = expr_use(e->left);
+		r = expr_use(e->right);
+		return (unsigned char)(((l | r) & AST_USE_CLOB) |
+		    AST_USE_A | AST_RES_A);
+	case QUES:
+		l = expr_use(e->left);
+		r = expr_use(e->right);
+		return (unsigned char)(((l | r) & AST_USE_CLOB) |
+		    use_home(e->type));
+	case GT:
+	case GE:
+	case LT:
+	case LE:
+	case EQ:
+	case NEQ:
+		l = expr_use(e->left);
+		r = expr_use(e->right);
+		u = (unsigned char)((l | r) & AST_USE_CLOB);
+		/*
+		 * Byte comparisons live in A, with the right byte in E
+		 * unless it is a constant (cp n) or a byte register
+		 * home (cp b/c).  Neither case needs HL, and only the
+		 * non-immediate/non-home form touches DE.
+		 */
+		if (e->left && e->right && e->left->type &&
+		    e->right->type && !isaddr(e->left->type) &&
+		    !isaddr(e->right->type) &&
+		    e->left->type->size == 1 &&
+		    e->right->type->size == 1) {
+			u |= AST_USE_A | AST_RES_A;
+			if (e->right->op != CONST &&
+			    !(e->right->op == SYM &&
+			      isRegvar(e->right)))
+				u |= AST_USE_DE;
+			return (unsigned char)u;
+		}
+		/*
+		 * Signed word comparisons against zero use only the sign
+		 * or zero test in A/HL; unsigned ones fall to the sbc
+		 * form and still need DE.  EQ/NEQ value results need DE
+		 * too, so only the ordered signed-zero shapes drop it.
+		 */
+		if (e->op == LT || e->op == LE || e->op == GT ||
+		    e->op == GE) {
+			struct expr *v;
+			struct type *t;
+
+			v = e->right;
+			t = e->left ? e->left->type : 0;
+			if (v && v->op == CONST && v->v == 0) {
+				/* left is the non-constant operand */
+			} else if (e->left && e->left->op == CONST &&
+			    e->left->v == 0) {
+				v = e->left;
+				t = e->right ? e->right->type : 0;
+			} else
+				v = 0;
+			if (v && t && !isaddr(t) && t->size == 2 &&
+			    !(t->flags & TF_UNSIGNED)) {
+				u |= AST_USE_A | AST_RES_A;
+				return (unsigned char)u;
+			}
+		}
+		return (unsigned char)(u | AST_USE_HL |
+		    AST_USE_DE | AST_USE_A | AST_RES_A);
+	case BFEXTRACT:
+	case BFASSIGN:
+		return (unsigned char)(AST_USE_HL | AST_USE_DE |
+		    AST_USE_A | use_result_only(e->type));
+	}
+	return AST_USE_UNKNOWN;
+}
+
+void
+emitOT(unsigned char op, struct type *t, unsigned char use)
 {
 	emit1(op);
 	emit1(typeSfx(t));
+	emit1(use);
 }
 
 /*
@@ -79,6 +384,8 @@ emitOT(unsigned char op, struct type *t)
 void
 emitOperand(struct expr *e, struct type *t)
 {
+	unsigned char u;
+
 	if (!e)
 		return;
 	/*
@@ -100,7 +407,10 @@ emitOperand(struct expr *e, struct type *t)
 			 */
 			e->type = t;
 		} else {
-			emitOT((e->type->flags & TF_UNSIGNED) ? WIDEN : SEXT, t);
+			u = (unsigned char)((expr_use(e) & AST_USE_CLOB) |
+			    use_home(t));
+			emitOT((e->type->flags & TF_UNSIGNED) ? WIDEN : SEXT,
+			    t, u);
 		}
 	}
 	emitExpr(e);
@@ -141,6 +451,8 @@ emitOperand(struct expr *e, struct type *t)
 static void
 emitAssignRHS(unsigned char op, struct expr *e, struct type *t)
 {
+	unsigned char u;
+
 	/*
 	 * Plain assignment is not the case: pass2 stores a long into a
 	 * short by storing the half it wants, and has rules that say so.
@@ -167,7 +479,9 @@ emitAssignRHS(unsigned char op, struct expr *e, struct type *t)
 		if (e->op == CONST || (e->flags & E_CONST)) {
 			e->type = t;
 		} else {
-			emitOT(NARROW, t);
+			u = (unsigned char)((expr_use(e) & AST_USE_CLOB) |
+			    use_home(t));
+			emitOT(NARROW, t, u);
 			emitExpr(e);
 			return;
 		}
@@ -177,7 +491,7 @@ emitAssignRHS(unsigned char op, struct expr *e, struct type *t)
 
 
 static void
-emitSymRef(struct name *np, struct type *type)
+emitSymRef(struct name *np, struct type *type, unsigned char use)
 {
 	char fullname[32];
 
@@ -194,11 +508,13 @@ emitSymRef(struct name *np, struct type *type)
 		char reg = local ? local->reg : np->w.r.reg;
 		short off = local ? local->frm_off : np->w.r.frm_off;
 
+		use = (unsigned char)(use_result_only(type) |
+		    (use & AST_USE_CLOB));
 		if (reg) {
-			emitOT(REGVAR, type);
+			emitOT(REGVAR, type, use);
 			emit1(reg);
 		} else {
-			emitOT(LOCALVAR, type);
+			emitOT(LOCALVAR, type, use);
 			emit2((unsigned short)off);
 		}
 		return;
@@ -238,7 +554,7 @@ emitExpr(struct expr *e)
 	struct name *np;
 	struct expr *left, *right, *ep;
 	struct type *type;
-	unsigned char op, uc;
+	unsigned char op, uc, use;
 	char cbuf[4], c, lval;
 	/*
 	 * An argument count and an initializer count fit a byte, and
@@ -269,6 +585,7 @@ emitExpr(struct expr *e)
 	left = e->left;
 	right = e->right;
 	type = e->type;
+	use = expr_use(e);
 
 	/* consume the lvalue flag: it applies to this node only */
 	lval = inLvalue;
@@ -276,7 +593,7 @@ emitExpr(struct expr *e)
 
 	switch (op) {
 	case CONST:
-		emitOT(NUMBER, type);
+		emitOT(NUMBER, type, use);
 #ifdef CCC
 		*(unsigned long *)cbuf = e->v;
 		outbytes(astFd, cbuf, 4);
@@ -294,7 +611,7 @@ emitExpr(struct expr *e)
 		break;
 
 	case SYM:
-		emitSymRef((struct name *)e->var, type);
+		emitSymRef((struct name *)e->var, type, use);
 		break;
 
 	case STRING:
@@ -312,6 +629,7 @@ emitExpr(struct expr *e)
 			uc++;
 		emit1(CALL);
 		emit1(c | ((e->flags & E_AARG) ? 0x80 : 0));
+		emit1(use);
 		emit1(uc);
 		emitChild(left);
 		for (ep = right; ep; ep = ep->next)
@@ -335,6 +653,7 @@ emitExpr(struct expr *e)
 			uc = (e->flags & E_POSTFIX) ? POSTDEC : PREDEC;
 		emit1(uc);
 		emit1(c);
+		emit1(use);
 		/*
 		 * What a step steps is a location, exactly as an assignment's
 		 * left side is, so the DEREF case below has to keep itself:
@@ -354,6 +673,7 @@ emitExpr(struct expr *e)
 		emit1(np ? np->w.m.bitoff : 0);
 		emit1(np ? np->w.m.width : 0);
 		emit1(np ? typeSfx(np->type) : 's');
+		emit1(use);
 		emitChild(left);
 		if (op == BFASSIGN)
 			emitChild(right);
@@ -361,7 +681,7 @@ emitExpr(struct expr *e)
 
 	case QUES:
 		/* Ternary: QUES width cond then else - flatten the COLON node */
-		emitOT(QUES, type);
+		emitOT(QUES, type, use);
 		emitChild(left);
 		emitChild(right->left);
 		emitChild(right->right);
@@ -464,12 +784,15 @@ emitExpr(struct expr *e)
 		 */
 		if ((left->op == INCR || left->op == DECR) &&
 		    !(left->flags & E_POSTFIX)) {
-			emitOT(COMMA, type);
+			emitOT(COMMA, type, use);
 			emitExpr(left);
-			emitOT(DEREF, type);
+			emitOT(DEREF, type, (unsigned char)
+			    ((isRegvar(left->left) ? 0 : AST_USE_HL) |
+			    use_home(type)));
 			if (!isRegvar(left->left)) {
 				emit1(DEREF);
 				emit1('s');
+				emit1(AST_USE_HL | AST_RES_HL);
 			}
 			emitExpr(left->left);
 			break;
@@ -483,7 +806,7 @@ emitExpr(struct expr *e)
 	case NEG:
 	case NOT:
 		/* Unary operators */
-		emitOT(op, type);
+		emitOT(op, type, use);
 		/*
 		 * Negation and complement are done at the promoted width, so
 		 * what they are applied to has to get there too.  emitChild
@@ -510,7 +833,7 @@ emitExpr(struct expr *e)
 			struct type *w = opwidth(e);
 			cmpunsigned(left);
 			cmpunsigned(right);
-			emitOT(op == GT ? LT : LE, type);
+			emitOT(op == GT ? LT : LE, type, use);
 			emitOperand(right, w);
 			emitOperand(left, w);
 		}
@@ -578,9 +901,9 @@ emitExpr(struct expr *e)
 		    right->left && right->left->op == DEREF &&
 		    right->type && right->type->size <= inttype->size &&
 		    !sideeffect(right->left) && !sideeffect(right->right)) {
-			emitOT(COMMA, type);
+			emitOT(COMMA, type, use);
 			emitExpr(right);		/* the inner store */
-			emitOT(ASSIGN, type);
+			emitOT(ASSIGN, type, use);
 			emitLvalue(left);
 			/*
 			 * Reading the inner target back means putting a DEREF
@@ -602,14 +925,18 @@ emitExpr(struct expr *e)
 				emit1((right->type->flags & TF_UNSIGNED) ?
 				    WIDEN : SEXT);
 				emit1(typeSfx(type));
+				emit1((unsigned char)(AST_USE_HL |
+				    use_home(type)));
 			}
 			emit1(DEREF);
 			emit1(typeSfx(right->type));
+			emit1((unsigned char)(AST_USE_HL |
+			    use_home(right->type)));
 			emitExpr(right->left);
 			break;
 		}
 		/* All operators get width suffix */
-		emitOT(op, type);
+		emitOT(op, type, use);
 		if (isasgn(op)) {
 			/*
 			 * The result is about to be narrowed to the target, so

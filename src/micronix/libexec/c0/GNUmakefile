@@ -42,7 +42,7 @@ CSRCS	= decl.c declparse.c declare.c error.c eutil.c expr.c fold.c \
 	 pass1.c pblock.c pfx.c post.c pstmt2.c regalloc.c skip.c swcnt.c \
 	 tparse.c type.c util.c
 
-HSRCS	= astops.h cc1.h debug.h enumlist.h error.h format.h lexeme.h \
+HSRCS	= astops.h astuse.h cc1.h debug.h enumlist.h error.h format.h lexeme.h \
 	 lexops.h libutil.h p1base.h p1const.h p1core.h p1emit.h \
 	 p1expr.h p1exprdef.h p1exprs.h p1io.h p1lex.h p1mem.h p1name.h \
 	 p1namedef.h 	 p1null.h p1outh.h p1parse.h p1pblk.h p1scope.h p1sig.h p1stmt.h \

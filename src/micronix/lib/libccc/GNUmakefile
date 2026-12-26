@@ -24,7 +24,7 @@ CLASS	= lib
 TARGET	= libccc.a
 
 
-HSRCS	= astops.h format.h libutil.h
+HSRCS	= astops.h astuse.h format.h libutil.h
 
 CSRCS	= libutil.c fmtlong.c
 
