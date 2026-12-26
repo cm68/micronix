@@ -499,6 +499,7 @@ unsigned char subopv[8] = {
  * in pass2.  Named once, pointed at many times.
  */
 static char RT0[] = "";
+static char RTNEGHL[] = "\tneg hl\n";
 static char RT100[] = "\tld a,$R\n" F_LDLA1;
 static char RT101[] = "\tld a,($RL)\n";
 static char RT108[] = "\tincw (hl)\n";
@@ -1951,6 +1952,12 @@ struct rulep rules[] = {
 	R(XOR,INHL,INBC,0,0,0, XOR, P_L, P_R, P_NONE, 0, F_LDAL "\txor c\n" F_LDLA F_LDAH "\txor b\n" F_LDHA, R_HL),
 	R(XOR,INBC,INDE,0,0,0, XOR, P_L, P_R, P_NONE, 0, T_BC_HL F_LDAL "\txor e\n" F_LDLA F_LDAH "\txor d\n" F_LDHA, R_HL),
 	/*
+	 * NEG HL is a two-byte destructive zero test: Z is the same as
+	 * cpw hl,0, and the comparison has its answer by then, so HL
+	 * need not survive.
+	 */
+	R(EQ,INHL,P_ZERO,0,0,0, EQ, P_L, P_R, P_NONE, 0, RTNEGHL, F_Z),
+	/*
 	 * Against zero, which is what "p == 0" on a pointer register
 	 * variable comes to and had no form: testing the halves is
 	 * shorter than loading nought into DE to subtract it.
@@ -2035,6 +2042,7 @@ struct rulep rules[] = {
 	R(EQ,INA,REGVAR,0,0,0, EQ, P_L, P_R, P_R, RF_B, RT41, F_Z),
 	R(EQ,INA,REGVAR,0,0,0, EQ, P_L, P_R, P_R, RF_C, RT42, F_Z),
 	R(EQ,DEREF,P_NUM,INDEX,0,1, EQ, P_L, P_R, P_NONE, 0, F_LDALL F_CPR, F_CC),
+	R(NEQ,INHL,P_ZERO,0,0,0, NEQ, P_L, P_R, P_NONE, 0, RTNEGHL, F_NZ),
 	R(NEQ,REGVAR,P_ZERO,0,0,0, NEQ, P_L, P_R, P_L, RF_IXIY, RT187, F_NZ),
 	R(NEQ,REGVAR,P_NUM,0,0,0, EQ, P_L, P_R, P_L, RF_IXIY, RT179, F_CC),
 	R(NEQ,REGVAR,SYMREF,0,0,0, EQ, P_L, P_R, P_L, RF_IXIY, RT179, F_CC),
@@ -2109,6 +2117,7 @@ struct rulep rules[] = {
 	R(LE,INA,INE,0,0,0, LE, P_L, P_R, P_NONE, 0, RT199, F_C),
 	R(LE,INA,P_NUM,0,0,0, LE, P_L, P_R, P_NONE, 0, RT201, F_C),
 	R(LE,DEREF,P_NUM,INDEX,0,1, LE, P_L, P_R, P_NONE, 0, RT269, F_C),
+	R(LE,INHL,P_ZERO,0,0,0, LE, P_L, P_R, P_NONE, 0, RTNEGHL, F_NC),
 	R(LE,INHL,P_NUM,0,0,0, LE, P_L, P_R, P_NONE, 0, RT288, F_C),
 	R(LE,INBC,P_NUM,0,0,0, LE, P_L, P_R, P_NONE, 0, RT412, F_C),
 	R(LE,INBC,INDE,0,0,0, GT, P_L, P_R, P_NONE, 0, T_BC_HL F_EXDEHL F_CPWHLDE, F_CC),
@@ -2201,6 +2210,7 @@ struct rulep rules[] = {
 	R(LT,INBC,P_POS,0,0,0, LT, P_L, P_R, P_NONE, RF_SIGNL, T_SF_POS_BC, F_M),
 	R(LT,INBC,P_NUM,0,0,0, LT, P_L, P_R, P_NONE, RF_SIGNL, RT413, F_M),
 	R(LT,INBC,P_NUM,0,0,0, LT, P_L, P_R, P_NONE, 0, RT411, F_C),
+	R(LT,INHL,P_ZERO,0,0,0, LT, P_L, P_R, P_NONE, 0, F_ORA, F_C),
 	R(LT,INHL,P_NUM,0,0,0, EQ, P_L, P_R, P_NONE, 0, RT287, F_CC),
 
 	/*
@@ -2275,6 +2285,7 @@ struct rulep rules[] = {
 	R(GE,INBC,P_POS,0,0,0, GE, P_L, P_R, P_NONE, RF_SIGNL, T_SF_POS_BC, F_P),
 	R(GE,INBC,P_NUM,0,0,0, GE, P_L, P_R, P_NONE, RF_SIGNL, RT413, F_P),
 	R(GE,INBC,P_NUM,0,0,0, GE, P_L, P_R, P_NONE, 0, RT411, F_NC),
+	R(GE,INHL,P_ZERO,0,0,0, GE, P_L, P_R, P_NONE, 0, F_ORA, F_NC),
 	R(GE,INHL,P_NUM,0,0,0, EQ, P_L, P_R, P_NONE, 0, RT287, F_CC),
 	R(GE,INA,P_ZERO,0,0,0, GE, P_L, P_R, P_NONE, RF_SIGNL, RT358, F_P),
 	R(GE,INA,INE,0,0,0, GE, P_L, P_R, P_NONE, RF_SIGNL, RT381, F_P),
@@ -2357,6 +2368,7 @@ struct rulep rules[] = {
 	 * true of every unsigned short and came out false for all of
 	 * them.
 	 */
+	R(GT,INHL,P_ZERO,0,0,0, GT, P_L, P_R, P_NONE, 0, RTNEGHL, F_C),
 	R(GT,INHL,P_NUM,0,0,0, GT, P_L, P_R, P_NONE, 0, RT288, F_NC),
 	/* the same for a register variable, which had neither */
 	R(GT,INBC,P_NUM,0,0,0, GT, P_L, P_R, P_NONE, 0, RT412, F_NC),

@@ -143,6 +143,123 @@ sym_use(struct expr *e)
 }
 
 /*
+ * Can CPW's memory modes name this operand's address?  Only what CPW
+ * can actually spell: absolute addresses and (ix+d)/(iy+d) through a
+ * pointer in an index register.  A frame slot is SP-relative on the
+ * Z280 and CPW has no SP mode, and a pointer kept in memory is a
+ * second fetch CPW cannot do.
+ */
+static int
+cpw_abssym(struct expr *e)
+{
+	struct name *np;
+
+	if (!e || e->op != SYM || isRegvar(e))
+		return 0;
+	np = (struct name *)e->var;
+	return np->level <= 1 || (np->sclass & (SC_EXTERN | SC_STATIC));
+}
+
+static int
+cpw_ptrreg(struct expr *e)
+{
+	char r;
+
+	if (!e || e->op != SYM)
+		return 0;
+	r = isRegvar(e);
+	return r == REG_IX || r == REG_IY;
+}
+
+static int
+cpwaddr_ast(struct expr *a)
+{
+	if (!a)
+		return 0;
+	if (a->op == SYM)
+		return cpw_abssym(a);
+	if (a->op == CONST)
+		return 1;
+	/* *p with p in IX/IY: the value of p is DEREF(DEREF(SYM p)) */
+	if (a->op == DEREF && a->left && a->left->op == SYM)
+		return cpw_ptrreg(a->left);
+	/* a global with an offset, or a member through a register pointer */
+	if (a->op == PLUS || a->op == MINUS) {
+		if (!a->left || !a->right || a->right->op != CONST)
+			return 0;
+		if (a->left->op == SYM)
+			return cpw_abssym(a->left) || cpw_ptrreg(a->left);
+		if (a->left->op == DEREF && a->left->left &&
+		    a->left->left->op == SYM)
+			return cpw_ptrreg(a->left->left);
+	}
+	return 0;
+}
+
+static int
+cpwmem_ast(struct expr *e)
+{
+	return e && e->op == DEREF && cpwaddr_ast(e->left);
+}
+
+/*
+ * A word comparison whose right operand CPW can read from memory.
+ * GT/GE are swapped to LT/LE the way emitExpr swaps them, and ordered
+ * pointer comparisons become unsigned there too, so this matches what
+ * c1 will be handed.
+ */
+static int
+cpwcmp_ast(struct expr *e)
+{
+	struct expr *l, *r;
+	unsigned char op;
+
+	if (!e || !e->left || !e->right)
+		return 0;
+	op = e->op;
+	l = e->left;
+	r = e->right;
+	if (op == GT || op == GE) {
+		struct expr *t = l;
+
+		l = r;
+		r = t;
+		op = op == GT ? LT : LE;
+	}
+	/*
+	 * c1 moves constants to the right before lowering.  When that puts
+	 * the memory operand on the left, the comparison becomes an
+	 * immediate one and never uses CPW's memory mode, so follow the
+	 * same move here instead of claiming DE is free for a form c1
+	 * will not emit.
+	 */
+	if (l->op == CONST && r->op != CONST) {
+		struct expr *t = l;
+
+		l = r;
+		r = t;
+		if (op == LT)
+			op = GT;
+		else if (op == LE)
+			op = GE;
+		else if (op == GT)
+			op = LT;
+		else if (op == GE)
+			op = LE;
+	}
+	if (op != EQ && op != NEQ && op != LT && op != LE && op != GT &&
+	    op != GE)
+		return 0;
+	if (!l->type || !r->type || l->type->size != 2 || r->type->size != 2)
+		return 0;
+	if (!cpwmem_ast(r))
+		return 0;
+	if (op == EQ || op == NEQ)
+		return 1;
+	return isaddr(l->type) || (l->type->flags & TF_UNSIGNED);
+}
+
+/*
  * What registers evaluating this expression may write, and where its
  * result naturally lands.  c0 knows the source shape and width; emit
  * this byte after every expression's type suffix so c1 does not have
@@ -373,6 +490,22 @@ expr_use(struct expr *e)
 				u |= AST_USE_A | AST_RES_A;
 				return (unsigned char)u;
 			}
+		}
+		/*
+		 * CPW can read the right operand straight from memory, so
+		 * this comparison needs neither DE nor the right operand's
+		 * own load; only the left side and the flag result cost
+		 * registers.  c1 makes the same decision and emits the
+		 * memory form, so the use byte has to agree with it.
+		 */
+		if (cpwcmp_ast(e)) {
+			struct expr *el = e->left;
+
+			if (e->op == GT || e->op == GE)
+				el = e->right;
+			l = expr_use(el);
+			return (unsigned char)((l & AST_USE_CLOB) |
+			    AST_USE_HL | AST_USE_A | AST_RES_A);
 		}
 		return (unsigned char)(u | AST_USE_HL |
 		    AST_USE_DE | AST_USE_A | AST_RES_A);

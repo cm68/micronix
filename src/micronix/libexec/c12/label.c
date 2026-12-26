@@ -16,6 +16,7 @@
 unsigned char baseop(unsigned char op);
 unsigned char islocdesc(Expr *e);
 unsigned char isdestreg(Expr *e);
+unsigned char cpwmemcmp(Expr *e);
 
 /*
  * Does the AST demand mark this node as Z280 immediate arithmetic?
@@ -287,6 +288,15 @@ label(Expr *e)
 		/* fall through */
 	/* Binary ops: Sethi-Ullman formula */
 	default:
+		/*
+		 * A CPW memory comparison leaves its right operand in
+		 * memory, so it costs only what the left side does; it
+		 * does not need DE and must not be charged for it.
+		 */
+		if (cpwmemcmp(e)) {
+			e->regs = l ? l : 1;
+			return;
+		}
 binary:
 		if (l == r)
 			e->regs = l + 1;

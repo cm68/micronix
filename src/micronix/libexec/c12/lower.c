@@ -49,6 +49,7 @@ unsigned char ispow2(unsigned long n);
 void matflag(unsigned char r);
 void normtree(Expr *e);
 Expr * step(Expr *e);
+static void longincomplete(Expr *e);
 Expr * valtohl(Expr *e);
 
 /*
@@ -143,6 +144,220 @@ keepchain(Expr *e)
  * the first is in HL when the second goes to load through it.  The
  * caller uses this to run the second one first.
  */
+/*
+ * Can CPW's memory modes name this address?  Absolute symbols and
+ * literal addresses are DA, and (ix+d)/(iy+d) through a pointer in an
+ * index register is X.  A frame slot is SP-relative on the Z280 and
+ * CPW has no SP mode; a pointer kept in memory is a second fetch CPW
+ * cannot do.
+ */
+static int
+cpwaddr_shape(Expr *a)
+{
+	if (!a)
+		return 0;
+	if (a->op == SYM || a->op == SYMREF || a->op == NUMBER)
+		return 1;
+	if (a->op == INDEX)
+		return a->u.var.reg == R_IX || a->u.var.reg == R_IYIDX;
+	if (a->op == REGVAR)
+		return a->u.var.reg == R_IX || a->u.var.reg == R_IY;
+	if (a->op == PLUS || a->op == MINUS) {
+		if (!a->left || !a->right || a->right->op != NUMBER)
+			return 0;
+		if (a->left->op == SYM || a->left->op == SYMREF)
+			return 1;
+		if (a->left->op == INDEX &&
+		    (a->left->u.var.reg == R_IX ||
+		     a->left->u.var.reg == R_IYIDX))
+			return 1;
+		if (a->left->op == REGVAR &&
+		    (a->left->u.var.reg == R_IX ||
+		     a->left->u.var.reg == R_IY))
+			return 1;
+	}
+	return 0;
+}
+
+/*
+ * Would this comparison be built with CPW reading its right operand
+ * straight from memory?  Lowering, labeling and c0 all have to agree
+ * on this, because it is what says DE is left alone.
+ */
+unsigned char
+cpwmemcmp(Expr *e)
+{
+	if (!e || !e->left || !e->right)
+		return 0;
+	if (e->op != EQ && e->op != NEQ && e->op != LT && e->op != LE &&
+	    e->op != GT && e->op != GE)
+		return 0;
+	if (!ISWORD(e->left->width) || !ISWORD(e->right->width))
+		return 0;
+	/*
+	 * normtree moves a constant left operand to the right.  If this
+	 * tree has not been normalized yet, the right operand will not be
+	 * memory by the time lowering sees it, so do not claim the CPW
+	 * memory form.
+	 */
+	if (e->left->op == NUMBER && e->right->op != NUMBER)
+		return 0;
+	if (e->right->op != DEREF || !cpwaddr_shape(e->right->left))
+		return 0;
+	if (e->op == EQ || e->op == NEQ)
+		return 1;
+	return !ISSIGNED(e->left->width);
+}
+
+/*
+ * Turn an address child of a DEREF into the form emitasm already
+ * knows how to print inside parentheses - SYMREF or INDEX - without
+ * emitting code.  Unlike the normal PLUS->INDEX rule, this accepts
+ * the full 16-bit displacement CPW X mode supports.
+ */
+static Expr *
+cpw_addr_norm(Expr *a)
+{
+	Expr *b, *n;
+	long off;
+
+	if (!a)
+		return 0;
+	if (a->op == NUMBER || a->op == SYMREF)
+		return a;
+	if (a->op == SYM)
+		return rewrite1(a);
+	if (a->op == INDEX) {
+		if (a->u.var.reg == R_IX || a->u.var.reg == R_IYIDX)
+			return a;
+		return 0;
+	}
+	if (a->op == REGVAR) {
+		if (a->u.var.reg != R_IX && a->u.var.reg != R_IY)
+			return 0;
+		n = mkindex(a->width,
+		    a->u.var.reg == R_IY ? R_IYIDX : R_IX, 0);
+		n->dest = a->dest;
+		n->tgt = a->tgt;
+		freeexpr(a);
+		return n;
+	}
+	if (a->op != PLUS && a->op != MINUS)
+		return 0;
+	if (!a->left || !a->right || a->right->op != NUMBER)
+		return 0;
+	b = a->left;
+	off = a->right->u.val;
+	if (a->op == MINUS)
+		off = -off;
+	if (b->op == SYM || b->op == SYMREF) {
+		if (b->op == SYM) {
+			a->left = 0;
+			b = rewrite1(b);
+			if (!b || b->op != SYMREF) {
+				freeexpr(b);
+				return 0;
+			}
+			freeexpr(a);
+		} else {
+			a->left = 0;
+			freeexpr(a);
+		}
+		b->u.symref.off = (short)(b->u.symref.off + off);
+		return b;
+	}
+	if (b->op == INDEX &&
+	    (b->u.var.reg == R_IX || b->u.var.reg == R_IYIDX)) {
+		a->left = 0;
+		freeexpr(a);
+		b->u.var.off = (short)(b->u.var.off + off);
+		return b;
+	}
+	if (b->op == REGVAR &&
+	    (b->u.var.reg == R_IX || b->u.var.reg == R_IY)) {
+		n = mkindex(a->width,
+		    b->u.var.reg == R_IY ? R_IYIDX : R_IX,
+		    (short)off);
+		n->dest = a->dest;
+		n->tgt = a->tgt;
+		a->left = 0;
+		freeexpr(a);
+		return n;
+	}
+	return 0;
+}
+
+/*
+ * A word comparison with CPW's memory source: HL or A can hold the
+ * left operand and the right stays in memory, so no register is spent
+ * on it.  LT/GE read CPW's carry directly; LE/GT fold equality into
+ * carry with the same jr/scf the rule table uses for immediates.
+ */
+static Expr *
+trycpwcmp(Expr *e)
+{
+	Expr *a, *n;
+	unsigned char f, dest;
+	int fold;
+
+	if (!cpwmemcmp(e))
+		return 0;
+	e->left->dest = DEST_VALUE;
+	assign(e->left, R_HL);
+	e->left = rewrite1(e->left);
+	e->left = valtohl(e->left);
+	if (!e->left || e->left->op != INHL) {
+		longincomplete(e->left);
+		freeexpr(e->left);
+		freeexpr(e->right);
+		e->left = e->right = 0;
+		freeexpr(e);
+		n = mkcode('B', F_Z);
+		n->dest = DEST_FLAGS;
+		return n;
+	}
+	a = cpw_addr_norm(e->right->left);
+	if (!a) {
+		longincomplete(e->right);
+		freeexpr(e->left);
+		freeexpr(e->right);
+		e->left = e->right = 0;
+		freeexpr(e);
+		n = mkcode('B', F_Z);
+		n->dest = DEST_FLAGS;
+		return n;
+	}
+	e->right->left = a;
+	fold = 0;
+	switch (e->op) {
+	case EQ: f = F_Z; break;
+	case NEQ: f = F_NZ; break;
+	case LT: f = F_C; break;
+	case GE: f = F_NC; break;
+	case LE: f = F_C; fold = 1; break;
+	default: f = F_NC; fold = 1; break;	/* GT */
+	}
+	if (a->op == NUMBER) {
+		out("\tcpw hl,(");
+		outu((int)(a->u.val & 0xffff));
+		out(")\n");
+	} else
+		emitasm("\tcpw hl,($RL)\n", e);
+	if (fold)
+		out("\tjr nz,$+3\n\tscf\n");
+	dest = e->dest;
+	freeexpr(e);
+	if (dest == DEST_FLAGS) {
+		n = mkcode('B', f);
+	} else {
+		matflag(f);
+		n = mkcode('B', R_A);
+		n->op = INA;
+	}
+	n->dest = dest;
+	return n;
+}
+
 unsigned char
 needshl(Expr *e)
 {
@@ -1937,6 +2152,10 @@ rewrite1(Expr *e)
 	unsigned char narrow, both;
 
 	if (!e) return 0;
+
+	n = trycpwcmp(e);
+	if (n)
+		return n;
 
 	/*
 	 * A comma is its right operand, once the left has been emitted for
