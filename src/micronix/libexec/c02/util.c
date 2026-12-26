@@ -434,7 +434,7 @@ void emitStrData(char *label, char *str)
 	int i, len;
 	unsigned char start, runlen, c, needcomma;
 
-	setSeg(SEG_TEXT);
+	setSeg(SEG_DATA);
 	asmStr(label);
 	asmLine(":");
 	data = (unsigned char *)str + 1;

@@ -309,7 +309,8 @@ streamInitVal(struct type *type)
              * walks itself.
              */
             if (elem_type && cur.type != BEGIN &&
-                (elem_type->flags & (TF_AGGREGATE | TF_ARRAY)))
+                (elem_type->flags & TF_AGGREGATE ||
+                 ((elem_type->flags & TF_ARRAY) && cur.type != STRING)))
                 elideOne(elem_type);
             else
                 streamInitVal(elem_type);
