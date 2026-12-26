@@ -554,6 +554,7 @@ kernels/unix.*
 # A symlink to the usersim build, so it can be run from the tree root.
 #
 sim
+sim280
 src/lib/maketables
 src/tools/*.a
 src/tools/ar
@@ -578,7 +579,9 @@ src/tools/testfs
 src/tools/zmac
 src/tools/zmac.c
 src/usersim/sim
+src/usersim/sim280
 src/usersim/usersim
+src/usersim/usersim280
 src/usersim/maketables
 src/gui
 src/hwsim/resources/cold_boot_loader.bin

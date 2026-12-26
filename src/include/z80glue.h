@@ -16,6 +16,10 @@
  * vim: tabstop=4 shiftwidth=4 noexpandtab:
  */
 
+#ifdef Z280
+#include "z280glue.h"
+#else
+
 #include "z80.h"
 
 /*
@@ -143,3 +147,5 @@ z80_set_reg16(enum reg16 r16, word v)
 	default:	break;
 	}
 }
+
+#endif /* Z280 */

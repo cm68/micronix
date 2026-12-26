@@ -81,11 +81,15 @@ struct dir {
  * here rather than in a shared library.  The register accessors the
  * debugger uses are inline in ../include/z80glue.h.
  */
+#ifdef Z280
+#include "../include/z80glue.h"
+#else
 #define CHIPS_IMPL
 #include "../include/z80glue.h"
 
 z80_t z80;
 z80_desc_t context;
+#endif
 unsigned long long sim_cycles;
 /*
  * The running total of Z80 cycles, in a shared mapping rather than a
@@ -101,6 +105,7 @@ int nmi_pin;
 byte control;
 byte unhalt;
 
+#ifndef Z280
 uint64_t
 z80_tick(int num_ticks, uint64_t pins, void *user_data)
 {
@@ -157,6 +162,21 @@ z80_run()
 		(*shared_cycles)++;
 	} while (!z80_opdone(&z80));
 }
+#else
+void
+z80_init()
+{
+	z280_init();
+}
+
+void
+z80_run()
+{
+	z280_step();
+	sim_cycles++;
+	(*shared_cycles)++;
+}
+#endif
 
 /*
  * include files from micronix source

@@ -8,7 +8,7 @@
 # to build this, we have some prerequsites:
 # bison, lib32ncurses-dev
 
-all: sim d1 hwsim filesystem toolchain man bootimgs roms bootstrap
+all: sim sim280 d1 hwsim filesystem toolchain man bootimgs roms bootstrap
 	cd src ; make
 
 #
@@ -19,6 +19,8 @@ all: sim d1 hwsim filesystem toolchain man bootimgs roms bootstrap
 # file left behind by the copy-style rule this used to be.
 #
 sim: bin/sim
+
+sim280: bin/sim280
 
 d1: bin/d1
 
@@ -60,6 +62,10 @@ bin/sim: src/usersim/sim
 	mkdir -p bin
 	ln -sf ../src/usersim/sim bin/sim
 
+bin/sim280: src/usersim/sim280
+	mkdir -p bin
+	ln -sf ../src/usersim/sim280 bin/sim280
+
 bin/d1: src/hwsim/d1/d1
 	mkdir -p bin
 	ln -sf ../src/hwsim/d1/d1 bin/d1
@@ -83,6 +89,9 @@ USERSIMSRCS = $(wildcard src/usersim/*.c src/usersim/*.h src/lib/*.c \
 TOOLSRCS = $(wildcard src/tools/*.c src/tools/*.h)
 
 src/usersim/sim: $(USERSIMSRCS)
+	cd src ; make
+
+src/usersim/sim280: $(USERSIMSRCS)
 	cd src ; make
 
 src/tools/readall: $(TOOLSRCS)
@@ -287,7 +296,7 @@ clobber:
 		(cd $$dir ; make clobber NODEBUG=1) \
 	done
 	(cd src/micronix/test/seltest ; make clobber)
-	rm -rf filesystem bin libexec ccc lib usr sim man
+	rm -rf filesystem bin libexec ccc lib usr sim sim280 man
 	#
 	# Also here for a tree that is not a git checkout - a source tar
 	# has no .git and the sweep below is skipped.  *.o catches the
