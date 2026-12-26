@@ -240,8 +240,10 @@ label(Expr *e)
 	case POSTINC:
 	case PREDEC:
 	case POSTDEC:
+		/* A struct pointer step in IX/IY is LDA IX/IY,(IX/IY+dd)
+		 * and needs no second register. */
 		e->regs = l;
-		if (e->regs < 2 &&
+		if (e->regs < 2 && !z280imm(e) &&
 		    (e->u.incdec.amt != 1 ||
 		     (e->left->op != LOCALVAR && e->left->op != INDEX)))
 			e->regs = 2;

@@ -300,6 +300,14 @@ expr_use(struct expr *e)
 			u |= AST_USE_HL | AST_USE_DE;
 		else
 			u |= AST_USE_HL;
+		if (e->left && e->left->op == SYM && e->type &&
+		    e->type->size == 2) {
+			char r = isRegvar(e->left);
+
+			/* A struct pointer step is LDA IX/IY,(IX/IY+dd). */
+			if (r == REG_IX || r == REG_IY)
+				u |= AST_USE_IMM;
+		}
 		return (unsigned char)(u | use_home(e->type));
 	case LAND:
 	case LOR:

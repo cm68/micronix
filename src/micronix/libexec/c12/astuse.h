@@ -23,7 +23,7 @@
 #define AST_RES_HL	0x40
 #define AST_RES_DE	0x60
 
-/* Z280 immediate arithmetic in HL: word add/sub by a literal. */
+/* Z280 one-register immediate arithmetic or pointer step. */
 #define AST_USE_IMM	0x80
 
 /* Conservative value for synthetic nodes with no AST metadata. */
