@@ -648,7 +648,8 @@ emitprolog(void)
 			outf("\tld\ta,(sp+%d)\n\tld\t%c,a\n", off + stackdepth,
 			    r == R_B ? 'b' : 'c');
 		} else {
-			/* Word: SR mode reaches only HL, so load it and move on */
+			/* SR word loads reach HL, IX and IY directly; BC
+			 * still has to come through HL. */
 			switch (r) {
 			case R_BC:
 				outf("\tld\thl,(sp+%d)\n\tld\tc,l\n\tld\tb,h\n",
@@ -656,8 +657,8 @@ emitprolog(void)
 				break;
 			case R_IX:
 			case R_IY:
-				outf("\tld\thl,(sp+%d)\n\tpush\thl\n\tpop\t%s\n",
-				    off + stackdepth, r == R_IX ? "ix" : "iy");
+				outf("\tld\t%s,(sp+%d)\n",
+				    r == R_IX ? "ix" : "iy", off + stackdepth);
 				break;
 			}
 		}
@@ -690,27 +691,20 @@ emitepilog(void)
 
 	/*
 	 * Restore callee-saves from their fixed slots in the frame,
-	 * addressing them through SP with the Z280 SR mode.  HL is the
-	 * return value (low word when long), so park it while the loads
-	 * use HL as scratch.
+	 * addressing them through SP with the Z280 SR mode.  IX and IY
+	 * load straight into themselves; BC has no SR word form, so HL
+	 * is parked while that pair comes through it.
 	 */
-	if (bcinuse() || (regsused & REGBIT(R_IX)) ||
-	    (regsused & REGBIT(R_IY))) {
+	if (bcinuse()) {
 		out("\tpush\thl\n");
-		if (bcinuse()) {
-			outf("\tld\thl,(sp+%d)\n\tld\tc,l\n\tld\tb,h\n",
-			    bc_restore + 2);
-		}
-		if (regsused & REGBIT(R_IX)) {
-			outf("\tld\thl,(sp+%d)\n\tpush\thl\n\tpop\tix\n",
-			    ix_restore + 2);
-		}
-		if (regsused & REGBIT(R_IY)) {
-			outf("\tld\thl,(sp+%d)\n\tpush\thl\n\tpop\tiy\n",
-			    iy_restore + 2);
-		}
+		outf("\tld\thl,(sp+%d)\n\tld\tc,l\n\tld\tb,h\n",
+		    bc_restore + 2);
 		out("\tpop\thl\n");
 	}
+	if (regsused & REGBIT(R_IX))
+		outf("\tld\tix,(sp+%d)\n", ix_restore);
+	if (regsused & REGBIT(R_IY))
+		outf("\tld\tiy,(sp+%d)\n", iy_restore);
 
 	/*
 	 * The exit helper unwinds the whole frame and moves the caller's
