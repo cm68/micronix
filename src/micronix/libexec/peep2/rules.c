@@ -133,6 +133,16 @@ nextinsn(i)
 	return -1;
 }
 
+/* does this instruction address memory relative to SP? */
+static int
+stackref(char *k)
+{
+	for (; *k; k++)
+		if (k[0] == '(' && k[1] == 's' && k[2] == 'p')
+			return 1;
+	return 0;
+}
+
 /* delete n lines at the head of the window and put s there */
 static void
 replace(int n, char *s)
@@ -252,9 +262,11 @@ r_pushswap(void)
  * there, so both go.  What is left is the code between them.
  *
  * The scan stops at anything that can move the stack (another push or
- * pop, a call or a return, a sp adjustment, ex (sp)), at a label or a
- * data line (a branch could enter the range), and at anything that
- * writes X.  A read of X is harmless: its value has not changed.
+ * pop, a call or a return, a sp adjustment, ex (sp), or an access
+ * whose address is SP-relative and so would change with the push), at
+ * a label or a data line (a branch could enter the range), and at
+ * anything that writes X.  A read of X is harmless: its value has not
+ * changed.
  *
  * AF is left alone: the pop would restore the flags, and an instruction
  * in between may have changed them.
@@ -283,7 +295,7 @@ r_pushsave(void)
 		if (starts(j, "push ") || starts(j, "call ") ||
 		    isbranch(win[j].key) || starts(j, "ld sp,") ||
 		    starts(j, "inc sp") || starts(j, "dec sp") ||
-		    starts(j, "ex (sp)"))
+		    starts(j, "ex (sp)") || stackref(win[j].key))
 			return 0;
 		w = writes(win[j].key);
 		if (w & rm)
@@ -1815,7 +1827,9 @@ r_ldhla(void)
  * once the displacement is folded into the instruction, the sequence
  * is gone.  HL must be dead after the operation because it no longer
  * ends up stepped, except when the operation itself overwrites HL.
- * A net-zero run is always removable.
+ * A net-zero run is always removable.  Two steps cost one byte more
+ * as a displacement, but remove two instructions, so that trade is
+ * allowed; one step would cost two bytes and is left alone.
  */
 static int
 hlstep(char *k, int *d)
@@ -1935,7 +1949,7 @@ r_hlidx(void)
 		return 0;
 	if (!writeshl && !isdead(R_HL, k + 1))
 		return 0;
-	if (n + oldlen < newlen)
+	if (n + oldlen + 1 < newlen)
 		return 0;
 
 	fmtstr(buf, "\t%s\n", key);
