@@ -194,6 +194,45 @@ bitcmpfail(Expr *x, unsigned char dest)
 }
 
 /*
+ * Add a byte offset to an address expression in place where its shape
+ * allows it, so a word or long lvalue can become the byte that holds
+ * the bit being tested.  Other shapes are wrapped in a PLUS and left
+ * for the ordinary address rules to fold.
+ */
+static Expr *
+addroff(Expr *a, int off)
+{
+	if (!a || off == 0)
+		return a;
+	if (a->op == SYMREF) {
+		a->u.symref.off = (short)(a->u.symref.off + off);
+		return a;
+	}
+	if (a->op == NUMBER) {
+		a->u.val += off;
+		return a;
+	}
+	if (a->op == INDEX) {
+		a->u.var.off = (short)(a->u.var.off + off);
+		return a;
+	}
+	if (a->op == PLUS && a->right && a->right->op == NUMBER) {
+		a->right->u.val += off;
+		return a;
+	}
+	if (a->op == PLUS && a->left && a->left->op == NUMBER) {
+		a->left->u.val += off;
+		return a;
+	}
+	if (a->op == MINUS && a->right && a->right->op == NUMBER) {
+		a->right->u.val -= off;
+		return a;
+	}
+	return mkbinary(PLUS, a->width, a,
+	    mkconst(a->width, off));
+}
+
+/*
  * (x & mask) == 0 or != 0, where mask is one bit: the result is just
  * that bit of x, in Z or NZ.  The generic paths turn the AND into qand
  * (or a byte-pair AND) and then the equality into qcmp (or sbc/or), but
@@ -267,6 +306,49 @@ trybitcmp(Expr *e)
 	freeexpr(andn);
 	dest = e->dest;
 	freeexpr(e);
+
+	/*
+	 * A word or long lvalue can be tested where it lies: work out which
+	 * byte holds the bit, adjust the address to that byte, and let the
+	 * byte AND's own bit rules choose bit n,(ix+d), bit n,(hl), or the
+	 * direct load into A.  No word or long load and no register result.
+	 */
+	if (x->op == DEREF && x->left) {
+		Expr *addr, *bd, *band, *res;
+		unsigned char f2, xw;
+		int boff;
+
+		xw = x->width;
+		if (ISBYTE(xw))
+			boff = 0;
+		else if (ISWORD(xw))
+			boff = (k < 16) ? k >> 3 : -1;
+		else if (ISLONG(xw))
+			boff = (k < 32) ? (((k >> 3) + 2) & 3) : -1;
+		else
+			boff = -1;
+		if (boff >= 0) {
+			addr = addroff(x->left, boff);
+			x->left = 0;
+			freeexpr(x);
+			bd = mkunary(DEREF, T_UBYTE, addr);
+			band = mkbinary(AND, T_UBYTE, bd,
+			    mkconst(T_UBYTE, 1L << (k & 7)));
+			band->dest = DEST_FLAGS;
+			res = rewrite(band);
+			freeexpr(res);
+			f2 = (op == EQ) ? F_Z : F_NZ;
+			if (dest == DEST_FLAGS) {
+				n = mkcode('B', f2);
+			} else {
+				matflag(f2);
+				n = mkcode('B', R_A);
+				n->op = INA;
+			}
+			n->dest = dest;
+			return n;
+		}
+	}
 
 	/* Evaluate x once, keeping its value out of the way of the test. */
 	setdest(x, DEST_VALUE);
