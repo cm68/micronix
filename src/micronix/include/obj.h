@@ -57,7 +57,9 @@ struct obj {
 #define CONF_SYMASK	0x07    /* mask: symbol length = (conf & 7) * 2 + 1 */
 #define CONF_INT32  0x08    /* 32-bit integers */
 #define CONF_LITTLE 0x10    /* little-endian */
-#define CONF_ALIGN  0x60    /* alignment mask */
+#define CONF_ARCH   0x60    /* architecture: 0=Z80, 1=Z280, 2-3 undefined */
+#define CONF_ARCH_Z80  0x00
+#define CONF_ARCH_Z280 0x20
 #define CONF_NORELO 0x80    /* no relocations */
 
 /*

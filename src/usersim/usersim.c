@@ -2184,6 +2184,21 @@ do_exec(char *name, char *guest, char **argv, char **envp, int report)
     isobj = nread == sizeof(header) && header.ident == OBJECT;
     if (nread >= 2 && header.ident == '#' && header.conf == '!')
         return execscript_user(file, name, guest, argv, envp, report);
+    if (isobj) {
+        unsigned char arch = header.conf & CONF_ARCH;
+
+#ifdef Z280
+        if (arch != CONF_ARCH_Z80 && arch != CONF_ARCH_Z280) {
+            fclose(file);
+            return ENOEXEC;
+        }
+#else
+        if (arch != CONF_ARCH_Z80) {
+            fclose(file);
+            return ENOEXEC;
+        }
+#endif
+    }
     if (!isobj) {
         fseek(file, 0, SEEK_END);
         header.text = ftell(file);
@@ -2292,7 +2307,7 @@ do_exec(char *name, char *guest, char **argv, char **envp, int report)
         memset(memory + header.dataoff + header.data, 0, header.bss);
 
     if (header.table) {
-        if (header.conf == CONF_9) {
+        if ((header.conf & CONF_SYMASK) == (CONF_9 & CONF_SYMASK)) {
             symsize = 12;
         } else {
             symsize = 18;

@@ -1180,6 +1180,9 @@ long base;
     obj->file_base = base;
 
     obj->config = read_byte(fp);
+    if ((obj->config & CONF_ARCH) != CONF_ARCH_Z80 &&
+        (obj->config & CONF_ARCH) != CONF_ARCH_Z280)
+        error2("undefined architecture in", name);
     obj->symlen = (obj->config & CONF_SYMASK) * 2 + 1;
     obj->symtab_size = read_word(fp);
     obj->text_size = read_word(fp);
@@ -3535,7 +3538,7 @@ void
 pass2_output()
 {
     struct object *obj;
-    unsigned char config;
+    unsigned char config, arch;
     int symlen;
     FILE *datafp;
     char tmpname[32];
@@ -3603,10 +3606,19 @@ pass2_output()
                 data_extent = high_end;
         }
     }
+    arch = CONF_ARCH_Z80;
+    for (obj = objects; obj; obj = obj->next) {
+        unsigned char a = obj->config & CONF_ARCH;
+
+        if (a == CONF_ARCH_Z280)
+            arch = CONF_ARCH_Z280;
+        else if (a != CONF_ARCH_Z80)
+            error2("undefined architecture in", obj->name);
+    }
     if (!rawflag) {
         /* write header */
         write_byte(MAGIC);
-        config = CONF_LITTLE | ((symlen - 1) >> 1);
+        config = CONF_LITTLE | ((symlen - 1) >> 1) | arch;
         if (!rflag)
             config |= CONF_NORELO;
         write_byte(config);

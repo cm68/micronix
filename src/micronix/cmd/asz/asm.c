@@ -3075,7 +3075,8 @@ assemble()
             }
 
 			outbyte(MAGIC);		/* magic */
-			outbyte(m_flag ? CONF_9 : CONF_15);		/* config byte */
+			outbyte((m_flag ? CONF_9 : CONF_15) |
+				(z280_flag ? CONF_ARCH_Z280 : CONF_ARCH_Z80));	/* config byte */
 			/*
 			 * The symbol table carries three kinds of entry:
 			 * the indexed symbols counted in "next", the local
