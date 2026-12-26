@@ -229,8 +229,8 @@ char *fragtab[] = {
 #define T_LD_IHL	F_LDAHL F_INCHL F_LDHHL F_LDLA
 /* the word a register-homed struct pointer points at, read and put
  * back: the member is at (ix+0) so neither needs an address */
-#define T_IXP_LD	"\tld l,($i+0)\n\tld h,($i+1)\n"
-#define T_IXP_ST	"\tld ($i+0),l\n\tld ($i+1),h\n"
+#define T_IXP_LD	"\tld hl,($i+0)\n"
+#define T_IXP_ST	"\tld ($i+0),hl\n"
 #define T_SUB_DE	F_ORA F_SBCHLDE
 #define T_SUB_BC	F_ORA F_SBCHLBC
 /*
@@ -2416,7 +2416,6 @@ struct rulep rules[] = {
 	 * name it.  Claiming whatever register the node was aimed at
 	 * would hand the parent one that was never written.
 	 */
-	R(ASSIGN,INDEX,INHL,0,0,2, ASSIGN, P_L, P_R, P_L, RF_IX, T_IDX_S_ST, R_HL),
 	R(ASSIGN,INDEX,INHL,0,0,2, ASSIGN, P_L, P_R, P_NONE, 0, F_LDLHL, R_HL),
 	/*
 	 * A frame slot assigned a frame slot's address - "p = &v".  A
@@ -2426,14 +2425,16 @@ struct rulep rules[] = {
 	 * arises from address-of, and loading through the right operand
 	 * made "p = &v" mean "p = v".
 	 */
-	R(ASSIGN,INDEX,INDEX,0,0,2, ASSIGN, P_L, P_R, P_L, RF_IX,
-		T_IDX_R_ADDR T_IDX_S_ST, R_HL),
 	R(ASSIGN,INDEX,INDEX,0,0,2, ASSIGN, P_L, P_R, P_NONE, 0,
 		T_IDX_R_ADDR F_LDLHL, R_HL),
-	R(ASSIGN,INDEX,INDE,0,0,2, ASSIGN, P_L, P_R, P_L, RF_IX, "\tld ($L),e\n\tld ($L+),d\n", R_DE),
-	R(ASSIGN,INDEX,INDE,0,0,2, ASSIGN, P_L, P_R, P_NONE, 0, F_EXDEHL F_LDLHL F_EXDEHL, R_DE),
-	R(ASSIGN,INDEX,INBC,0,0,2, ASSIGN, P_L, P_R, P_L, RF_IX, "\tld ($L),c\n\tld ($L+),b\n", R_BC),
-	R(ASSIGN,INDEX,INBC,0,0,2, ASSIGN, P_L, P_R, P_NONE, 0, T_BC_HL F_LDLHL, R_BC),
+	R(ASSIGN,INDEX,INDE,0,0,2, ASSIGN, P_L, P_R, P_L, RF_IXIY,
+		"\tld ($L),de\n", R_DE),
+	R(ASSIGN,INDEX,INDE,0,0,2, ASSIGN, P_L, P_R, P_NONE, 0,
+		F_EXDEHL F_LDLHL F_EXDEHL, R_DE),
+	R(ASSIGN,INDEX,INBC,0,0,2, ASSIGN, P_L, P_R, P_L, RF_IXIY,
+		"\tld ($L),bc\n", R_BC),
+	R(ASSIGN,INDEX,INBC,0,0,2, ASSIGN, P_L, P_R, P_NONE, 0,
+		T_BC_HL F_LDLHL, R_BC),
 
 	/* store to symref */
 	R(ASSIGN,SYMREF,INA,0,0,1, ASSIGN, P_L, P_R, P_NONE, 0, RT337, R_A),
@@ -2883,14 +2884,14 @@ struct rulep rules[] = {
 	/* destval says so because it is true: the store reads HL and
 	 * leaves it - which is what lets "head = p->next = q" chain */
 	R(ASSIGN,DEREF,INHL,REGVAR,0,2, ASSIGN, P_L, P_R, P_LL, RF_IXIY,
-		"\tld ($i+0),l\n\tld ($i+1),h\n", R_HL),
+		"\tld ($i+0),hl\n", R_HL),
 	/*
 	 * A symbol's address stored through a register pointer.  "*p =
 	 * buffer" with p a register char ** - pr's column-pointer reset
 	 * - had the INHL and P_NUM forms beside it and not this one.
 	 */
 	R(ASSIGN,DEREF,SYMREF,REGVAR,0,2, ASSIGN, P_L, P_R, P_LL, RF_IXIY,
-		F_LDDER "\tld ($i+0),e\n\tld ($i+1),d\n", R_DE),
+		F_LDDER "\tld ($i+0),de\n", R_DE),
 	/*
 	 * bc names its value like its siblings do.  The hl and de forms
 	 * of this store say R_HL and R_DE; this one said nothing, and a
@@ -2899,7 +2900,7 @@ struct rulep rules[] = {
 	 * with no rule.  The store does not touch bc.
 	 */
 	R(ASSIGN,DEREF,INBC,REGVAR,0,2, ASSIGN, P_L, P_R, P_LL, RF_IXIY,
-		"\tld ($i+0),c\n\tld ($i+1),b\n", R_BC),
+		"\tld ($i+0),bc\n", R_BC),
 	/* one index-register pointer written through another: "*p = q"
 	 * with p in IX and q in IY - two register pointers meeting, only
 	 * possible now that IY is allocatable.  Bring the value into HL
@@ -2925,7 +2926,7 @@ struct rulep rules[] = {
 	 * LT,INHL,INDE above takes it from there.
 	 */
 	R(ASSIGN,DEREF,INDE,REGVAR,0,2, ASSIGN, P_L, P_R, P_LL, RF_IXIY,
-		"\tld ($i+0),e\n\tld ($i+1),d\n", R_DE),
+		"\tld ($i+0),de\n", R_DE),
 	R(ASSIGN,DEREF,P_NUM,REGVAR,0,1, ASSIGN, P_L, P_R, P_LL, RF_IXIY, "\tld ($i+0),$R\n", 0),
 	R(ASSIGN,DEREF,INA,REGVAR,0,1, ASSIGN, P_L, P_R, P_LL, RF_IXIY, "\tld ($i+0),a\n", R_A),
 	/* a word in HL narrowed on its way through the index register */
@@ -3271,10 +3272,12 @@ struct rulep rules[] = {
 	/*
 	 * A frame slot or pointer member as a word: the Z280 loads it in
 	 * one instruction, ld hl,(sp+dd) or ld hl,(ix/iy+dd), where the
-	 * Z80 read the pair two bytes at a time.  The DE case loads
-	 * through A, because HL holds the left operand that a DE target
-	 * exists to preserve, and A is the scratch it can clobber.
+	 * Z80 read the pair two bytes at a time.  A pointer member wanted
+	 * in DE uses SX `ld de,(ix/iy+d)`; a frame slot has no SR word
+	 * load into DE, so that case still goes through A to preserve HL.
 	 */
+	R(DEREF,INDEX,0,0,0,2, DEREF, P_L, P_NONE, P_L,
+		RF_TDE | RF_IXIY, "\tld de,($L)\n", R_DE),
 	R(DEREF,INDEX,0,0,0,2, DEREF, P_L, P_NONE, P_NONE, RF_TDE,
 		F_LDAL1 "\tld e,a\n" "\tld a,($L+)\n" "\tld d,a\n", R_DE),
 	R(DEREF,INDEX,0,0,0,2, DEREF, P_L, P_NONE, P_NONE, 0, F_LDHLL2, R_HL),
@@ -3305,7 +3308,7 @@ struct rulep rules[] = {
 	 * non-zero member offset folds into an INDEX first */
 	R(DEREF,REGVAR,0,0,0,1, DEREF, P_L, P_NONE, P_L, RF_IXIY, "\tld a,($i+0)\n", R_A),
 	R(DEREF,REGVAR,0,0,0,2, DEREF, P_L, P_NONE, P_L, RF_IXIY,
-		"\tld $t,($i+0)\n\tld $u,($i+1)\n", 0),
+		"\tld $T,($i+0)\n", 0),
 	/*
 	 * And the long, which was the width nobody had written.  Reading
 	 * one back through a register pointer - "sum += p->value" over an
@@ -3570,9 +3573,8 @@ struct rulep rules[] = {
 	 * it, and jumped on whatever flags inc hl had left.  See
 	 * PREINCBUG.
 	 */
-	R(PREINC,INDEX,0,0,0,2, PREINC, P_L, P_NONE, P_L, RF_IX,
-	  "\tld $t,($L)\n" F_LDUL "\tinc $T\n"
-	  "\tld ($L),$t\n\tld ($L+),$u\n", 0),
+	R(PREINC,INDEX,0,0,0,2, PREINC, P_L, P_NONE, P_L, RF_IXIY,
+	  "\tld $T,($L)\n\tinc $T\n\tld ($L),$T\n", 0),
 	R(PREINC,INDEX,0,0,0,2, PREINC, P_L, P_NONE, P_NONE, 0,
 	  "\tld a,($L)\n\tld $t,a\n\tld a,($L+)\n\tld $u,a\n"
 	  "\tinc $T\n"
@@ -3707,9 +3709,8 @@ struct rulep rules[] = {
 	 * update is undone afterwards - one byte, against a push/pop pair
 	 * or a shuffle through DE.
 	 */
-	R(POSTINC,INDEX,0,0,0,2, POSTINC, P_L, P_NONE, P_L, RF_IX,
-	  "\tld $t,($L)\n" F_LDUL "\tinc $T\n"
-	  "\tld ($L),$t\n\tld ($L+),$u\n\tdec $T\n", 0),
+	R(POSTINC,INDEX,0,0,0,2, POSTINC, P_L, P_NONE, P_L, RF_IXIY,
+	  "\tld $T,($L)\n\tinc $T\n\tld ($L),$T\n\tdec $T\n", 0),
 	R(POSTINC,INDEX,0,0,0,2, POSTINC, P_L, P_NONE, P_NONE, 0,
 	  "\tld a,($L)\n\tld $t,a\n\tld a,($L+)\n\tld $u,a\n"
 	  "\tinc $T\n"
@@ -3786,9 +3787,8 @@ struct rulep rules[] = {
 		"\tdec $i\n\tpush $i\n" F_POPHL, R_HL),
 	R(PREDEC,DEREF,0,REGVAR,0,2, PREDEC, P_L, P_NONE, P_LL, RF_IXIY,
 		T_IXP_LD F_DECHL T_IXP_ST, R_HL),
-	R(PREDEC,INDEX,0,0,0,2, PREDEC, P_L, P_NONE, P_L, RF_IX,
-	  "\tld $t,($L)\n" F_LDUL "\tdec $T\n"
-	  "\tld ($L),$t\n\tld ($L+),$u\n", 0),
+	R(PREDEC,INDEX,0,0,0,2, PREDEC, P_L, P_NONE, P_L, RF_IXIY,
+	  "\tld $T,($L)\n\tdec $T\n\tld ($L),$T\n", 0),
 	R(PREDEC,INDEX,0,0,0,2, PREDEC, P_L, P_NONE, P_NONE, 0,
 	  "\tld a,($L)\n\tld $t,a\n\tld a,($L+)\n\tld $u,a\n"
 	  "\tdec $T\n"
@@ -3839,9 +3839,8 @@ struct rulep rules[] = {
 		"\tpush $i\n" F_POPHL "\tdec $i\n", R_HL),
 	R(POSTDEC,DEREF,0,REGVAR,0,2, POSTDEC, P_L, P_NONE, P_LL, RF_IXIY,
 		T_IXP_LD F_DECHL T_IXP_ST F_INCHL, R_HL),
-	R(POSTDEC,INDEX,0,0,0,2, POSTDEC, P_L, P_NONE, P_L, RF_IX,
-	  "\tld $t,($L)\n" F_LDUL "\tdec $T\n"
-	  "\tld ($L),$t\n\tld ($L+),$u\n\tinc $T\n", 0),
+	R(POSTDEC,INDEX,0,0,0,2, POSTDEC, P_L, P_NONE, P_L, RF_IXIY,
+	  "\tld $T,($L)\n\tdec $T\n\tld ($L),$T\n\tinc $T\n", 0),
 	R(POSTDEC,INDEX,0,0,0,2, POSTDEC, P_L, P_NONE, P_NONE, 0,
 	  "\tld a,($L)\n\tld $t,a\n\tld a,($L+)\n\tld $u,a\n"
 	  "\tdec $T\n"
