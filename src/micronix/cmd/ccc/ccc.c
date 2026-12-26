@@ -1813,9 +1813,14 @@ main(int argc, char **argv)
         for (i = 0; i < a_count; i++)
             ld_args[ld_argc++] = a_files[i];
 
-        /* Add user-specified libraries (-l options) */
-        for (i = 0; i < ld_lib_count; i++)
-            ld_args[ld_argc++] = ld_libs[i];
+        /* Add user-specified libraries (-l options).  Under -2 the
+         * float runtime has to be the one built for the Z280 ABI. */
+        for (i = 0; i < ld_lib_count; i++) {
+            if (z280 && strcmp(ld_libs[i], "-lfloat") == 0)
+                ld_args[ld_argc++] = "-lfloat2";
+            else
+                ld_args[ld_argc++] = ld_libs[i];
+        }
 
         /*
          * libc, libunix, libc: they call each other - libc's printf wants

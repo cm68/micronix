@@ -2049,6 +2049,8 @@ struct rulep rules[] = {
 	R(NEQ,REGVAR,INBC,0,0,0, NEQ, P_L, P_R, P_L, RF_IXIY, RT184, F_NZ),
 	R(NEQ,REGVAR,INHL,0,0,0, NEQ, P_L, P_R, P_L, RF_IXIY, RT193, F_NZ),
 	R(NEQ,REGVAR,INDE,0,0,0, EQ, P_L, P_R, P_L, RF_IXIY, RT186, F_CC),
+	R(NEQ,REGVAR,REGVAR,0,0,0, EQ, P_L, P_R, P_L, RF_IXIY,
+		"\tpush $i\n\tpop hl\n\tpush $Rr\n\tpop de\n" F_CPWHLDE, F_CC),
 	R(NEQ,INHL,REGVAR,0,0,0, EQ, P_L, P_R, P_R, RF_IXIY, RT193, F_CC),
 	R(NEQ,INBC,REGVAR,0,0,0, EQ, P_L, P_R, P_R, RF_IXIY, RT396, F_CC),
 	R(NEQ,REGVAR,INBC,0,0,0, EQ, P_L, P_R, P_L, RF_IXIY, RT185, F_CC),

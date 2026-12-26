@@ -279,7 +279,8 @@ hostrt:
 	cp lib/libc/libc.a lib/libc/libc2.a \
 	   lib/libunix/libunix.a lib/libunix/libunix2.a \
 	   lib/libunix/crt0.o lib/libunix/crt02.o \
-	   lib/libccc/libccc.a lib/libfloat/libfloat.a $(HOSTROOT)/ccc/lib
+	   lib/libccc/libccc.a lib/libfloat/libfloat.a \
+	   lib/libfloat/libfloat2.a $(HOSTROOT)/ccc/lib
 	#
 	# The CP/M runtime is the pass-only one: a target directory keeps
 	# its own libc.a and its own crtcpm.o, and -m cpm reads them from
@@ -414,7 +415,7 @@ sysrt:
 	   lib/libunix/libunix.a lib/libunix/libunix2.a \
 	   lib/libunix/crt0.o lib/libunix/crt02.o \
 	   lib/libccc/libccc.a lib/libfloat/libfloat.a \
-	   $(DESTDIR)$(PREFIX)/ccc/lib
+	   lib/libfloat/libfloat2.a $(DESTDIR)$(PREFIX)/ccc/lib
 	cp include/*.h $(DESTDIR)$(PREFIX)/ccc/include
 	cp include/sys/*.h $(DESTDIR)$(PREFIX)/ccc/include/sys
 	cp lib/include/*.h $(DESTDIR)$(PREFIX)/ccc/include

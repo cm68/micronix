@@ -34,6 +34,18 @@ OBJS	= fcmp.o fnum.o atof.o fwrap.o vprintf.o \
 	  printf.o fprintf.o sprintf.o scanf.o fscanf.o sscanf.o \
 	  doprnt.o doscan.o float.o
 
+#
+# Z280 variant: compiled and assembled with -2, so the driver can map
+# -lfloat to libfloat2.a there, matching libc2.a and libunix2.a.
+#
+Z2TARGET = libfloat2.a
+Z2OBJS	= fcmp.2.o fnum.2.o atof.2.o fwrap.2.o vprintf.2.o \
+	  printf.2.o fprintf.2.o sprintf.2.o scanf.2.o fscanf.2.o sscanf.2.o \
+	  doprnt.2.o doscan.2.o float.2.o
+TARGETS	= $(Z2TARGET)
+CLEANMORE = $(Z2OBJS)
+INSTALLMORE = mkdir -p $(LIBINSTDIR); rm -f $(LIBINSTDIR)/$(Z2TARGET); cp $(Z2TARGET) $(LIBINSTDIR)/$(Z2TARGET)
+
 include $(DEPTH)/GNUmakefile.inc
 
 printf.o: ../libunix/printf.c
@@ -62,3 +74,41 @@ doscan.o: ../libc/doscan.c
 
 float.o: ../libc/float.s
 	$(CCC) $(CCFLAGS) -c $< -o $@
+
+
+%.2.o: %.c
+	$(CCC) -2 $(CCFLAGS) $(INC) -c -o $@ $<
+
+%.2.o: %.s
+	$(CCC) -2 $(CCFLAGS) -c -o $@ $<
+
+printf.2.o: ../libunix/printf.c
+	$(CCC) -2 $(CCFLAGS) $(INC) -c $< -o $@
+
+fprintf.2.o: ../libunix/fprintf.c
+	$(CCC) -2 $(CCFLAGS) $(INC) -c $< -o $@
+
+sprintf.2.o: ../libc/sprintf.c
+	$(CCC) -2 $(CCFLAGS) $(INC) -c $< -o $@
+
+scanf.2.o: ../libunix/scanf.c
+	$(CCC) -2 $(CCFLAGS) $(INC) -c $< -o $@
+
+fscanf.2.o: ../libunix/fscanf.c
+	$(CCC) -2 $(CCFLAGS) $(INC) -c $< -o $@
+
+sscanf.2.o: ../libc/sscanf.c
+	$(CCC) -2 $(CCFLAGS) $(INC) -c $< -o $@
+
+doprnt.2.o: ../libc/doprnt.c
+	$(CCC) -2 $(CCFLAGS) $(INC) -c $< -o $@
+
+doscan.2.o: ../libc/doscan.c
+	$(CCC) -2 $(CCFLAGS) $(INC) -c $< -o $@
+
+float.2.o: ../libc/float.s
+	$(CCC) -2 $(CCFLAGS) -c $< -o $@
+
+libfloat2.a: $(Z2OBJS)
+	rm -f $@
+	$(LIB) cr $@ $(Z2OBJS)

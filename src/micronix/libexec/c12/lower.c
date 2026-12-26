@@ -2164,6 +2164,9 @@ docall(Expr *e)
 	} else if (nbytes > 0) {
 		outf("\tex de,hl\n\tld hl,%d\n\tadd hl,sp\n\tld sp,hl\n\tex de,hl\n",
 		    nbytes);
+		/* The scanner in out() only sees push/pop lines; the explicit
+		 * cleanup moves SP by nbytes too, so account for it here. */
+		stackdepth -= nbytes;
 	}
 
 	/* Result is in HL, or A for a byte return.  Hand back the
@@ -3240,9 +3243,18 @@ if (flagbitop(e)) {
 			 * matched the wreck - =(D(H),H) names one register
 			 * holding two values.
 			 */
+			/*
+			 * A frame-slot address (INDEX/LOCALVAR) is a descriptor, but as
+			 * an assignment value it is the slot address and has to be
+			 * formed in HL; staging it like any other computed value keeps
+			 * the destination address underneath on the stack.  A far slot
+			 * would otherwise be left as a location descriptor that no store
+			 * rule can use.
+			 */
 			if (!islocdesc(e->left->left) && e->right &&
-			    !islocdesc(e->right) && !isdestreg(e->right) &&
-			    e->right->op != NUMBER) {
+			    (e->right->op == INDEX || e->right->op == LOCALVAR ||
+			     !islocdesc(e->right)) &&
+			    !isdestreg(e->right) && e->right->op != NUMBER) {
 				Expr *w;
 
 
@@ -3278,7 +3290,23 @@ if (flagbitop(e)) {
 			 * pass1 side of this warns about.  The ?(D(B)) rules
 			 * name the shape that is left.
 			 */
-			e->left->left = rewrite1(e->left->left);
+			/*
+			 * A long step through IX/IY cannot carry the register in the
+			 * long-step rules (the compact path encoding has no unary
+			 * grandchild slot with these widths).  Put the pointer value
+			 * in HL and let the existing PRE/POST long INHL forms take it;
+			 * the DEREF stays for the word/byte register rules.
+			 */
+			if (ISLONG(e->width) &&
+			    (e->left->left->u.var.reg == R_IX ||
+			     e->left->left->u.var.reg == R_IY)) {
+				Expr *d = e->left;
+
+				e->left = valtohl(rewrite1(d->left));
+				d->left = 0;
+				freeexpr(d);
+			} else
+				e->left->left = rewrite1(e->left->left);
 		} else if (e->op == ASSIGN && e->left &&
 			   !islocdesc(e->left) && !isdestreg(e->left)) {
 			unsigned char split;
@@ -3287,7 +3315,8 @@ if (flagbitop(e)) {
 			Expr *w;
 
 			split = e->left->op != DEREF && e->right &&
-			    !islocdesc(e->right) && e->right->op != NUMBER;
+			    (e->right->op == INDEX || e->right->op == LOCALVAR ||
+			     !islocdesc(e->right)) && e->right->op != NUMBER;
 			de_safe = e->right && !(e->right->use & AST_USE_DE);
 			uses_hl = e->right && (e->right->use & AST_USE_HL);
 			addr = rewrite1(e->left);
@@ -3431,7 +3460,9 @@ if (flagbitop(e)) {
 			goto children_end;
 			} else if (islocdesc(addr)) {
 				e->left = addr;
-			} else if (e->right && !islocdesc(e->right) &&
+			} else if (e->right &&
+				   (e->right->op == INDEX || e->right->op == LOCALVAR ||
+				    !islocdesc(e->right)) &&
 				   !isdestreg(e->right) &&
 				   e->right->op != NUMBER) {
 				addr = valtohl(addr);
