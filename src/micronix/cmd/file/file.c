@@ -57,8 +57,10 @@
  *			the archive magics; the two archive magics are
  *			the same numbers on both machines - see
  *			cmd/ar/ar.c, which reads them the same way -
- *			and stay in the switch.  "not stripped" is v7's
- *			own test for the same thing - a symbol table
+ *			and stay in the switch.  The config byte's
+ *			architecture field distinguishes Z80 from Z280;
+ *			values 2 and 3 are undefined.  "not stripped" is
+ *			v7's own test for the same thing - a symbol table
  *			still present - read at the PDP-11's word 4 and
  *			here at the word at offset 2 of struct obj.
  *
@@ -93,6 +95,7 @@
 #include <sys/fs.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <obj.h>
 
 /*
  * a device is printed the way ls (1) prints one: st_addr[0] holds the
@@ -100,11 +103,6 @@
  */
 #define	major(x)	(((x) >> 8) & 0xff)
 #define	minor(x)	((x) & 0xff)
-
-/*
- * the first byte of a Whitesmiths object file - include/obj.h
- */
-#define	OBJMAGIC	0x99
 
 /*
  * english() counts letters; the table it counts into is indexed by
@@ -209,8 +207,18 @@ char *file;
 	 * so the object test is not a case of the same switch - v7's
 	 * three a.out magics were all two bytes and could share it.
 	 */
-	if (buf[0] == OBJMAGIC) {
-		printf("executable");
+	if (buf[0] == MAGIC) {
+		switch (buf[1] & CONF_ARCH) {
+		case CONF_ARCH_Z80:
+			printf("Z80 executable");
+			break;
+		case CONF_ARCH_Z280:
+			printf("Z280 executable");
+			break;
+		default:
+			printf("undefined architecture executable");
+			break;
+		}
 		if((buf[2] | (buf[3]<<8)) != 0)
 			printf(" not stripped");
 		printf("\n");

@@ -38,9 +38,13 @@ character special (major/minor)
 
 block special (major/minor)
 
-executable
+Z80 executable
 
-executable not stripped
+Z80 executable not stripped
+
+Z280 executable
+
+Z280 executable not stripped
 
 archive
 
@@ -67,8 +71,10 @@ data
 .in -5
 .sp
 A file is executable when it begins with the object file magic 0x99,
-which is what the linker writes, and a symbol table still present in
-it adds the words "not stripped" to that report.
+which is what the linker writes.  The architecture field in its config
+byte says whether it is a Z80 or Z280 executable; undefined architecture
+values are reported as "undefined architecture executable".  A symbol
+table still present in it adds the words "not stripped" to that report.
 .sp
 A file that is text, and not source in any of the languages above, is
 commands text when it carries an execute bit and ascii text when it
@@ -114,8 +120,9 @@ binary, so nothing here guesses at them.
 The executable test is the machine's own.  v7 looked for the PDP-11
 a.out magics 0407, 0410 and 0411; nothing on micronix has an a.out
 header, so the Whitesmiths object magic is tested instead - see
-obj.h.  The two archive magics are the same numbers on both machines
-and are unchanged - see ar (1).
+obj.h.  The config byte's architecture bits select Z80 or Z280; values
+2 and 3 are undefined.  The two archive magics are the same numbers on
+both machines and are unchanged - see ar (1).
 .sp 2
 .in -5
 .bd
