@@ -229,6 +229,7 @@ char *fragtab[] = {
 #define T_LD_IHL	F_LDAHL F_INCHL F_LDHHL F_LDLA
 /* the word a register-homed struct pointer points at, read and put
  * back: the member is at (ix+0) so neither needs an address */
+#define T_IXP_ADDR	"\tlda hl,($i+0)\n"
 #define T_IXP_LD	"\tld hl,($i+0)\n"
 #define T_IXP_ST	"\tld ($i+0),hl\n"
 #define T_SUB_DE	F_ORA F_SBCHLDE
@@ -500,11 +501,11 @@ unsigned char subopv[8] = {
 static char RT0[] = "";
 static char RT100[] = "\tld a,$R\n" F_LDLA1;
 static char RT101[] = "\tld a,($RL)\n";
-static char RT108[] = "\tld a,(hl)\n\tadd a,1\n" F_LDHLA F_INCHL "\tld a,(hl)\n\tadc a,0\n" F_LDHLA;
+static char RT108[] = "\tincw (hl)\n";
 static char RT109[] = "\tld a,(hl)\n\tdec (hl)\n";
 static char RT11[] = "$[\tld b,e\n\tinc b\n" "\tjr $$+4\n\tsla a\n\tdjnz $$-2\n$]";
 static char RT111[] = "\tld a,(hl)\n\tinc (hl)\n";
-static char RT113[] = "\tld a,(hl)\n\tsub 1\n" F_LDHLA F_INCHL "\tld a,(hl)\n\tsbc a,0\n" F_LDHLA;
+static char RT113[] = "\tdecw (hl)\n";
 static char RT12[] = "$[\tld b,e\n\tinc b\n" "\tjr $$+4\n\tsra a\n\tdjnz $$-2\n$]";
 static char RT121[] = "\tld a,e\n";
 static char RT128[] = "\tld bc,$R\n";
@@ -3501,6 +3502,8 @@ struct rulep rules[] = {
 	/* pre-inc/dec */
 	R(PREINC,INBC,0,0,0,0, PREINC, P_L, P_NONE, P_NONE, 0, "\tinc bc\n" F_LDLC F_LDHB, R_HL),
 	/* inc/dec a word global in place */
+	R(PREINC,SYMREF,0,0,0,26, PREINC, P_L, P_NONE, P_NONE, 0,
+		F_LDHLL "\tincw (hl)\n", 0),
 	R(PREINC,SYMREF,0,0,0,2, PREINC, P_L, P_NONE, P_NONE, 0,
 		F_LDHLL2 F_INCHL F_LDLHL, R_HL),
 
@@ -3558,6 +3561,8 @@ struct rulep rules[] = {
 	 * A postfix wants the value from before, and undoing the step in
 	 * HL afterwards is a byte against holding both.
 	 */
+	R(PREINC,DEREF,0,REGVAR,0,26, PREINC, P_L, P_NONE, P_LL, RF_IXIY,
+		T_IXP_ADDR "\tincw (hl)\n", 0),
 	R(PREINC,DEREF,0,REGVAR,0,2, PREINC, P_L, P_NONE, P_LL, RF_IXIY,
 		T_IXP_LD F_INCHL T_IXP_ST, R_HL),
 	/*
@@ -3573,6 +3578,8 @@ struct rulep rules[] = {
 	 * it, and jumped on whatever flags inc hl had left.  See
 	 * PREINCBUG.
 	 */
+	R(PREINC,INDEX,0,0,0,26, PREINC, P_L, P_NONE, P_NONE, 0,
+		T_IDX_ADDR "\tincw (hl)\n", 0),
 	R(PREINC,INDEX,0,0,0,2, PREINC, P_L, P_NONE, P_L, RF_IXIY,
 	  "\tld $T,($L)\n\tinc $T\n\tld ($L),$T\n", 0),
 	R(PREINC,INDEX,0,0,0,2, PREINC, P_L, P_NONE, P_NONE, 0,
@@ -3684,6 +3691,8 @@ struct rulep rules[] = {
 	R(POSTINC,INBC,0,0,0,24, POSTINC, P_L, P_NONE, P_NONE, 0, RT63, 0),
 	R(POSTINC,REGVAR,0,0,0,25, POSTINC, P_L, P_NONE, P_L, RF_B, RT61, 0),
 	R(POSTINC,REGVAR,0,0,0,25, POSTINC, P_L, P_NONE, P_L, RF_C, RT65, 0),
+	R(POSTINC,SYMREF,0,0,0,26, POSTINC, P_L, P_NONE, P_NONE, 0,
+		F_LDHLL "\tincw (hl)\n", 0),
 	R(POSTINC,SYMREF,0,0,0,2, POSTINC, P_L, P_NONE, P_NONE, 0,
 		F_LDHLL2 F_INCHL F_LDLHL F_DECHL, R_HL),
 	R(POSTINC,INHL,0,0,0,2, POSTINC, P_L, P_NONE, P_NONE, 0,
@@ -3701,6 +3710,8 @@ struct rulep rules[] = {
 	R(POSTINC,REGVAR,0,0,0,24, POSTINC, P_L, P_NONE, P_L, RF_IXIY, RT67, 0),
 	R(POSTINC,REGVAR,0,0,0,0, POSTINC, P_L, P_NONE, P_L, RF_IXIY,
 		"\tpush $i\n" F_POPHL "\tinc $i\n", R_HL),
+	R(POSTINC,DEREF,0,REGVAR,0,26, POSTINC, P_L, P_NONE, P_LL, RF_IXIY,
+		T_IXP_ADDR "\tincw (hl)\n", 0),
 	R(POSTINC,DEREF,0,REGVAR,0,2, POSTINC, P_L, P_NONE, P_LL, RF_IXIY,
 		T_IXP_LD F_INCHL T_IXP_ST F_DECHL, R_HL),
 	/*
@@ -3709,6 +3720,8 @@ struct rulep rules[] = {
 	 * update is undone afterwards - one byte, against a push/pop pair
 	 * or a shuffle through DE.
 	 */
+	R(POSTINC,INDEX,0,0,0,26, POSTINC, P_L, P_NONE, P_NONE, 0,
+		T_IDX_ADDR "\tincw (hl)\n", 0),
 	R(POSTINC,INDEX,0,0,0,2, POSTINC, P_L, P_NONE, P_L, RF_IXIY,
 	  "\tld $T,($L)\n\tinc $T\n\tld ($L),$T\n\tdec $T\n", 0),
 	R(POSTINC,INDEX,0,0,0,2, POSTINC, P_L, P_NONE, P_NONE, 0,
@@ -3772,6 +3785,8 @@ struct rulep rules[] = {
 	R(PREDEC,REGVAR,0,0,0,25, PREDEC, P_L, P_NONE, P_L, RF_B, RT48, 0),
 	R(PREDEC,REGVAR,0,0,0,25, PREDEC, P_L, P_NONE, P_L, RF_C, RT52, 0),
 	R(PREDEC,INBC,0,0,0,0, PREDEC, P_L, P_NONE, P_NONE, 0, "\tdec bc\n" F_LDLC F_LDHB, R_HL),
+	R(PREDEC,SYMREF,0,0,0,26, PREDEC, P_L, P_NONE, P_NONE, 0,
+		F_LDHLL "\tdecw (hl)\n", 0),
 	R(PREDEC,SYMREF,0,0,0,2, PREDEC, P_L, P_NONE, P_NONE, 0,
 		F_LDHLL2 F_DECHL F_LDLHL, R_HL),
 	R(PREDEC,INHL,0,0,0,2, PREDEC, P_L, P_NONE, P_NONE, 0,
@@ -3785,8 +3800,12 @@ struct rulep rules[] = {
 	R(PREDEC,REGVAR,0,0,0,24, PREDEC, P_L, P_NONE, P_L, RF_IXIY, RT54, 0),
 	R(PREDEC,REGVAR,0,0,0,0, PREDEC, P_L, P_NONE, P_L, RF_IXIY,
 		"\tdec $i\n\tpush $i\n" F_POPHL, R_HL),
+	R(PREDEC,DEREF,0,REGVAR,0,26, PREDEC, P_L, P_NONE, P_LL, RF_IXIY,
+		T_IXP_ADDR "\tdecw (hl)\n", 0),
 	R(PREDEC,DEREF,0,REGVAR,0,2, PREDEC, P_L, P_NONE, P_LL, RF_IXIY,
 		T_IXP_LD F_DECHL T_IXP_ST, R_HL),
+	R(PREDEC,INDEX,0,0,0,26, PREDEC, P_L, P_NONE, P_NONE, 0,
+		T_IDX_ADDR "\tdecw (hl)\n", 0),
 	R(PREDEC,INDEX,0,0,0,2, PREDEC, P_L, P_NONE, P_L, RF_IXIY,
 	  "\tld $T,($L)\n\tdec $T\n\tld ($L),$T\n", 0),
 	R(PREDEC,INDEX,0,0,0,2, PREDEC, P_L, P_NONE, P_NONE, 0,
@@ -3822,6 +3841,8 @@ struct rulep rules[] = {
 	R(POSTDEC,INBC,0,0,0,24, POSTDEC, P_L, P_NONE, P_NONE, 0, RT50, 0),
 	R(POSTDEC,REGVAR,0,0,0,25, POSTDEC, P_L, P_NONE, P_L, RF_B, RT48, 0),
 	R(POSTDEC,REGVAR,0,0,0,25, POSTDEC, P_L, P_NONE, P_L, RF_C, RT52, 0),
+	R(POSTDEC,SYMREF,0,0,0,26, POSTDEC, P_L, P_NONE, P_NONE, 0,
+		F_LDHLL "\tdecw (hl)\n", 0),
 	R(POSTDEC,SYMREF,0,0,0,2, POSTDEC, P_L, P_NONE, P_NONE, 0,
 		F_LDHLL2 F_DECHL F_LDLHL F_INCHL, R_HL),
 	R(POSTDEC,INHL,0,0,0,2, POSTDEC, P_L, P_NONE, P_NONE, 0,
@@ -3837,8 +3858,12 @@ struct rulep rules[] = {
 	R(POSTDEC,REGVAR,0,0,0,24, POSTDEC, P_L, P_NONE, P_L, RF_IXIY, RT54, 0),
 	R(POSTDEC,REGVAR,0,0,0,0, POSTDEC, P_L, P_NONE, P_L, RF_IXIY,
 		"\tpush $i\n" F_POPHL "\tdec $i\n", R_HL),
+	R(POSTDEC,DEREF,0,REGVAR,0,26, POSTDEC, P_L, P_NONE, P_LL, RF_IXIY,
+		T_IXP_ADDR "\tdecw (hl)\n", 0),
 	R(POSTDEC,DEREF,0,REGVAR,0,2, POSTDEC, P_L, P_NONE, P_LL, RF_IXIY,
 		T_IXP_LD F_DECHL T_IXP_ST F_INCHL, R_HL),
+	R(POSTDEC,INDEX,0,0,0,26, POSTDEC, P_L, P_NONE, P_NONE, 0,
+		T_IDX_ADDR "\tdecw (hl)\n", 0),
 	R(POSTDEC,INDEX,0,0,0,2, POSTDEC, P_L, P_NONE, P_L, RF_IXIY,
 	  "\tld $T,($L)\n\tdec $T\n\tld ($L),$T\n\tinc $T\n", 0),
 	R(POSTDEC,INDEX,0,0,0,2, POSTDEC, P_L, P_NONE, P_NONE, 0,

@@ -40,6 +40,7 @@
 #define INEG        25
 #define ILDUD       26
 #define IEXTS       27
+#define IINCW       28
 #define IEND        0
 #define IZ280       0x80
 
@@ -122,6 +123,8 @@ struct instruct isr_table[] = {
 	/* inc / dec */
 	{ IINCR, "inc", 0x04, 0x03 },
 	{ IINCR, "dec", 0x05, 0x0B },
+	{ IZ280 | IINCW, "incw", 0x03, 0 },
+	{ IZ280 | IINCW, "decw", 0x0B, 0 },
 	
 	/* bit / shift */
 	{ IBITSH, "rlc", 0x00, 0 },
@@ -2219,6 +2222,54 @@ struct instruct *isr;
 	return 0;
 }
 
+/* Z280 word inc/dec: memory forms use DD/FD prefixes. */
+static char
+do_incw(isr)
+struct instruct *isr;
+{
+	unsigned char arg;
+	struct expval value;
+
+	arg = operand(&value);
+	if (arg == T_HL_I) {
+		emitbyte(0xDD);
+		emitbyte(isr->opcode);		/* incw/decw (hl) */
+		return 0;
+	}
+	if (arg == T_INDIR) {
+		emitbyte(0xDD);
+		emitbyte(isr->opcode + 0x10);	/* (addr) */
+		emit_exp(2, &value);
+		return 0;
+	}
+	if (arg == T_PC_D) {
+		int d = pc_disp(&value, 0);
+
+		emitbyte(0xDD);
+		emitbyte(isr->opcode + 0x30);	/* (pc+dd) */
+		emitbyte(d & 0xff);
+		emitbyte((d >> 8) & 0xff);
+		return 0;
+	}
+	if (arg == T_IX_D || arg == T_IY_D) {
+		emitbyte(0xFD);
+		emitbyte(isr->opcode + (arg == T_IY_D ? 0x10 : 0));
+		emitbyte(value.num.w & 0xff);
+		emitbyte((value.num.w >> 8) & 0xff);
+		return 0;
+	}
+	if (arg >= T_BC && arg <= T_SP) {
+		emitbyte(isr->opcode + ((arg - T_BC) << 4));
+		return 0;
+	}
+	if (arg == T_IX || arg == T_IY) {
+		emitbyte(arg == T_IX ? 0xDD : 0xFD);
+		emitbyte(isr->opcode + 0x20);
+		return 0;
+	}
+	return 1;
+}
+
 static char (*isr_handlers[])() = {
 	0,
 	do_basic,
@@ -2247,7 +2298,8 @@ static char (*isr_handlers[])() = {
 	do_lda,
 	do_neg,
 	do_ldud,
-	do_exts
+	do_exts,
+	do_incw
 };
 
 /*
