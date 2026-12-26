@@ -689,29 +689,54 @@ r_outi(void)
 	return 1;
 }
 
+/* Is the text at s a register-relative address like hl+2 or sp-4? */
+static int
+regaddr(char *s, char *reg)
+{
+	int n = strlen(reg);
+
+	if (strncmp(s, reg, n) != 0)
+		return 0;
+	return s[n] == ')' || s[n] == '+' || s[n] == '-';
+}
+
 /*
- * ld hl,X / push hl -> push X.  The Z280 pushes an immediate straight
- * off, so materialising the operand into HL first is a wasted
- * instruction.  Same four bytes, one instruction fewer, and HL
- * survives.  Only the immediate form: register-relative addresses
- * have no push form.
+ * ld hl,X / push hl -> push X.  The Z280 pushes an immediate, a word
+ * through HL, or a word from a constant address straight off, so
+ * materialising the operand into HL first is a wasted instruction.
+ * ""ld hl,(hl)"" becomes ""push (hl)""; ""ld hl,(n)"" becomes
+ * ""push (n)"".  The indexed forms (hl+dd), (sp+dd), (ix+dd) and
+ * (iy+dd) have no push form.  HL has to be dead past the push because
+ * the replacement no longer leaves the loaded value in HL.
  */
 int
 r_pushimm(void)
 {
 	char buf[KLEN + 8];
+	char *src;
 	int j1;
 
 	if (win[0].kind != L_INSN || !starts(0, "ld hl,"))
 		return 0;
-	if (win[0].key[6] == '(')
-		return 0;
+	src = win[0].key + 6;
+	if (src[0] == '(') {
+		if (strcmp(src, "(hl)") == 0) {
+			/* push (hl) */
+		} else if (regaddr(src + 1, "hl") ||
+		    regaddr(src + 1, "sp") ||
+		    regaddr(src + 1, "ix") ||
+		    regaddr(src + 1, "iy") ||
+		    regaddr(src + 1, "pc"))
+			return 0;
+	}
 	j1 = nextsig(0);
 	if (j1 < 0 || win[j1].kind != L_INSN ||
 	    strcmp(win[j1].key, "push hl") != 0)
 		return 0;
+	if (!isdead(R_HL, j1 + 1))
+		return 0;
 
-	fmtstr(buf, "\tpush %s\n", win[0].key + 6);
+	fmtstr(buf, "\tpush %s\n", src);
 	delline(j1, 1);
 	delline(0, 1);
 	insline(0, buf);
