@@ -3269,14 +3269,12 @@ struct rulep rules[] = {
 	R(DEREF,INDEX,0,0,0,9, DEREF, P_L, P_NONE, P_NONE, 0, F_LDAL1 F_ORA, F_NZ),
 	R(DEREF,INDEX,0,0,0,10, DEREF, P_L, P_NONE, P_NONE, 0, F_LDAL1 "\tor ($L+)\n", F_NZ),
 	/*
-	 * A frame slot as a word: the Z280's SR mode reaches it in one
-	 * instruction, ld hl,(sp+dd), where the Z80 byte pair read
-	 * (iy+d) two at a time.  A pointer member - INDEX whose register
-	 * is IX - has no such form and keeps the byte pair.  The DE case
-	 * loads through A, because HL holds the left operand that a DE
-	 * target exists to preserve, and A is the scratch it can clobber.
+	 * A frame slot or pointer member as a word: the Z280 loads it in
+	 * one instruction, ld hl,(sp+dd) or ld hl,(ix/iy+dd), where the
+	 * Z80 read the pair two bytes at a time.  The DE case loads
+	 * through A, because HL holds the left operand that a DE target
+	 * exists to preserve, and A is the scratch it can clobber.
 	 */
-		R(DEREF,INDEX,0,0,0,2, DEREF, P_L, P_NONE, P_L, RF_IX, RT71, 0),
 	R(DEREF,INDEX,0,0,0,2, DEREF, P_L, P_NONE, P_NONE, RF_TDE,
 		F_LDAL1 "\tld e,a\n" "\tld a,($L+)\n" "\tld d,a\n", R_DE),
 	R(DEREF,INDEX,0,0,0,2, DEREF, P_L, P_NONE, P_NONE, 0, F_LDHLL2, R_HL),
