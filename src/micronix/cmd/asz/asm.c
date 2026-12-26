@@ -112,6 +112,14 @@ unsigned char operand(struct expval *);
 #define T_STR   (T_BIAS + 41)
 #define T_EOF   (T_BIAS + 42)
 #define T_LOCAL (T_BIAS + 43)  /* local label ref: Nf or Nb */
+#define T_SP_D  (T_BIAS + 44)  /* Z280 (SP + dd): stack relative */
+#define T_PC_D  (T_BIAS + 45)  /* Z280 (PC + expr): PC relative (RA) */
+#define T_HL_IX (T_BIAS + 46)  /* Z280 (HL + IX): base index */
+#define T_HL_IY (T_BIAS + 47)  /* Z280 (HL + IY): base index */
+#define T_IX_IY (T_BIAS + 48)  /* Z280 (IX + IY): base index */
+#define T_HL_D  (T_BIAS + 49)  /* Z280 (HL + dd): indexed, 16-bit */
+#define T_USP   (T_BIAS + 50)  /* Z280 user stack pointer */
+#define T_DEHL  (T_BIAS + 51)  /* Z280 DE:HL pair (divw/divuw) */
 
 #ifdef DEBUG
 char *tokname[] = {
@@ -121,7 +129,8 @@ char *tokname[] = {
     /* 23 */ "IXH", "IXL", "(IX+d)", "IYH", "IYL", "(IY+d)",
     /* 29 */ "SYMREF", "INDIR",
     /* 31 */ "(SP)", "(BC)", "(DE)", "(IX)", "(IY)", "(C)", "I", "R",
-    /* 39 */ "NAME", "NUM", "STR", "EOF", "LOCAL"
+    /* 39 */ "NAME", "NUM", "STR", "EOF", "LOCAL",
+    /* 44 */ "(SP+d)", "(PC+d)", "(HL+IX)", "(HL+IY)", "(IX+IY)", "(HL+d)", "USP", "DEHL"
 };
 #endif
 
@@ -2193,13 +2202,24 @@ findop()
 {
 	int i;
 
+	if (z280_flag) {
+		if (match(token_buf, "dehl"))
+			return T_DEHL;
+		if (match(token_buf, "usp"))
+			return T_USP;
+	}
 	for (i = 0; op_table[i].token != 255; i++) {
 		register char *m = opnames + op_table[i].ofs;
 
 		if (token_buf[0] != m[0])
 			continue;
-		if (match(token_buf, m))
+		if (match(token_buf, m)) {
+			if (!z280_flag &&
+			    (op_table[i].token == T_USP ||
+			     op_table[i].token == T_DEHL))
+				return 0;
 			return op_table[i].token;
+		}
 	}
 	return 0;
 }
@@ -2305,55 +2325,247 @@ have_token:
 			/* numeric indirect like (1234h) */
 			indir++;
 		} else if (cur_token == T_NAME) {
-			ret = findop();
-			if (ret == T_HL) {
-				need(')');
-				return T_HL_I;
-			} else if (ret == T_C) {
-				need(')');
-				return T_C_I;
-			} else if (ret == T_SP) {
-				need(')');
-				return T_SP_I;
-			} else if (ret == T_BC) {
-				need(')');
-				return T_BC_I;
-			} else if (ret == T_DE) {
-				need(')');
-				return T_DE_I;
-			} else if (ret == T_IX || ret == T_IY) {
+			if (z280_flag && match(token_buf, "hl")) {
 				/*
-				 * (ix+d) (ix-d) (iy+d) (iy-d)
-				 * handle expressions like (ix+1+-2) = (ix-1)
-				 * populate displacement and eat ')'
+				 * (hl) is IR, (hl+ix)/(hl+iy) base-index, or
+				 * (hl+dd) 16-bit indexed.
 				 */
-				ret = token_buf[1] == 'x' ? T_IX_D : T_IY_D;
+				ret = T_HL_D;
 				vp->num.w = 0;
 				c = skipwhite();
-				if ((c == '+') || (c == '-')) {
-					/* accumulate all +N and -N terms */
-					while ((c == '+') || (c == '-')) {
+				if (c == '+' || c == '-') {
+					int first = 1;
+					while (c == '+' || c == '-') {
 						char op = c;
-						int sign = parse_sign();
-
-						i = sign * abs_term("index displacement must be constant",
-						                    "index displacement must be constant");
-						if (op == '-') {
-							vp->num.w -= i;
-						} else {
-							vp->num.w += i;
-						}
+						int sign = 1;
+						nextchar();
 						c = skipwhite();
+						if (c == '-') {
+							sign = -1;
+							nextchar();
+						} else if (c == '+') {
+							nextchar();
+						}
+						get_token();
+						if (first && op == '+' &&
+						    cur_token == T_NAME &&
+						    match(token_buf, "ix")) {
+							need(')');
+							return T_HL_IX;
+						}
+						if (first && op == '+' &&
+						    cur_token == T_NAME &&
+						    match(token_buf, "iy")) {
+							need(')');
+							return T_HL_IY;
+						}
+						if (cur_token == T_NAME) {
+							struct symbol *sym =
+							    sym_fetch(token_buf);
+							if (sym && sym->seg == SEG_ABS) {
+								token_val = sym->value;
+								cur_token = T_NUM;
+							}
+						}
+						if (cur_token != T_NUM)
+							gripe("index displacement must be constant");
+						i = sign * token_val;
+						if (op == '-')
+							vp->num.w -= i;
+						else
+							vp->num.w += i;
+						c = skipwhite();
+						first = 0;
 					}
 				} else {
-					/* no displacement - convert to indirect */
-					ret = (ret == T_IX_D) ? T_IX_I : T_IY_I;
+					ret = T_HL_I;
 				}
 				need(')');
-            	return ret;
+				return ret;
+			} else if (z280_flag && match(token_buf, "pc")) {
+				/* (pc + expr): Z280 PC-relative (RA) */
+				ret = T_PC_D;
+				vp->num.w = 0;
+				vp->sym = 0;
+				c = skipwhite();
+				if (c == '+' || c == '-') {
+					while (c == '+' || c == '-') {
+						char op = c;
+						int sign = 1;
+						nextchar();
+						c = skipwhite();
+						if (c == '-') {
+							sign = -1;
+							nextchar();
+						} else if (c == '+') {
+							nextchar();
+						}
+						get_token();
+						if (cur_token == T_NUM) {
+							i = sign * token_val;
+						} else if (cur_token == T_NAME) {
+							struct symbol *sym =
+							    sym_fetch(token_buf);
+							if (sign < 0)
+								gripe("PC-relative symbol cannot be negated");
+							if (!sym)
+								sym = sym_update(token_buf,
+								    SEG_UNDEF, 0, 0);
+							if (vp->sym && vp->sym != sym)
+								gripe("PC-relative takes one symbol");
+							vp->sym = sym;
+							i = 0;
+						} else {
+							gripe("expected number or symbol after +");
+						}
+						if (op == '-')
+							vp->num.w -= i;
+						else
+							vp->num.w += i;
+						c = skipwhite();
+					}
+				}
+				need(')');
+				return ret;
 			} else {
-				indir++;
-				/* fall through */
+				ret = findop();
+				if (ret == T_HL) {
+					need(')');
+					return T_HL_I;
+				} else if (ret == T_C) {
+					need(')');
+					return T_C_I;
+				} else if (ret == T_SP) {
+					if (z280_flag) {
+						ret = T_SP_D;
+						vp->num.w = 0;
+						c = skipwhite();
+						if ((c == '+') || (c == '-')) {
+							while ((c == '+') || (c == '-')) {
+								char op = c;
+								int sign = 1;
+								nextchar();
+								c = skipwhite();
+								if (c == '-') {
+									sign = -1;
+									nextchar();
+								} else if (c == '+') {
+									nextchar();
+								}
+								get_token();
+								if (cur_token == T_NAME) {
+									struct symbol *sym =
+									    sym_fetch(token_buf);
+									if (sym && sym->seg == SEG_ABS) {
+										token_val = sym->value;
+										cur_token = T_NUM;
+									}
+								}
+								if (cur_token != T_NUM)
+									gripe("index displacement must be constant");
+								i = sign * token_val;
+								if (op == '-')
+									vp->num.w -= i;
+								else
+									vp->num.w += i;
+								c = skipwhite();
+							}
+						} else {
+							ret = T_SP_I;
+						}
+						need(')');
+						return ret;
+					}
+					need(')');
+					return T_SP_I;
+				} else if (ret == T_BC) {
+					need(')');
+					return T_BC_I;
+				} else if (ret == T_DE) {
+					need(')');
+					return T_DE_I;
+				} else if (ret == T_IX || ret == T_IY) {
+					/*
+					 * (ix+d) (ix-d) (iy+d) (iy-d)
+					 * handle expressions like (ix+1+-2) = (ix-1)
+					 * populate displacement and eat ')'
+					 */
+					if (z280_flag && ret == T_IX) {
+						ret = T_IX_D;
+						vp->num.w = 0;
+						c = skipwhite();
+						if (c == '+' || c == '-') {
+							int first = 1;
+							while (c == '+' || c == '-') {
+								char op = c;
+								int sign = 1;
+								nextchar();
+								c = skipwhite();
+								if (c == '-') {
+									sign = -1;
+									nextchar();
+								} else if (c == '+') {
+									nextchar();
+								}
+								get_token();
+								if (first && op == '+' &&
+								    cur_token == T_NAME &&
+								    match(token_buf, "iy")) {
+									need(')');
+									return T_IX_IY;
+								}
+								if (cur_token == T_NAME) {
+									struct symbol *sym =
+									    sym_fetch(token_buf);
+									if (sym && sym->seg == SEG_ABS) {
+										token_val = sym->value;
+										cur_token = T_NUM;
+									}
+								}
+								if (cur_token != T_NUM)
+									gripe("index displacement must be constant");
+								i = sign * token_val;
+								if (op == '-')
+									vp->num.w -= i;
+								else
+									vp->num.w += i;
+								c = skipwhite();
+								first = 0;
+							}
+						} else {
+							ret = T_IX_I;
+						}
+						need(')');
+						return ret;
+					}
+					ret = token_buf[1] == 'x' ? T_IX_D : T_IY_D;
+					vp->num.w = 0;
+					c = skipwhite();
+					if ((c == '+') || (c == '-')) {
+						/* accumulate all +N and -N terms */
+						while ((c == '+') || (c == '-')) {
+							char op = c;
+							int sign = parse_sign();
+
+							i = sign * abs_term("index displacement must be constant",
+							                    "index displacement must be constant");
+							if (op == '-') {
+								vp->num.w -= i;
+							} else {
+								vp->num.w += i;
+							}
+							c = skipwhite();
+						}
+					} else {
+						/* no displacement - convert to indirect */
+						ret = (ret == T_IX_D) ? T_IX_I : T_IY_I;
+					}
+					need(')');
+					return ret;
+				} else {
+					indir++;
+					/* fall through */
+				}
 			}
 		}
 	}

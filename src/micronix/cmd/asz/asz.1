@@ -16,7 +16,7 @@ SYNTAX
 .in +5
 .br
 .bd
-asz [ -m98l ] [ -o file ] [ source ]
+asz [ -m982l ] [ -o file ] [ source ]
 .sp 2
 .in -5
 .bd
@@ -45,6 +45,9 @@ OPTIONS
 -8	Do not relax a jp into a jr.  The 8080 has no jr, so this keeps the output 8080-compatible.
 
 .ti -10
+-2	Enable Z280 mode: accept the Z280 instruction set and addressing modes.  The object format is unchanged; without -2 the assembler remains Z80-only and rejects Z280-only mnemonics and operands.
+
+.ti -10
 -l	Write a listing file, foo.lst beside foo.o.
 
 .ti -10
@@ -54,6 +57,23 @@ OPTIONS
 -n	No timeout.  On the host this turns off a five-second hang guard; here it is accepted and does nothing.
 
 .in -10
+.sp 2
+.in -5
+.bd
+Z280 MODE
+.in +5
+.br
+With -2, asz accepts the Z280 instruction set and its addressing modes:
+(SP+dd), (PC+expr), (HL+IX), (HL+IY), (IX+IY), and the 16-bit X-mode
+(HL+dd), (IX+dd), (IY+dd).  Displacements that fit in a signed byte use
+the short SX form where the instruction has one.  The mode adds the
+multiply/divide instructions (mult, multu, div, divu, multw, multuw,
+divw, divuw), word arithmetic and I/O (addw, subw, cpw, inw, outw,
+tsti, iniw, outiw, indw, outdw, inirw, otirw, indrw, otdrw),
+control-register and user-space instructions (ldctl, lda, ldud, ldup,
+exts, neg hl, retil, pcache, masked ei/di, im 3), and tset.  All of it
+assembles to the same Whitesmith's object format and relocation records
+as the Z80 instruction set.
 .sp 2
 .in -5
 .bd

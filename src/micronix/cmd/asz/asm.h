@@ -15,6 +15,7 @@ extern char *infile;
 extern char verbose;
 extern char g_flag;
 extern char no_relax;
+extern char z280_flag;
 
 /*
  * The tokenizer's per-character accessors are macros, not functions,

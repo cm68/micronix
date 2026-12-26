@@ -53,6 +53,7 @@ char verbose;
 char m_flag;
 char n_flag;
 char no_relax;  /* -8: no jp->jr relaxation (8080 mode) */
+char z280_flag; /* -2: enable Z280 instructions and addressing modes */
 
 char *progname;
 
@@ -282,9 +283,12 @@ usage()
 {
 	errs("usage: ");
 	errs(progname);
-	errs(" [-vmn98l] [ -o <objectfile> ] [<sourcefile>]\n\t-v\tincrease verbosity\n");
+	errs(" [-vmn982l] [ -o <objectfile> ] [<sourcefile>]\n\t-v\tincrease verbosity\n");
 	errs("\t-l\twrite a listing (<source>.lst): address, bytes, source, symbols\n");
-	errs("\t-9\t9 character symbol names (default 15)\n\t-8\t8080 mode (no jp->jr relaxation)\n\t-n\tno timeout\n");
+	errs("\t-9\t9 character symbol names (default 15)\n");
+	errs("\t-8\t8080 mode (no jp->jr relaxation)\n");
+	errs("\t-2\tZ280 mode (Z280 instructions and addressing modes)\n");
+	errs("\t-n\tno timeout\n");
 	exit(1);
 }
 
@@ -793,6 +797,10 @@ char **argv;
 
             case '8':
                 no_relax++;
+                break;
+
+            case '2':
+                z280_flag++;
                 break;
 
 			case '9':
