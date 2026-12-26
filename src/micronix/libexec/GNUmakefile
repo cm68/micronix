@@ -38,7 +38,8 @@ ROOT	?= $(abspath $(CURDIR)/../../../filesystem)
 DEST	 = $(ROOT)/usr/src/libexec
 NOWARN	 = --warning=no-ignore-newer
 
-.PHONY: all update install install-man install-man-host clean clobber doc footprint hostpasses
+.PHONY: all update install install-man install-man-host clean clobber doc \
+	footprint footprint-z280 footprint280 hostpasses hostpasses280
 
 all:
 	$(RECURSE)
@@ -82,15 +83,24 @@ doc:
 
 #
 # The tipping-point guard: can the compiler compile itself on the
-# user-mode simulator?  footprint.sh cross-builds the four passes,
-# runs them over every one of their own sources under the simulator,
-# and reads each run's brk/gap, failing on out-of-memory, a gap below
-# FLOOR (default 256), or divergence from the host.  The host passes
-# are the reference the simulated ones are checked against, so they
-# are built first.
+# user-mode simulator?  footprint.sh cross-builds the four passes for
+# the chosen architecture, runs them over every one of their own
+# sources under the simulator, and reads each run's brk/gap, failing
+# on out-of-memory, a gap below FLOOR (default 256), or divergence
+# from the host.  The host passes are the reference the simulated ones
+# are checked against, so they are built first.
+#
+# footprint measures the Z80 passes; footprint-z280 (also spelled
+# footprint280) measures pass02/c02/c12/peep2 under sim280.
 #
 footprint: hostpasses
-	sh footprint.sh
+	sh footprint.sh z80
+
+footprint-z280 footprint280: hostpasses
+	sh footprint.sh z280
 
 hostpasses:
 	@for d in pass0 c0 c1 peep; do $(MAKE) -C $$d host || exit 1; done
+
+hostpasses280:
+	@for d in pass02 c02 c12 peep2; do $(MAKE) -C $$d host || exit 1; done

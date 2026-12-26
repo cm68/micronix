@@ -95,14 +95,33 @@ make footprint
 ```
 
 `footprint` depends on `hostpasses`, then runs
-`src/micronix/libexec/footprint.sh`. The script clobbers and rebuilds
-all four passes (`pass0`, `c0`, `c1`, `peep`) in both host and native
-form, stages the compiler's own sources into a scratch tree, and runs
-every pass over every source under the user-mode simulator
-(`src/usersim/sim`). For each source it records the brk/gap and
-compares the simulated output byte-for-byte with the host chain's
+`src/micronix/libexec/footprint.sh z80`. The script clobbers and
+rebuilds all four Z80 passes (`pass0`, `c0`, `c1`, `peep`) in both
+host and native form, stages the compiler's own sources into a scratch
+tree, and runs every pass over every source under the user-mode
+simulator (`src/usersim/sim`). For each source it records the brk/gap
+and compares the simulated output byte-for-byte with the host chain's
 (`pass0` is compared with matching relative paths — the source path
 spelling lands in the line markers).
+
+The Z280 variant uses the same script with `z280`, and runs the
+corresponding passes under `src/usersim/sim280`, comparing them with
+`mxpass02`, `mxc02`, `mxc12`, and `mxpeep2`:
+
+```
+make -C src/micronix footprint-z280
+```
+
+or, from `src/micronix`:
+
+```
+make footprint-z280
+```
+
+`footprint280` is an alias for `footprint-z280`. The staged source
+corpus is still the `pass0`, `c0`, and `c1` sources; the Z280 passes
+compile that same corpus, and the table columns are named
+`pass02`, `c02`, `c12`, and `peep2`.
 
 It fails on any of:
 
@@ -118,6 +137,7 @@ Knobs, from the environment:
 | `FLOOR` | minimum acceptable gap, bytes | `256` |
 | `FPJOBS` | sources measured in parallel | `2 × nproc` |
 | `FPWORK` | scratch work tree | `src/micronix/libexec/fpwork` |
+| `FPARCH` | default architecture for `footprint.sh` (`z80` or `z280`) | `z80` |
 | `KEEP` | keep scratch files when set | unset (removed) |
 | `COMPILER_ROOT` | compiler tree under test | one level up from `libexec/` |
 

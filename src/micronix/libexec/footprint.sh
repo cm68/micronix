@@ -2,13 +2,20 @@
 #
 # The memory footprint of the self-host, measured, with a floor.
 #
-# All four simulated passes - pass0, c0, c1 and peep - compile every one
-# of the compiler's own sources, the set that defines the tipping
-# point, and each run's brk/gap is read out of the simulator's -S
-# report.  Correctness rides along: every pass must produce
-# byte-identical output to its host counterpart (pass0 is compared with
-# matching relative paths, because the spelling of the source path
-# lands in the line markers).
+# The chosen architecture's four simulated passes compile every one of
+# the compiler's own sources, the set that defines the tipping point,
+# and each run's brk/gap is read out of the simulator's -S report.
+# Correctness rides along: every pass must produce byte-identical
+# output to its host counterpart (pass0 is compared with matching
+# relative paths, because the spelling of the source path lands in the
+# line markers).
+#
+# Usage: footprint.sh [z80|z280]     (default z80; also FPARCH)
+#
+# The source corpus is the same for both architectures - the pass0,
+# c0 and c1 sources - compiled by either the Z80 passes or their Z280
+# counterparts.  The Z280 simulated passes run under sim280 and are
+# compared against mxpass02/mxc02/mxc12/mxpeep2.
 #
 # Failure means one of:
 #   - a pass ran OUT OF MEMORY on a source it used to fit
@@ -29,6 +36,28 @@
 #
 set -e
 
+arch=${1:-${FPARCH:-z80}}
+if [ "$#" -gt 1 ]; then
+	echo "usage: $0 [z80|z280]" >&2
+	exit 2
+fi
+case "$arch" in
+z80)
+	p0dir=pass0; c0dir=c0; c1dir=c1; peepdir=peep
+	p0host=mxpass0; c0host=mxc0; c1host=mxc1; peephost=mxpeep
+	simname=sim
+	;;
+z280)
+	p0dir=pass02; c0dir=c02; c1dir=c12; peepdir=peep2
+	p0host=mxpass02; c0host=mxc02; c1host=mxc12; peephost=mxpeep2
+	simname=sim280
+	;;
+*)
+	echo "usage: $0 [z80|z280]" >&2
+	exit 2
+	;;
+esac
+
 here=$(cd "$(dirname "$0")" && pwd)
 # The compiler tree under test.  footprint.sh lives in its libexec/,
 # so the tree is one level up.  COMPILER_ROOT points it somewhere
@@ -39,12 +68,13 @@ mxroot=${COMPILER_ROOT:-$(cd "$here/.." && pwd)}
 mxhost=$mxroot/../../libexec
 # The machine the measurement runs on: the userland simulator, built
 # beside the compiler tree in ../usersim.
-SIMBIN=$mxroot/../usersim/sim
+SIMBIN=$mxroot/../usersim/$simname
 FLOOR=${FLOOR:-256}
 work=${FPWORK:-$here/fpwork}
 JOBS=${FPJOBS:-$( n=$(nproc 2>/dev/null || echo 4); echo $((n * 2)) )}
 
-# stage: sources laid out the way the sim's chroot sees them
+# stage: sources laid out the way the sim's chroot sees them.  Both
+# architectures use the same compiler source corpus.
 rm -rf "$work"
 base=$(dirname "$work")
 out="$work-out"
@@ -83,21 +113,21 @@ cp -r "$mxroot"/lib/include/sys "$work/lib/" 2>/dev/null || true
 # rebuild the host passes, then rebuild the native ones - native is
 # compiled BY the host passes, the ccc driver execs
 # mxpass0/mxc0/mxc1/mxpeep, so host must be in place before all.
-for d in pass0 c0 c1 peep; do
+for d in "$p0dir" "$c0dir" "$c1dir" "$peepdir"; do
 	make -C "$mxroot/libexec/$d" clobber >/dev/null
 done
-for d in pass0 c0 c1 peep; do
+for d in "$p0dir" "$c0dir" "$c1dir" "$peepdir"; do
 	make -C "$mxroot/libexec/$d" host >/dev/null
 done
-for d in pass0 c0 c1 peep; do
+for d in "$p0dir" "$c0dir" "$c1dir" "$peepdir"; do
 	make -C "$mxroot/libexec/$d" all >/dev/null
 done
 # The native binaries, renamed to the .mx names the rest of the script
 # invokes them by.
-cp "$mxroot/libexec/pass0/pass0" "$work/pass0.mx"
-cp "$mxroot/libexec/c0/c0"   "$work/c0.mx"
-cp "$mxroot/libexec/c1/c1"   "$work/c1.mx"
-cp "$mxroot/libexec/peep/peep" "$work/peep.mx"
+cp "$mxroot/libexec/$p0dir/$p0dir" "$work/pass0.mx"
+cp "$mxroot/libexec/$c0dir/$c0dir" "$work/c0.mx"
+cp "$mxroot/libexec/$c1dir/$c1dir" "$work/c1.mx"
+cp "$mxroot/libexec/$peepdir/$peepdir" "$work/peep.mx"
 
 export mxroot mxhost work base out FLOOR SIMBIN
 
@@ -137,39 +167,39 @@ measure() {
 	# the way OOM is on the native side, and the byte comparisons below
 	# only run when the host pass actually finished.
 	hp0=0; hc0=0; hc1=0
-	(cd "$jd" && "$mxhost"/mxpass0 -I$d -Ilib -Iinc -o $h $d/$b.c) \
+	(cd "$jd" && "$mxhost"/$p0host -I$d -Ilib -Iinc -o $h $d/$b.c) \
 		>"$o.hpass0" 2>&1 || hp0=$?
-	(cd "$jd" && "$mxhost"/mxc0 $h.x $h.ast $h.dat) \
+	(cd "$jd" && "$mxhost"/$c0host $h.x $h.ast $h.dat) \
 		>"$o.hc0" 2>&1 || hc0=$?
-	(cd "$jd" && "$mxhost"/mxc1 $h.ast $h.dat $h.s) \
+	(cd "$jd" && "$mxhost"/$c1host $h.ast $h.dat $h.s) \
 		>"$o.hc1" 2>&1 || hc1=$?
-	[ "$hp0" = 0 ] || bad "$d/$b: pass0 ERROR (host exit $hp0)"
-	[ "$hc0" = 0 ] || bad "$d/$b: c0 ERROR (host exit $hc0)"
-	[ "$hc1" = 0 ] || bad "$d/$b: c1 ERROR (host exit $hc1)"
+	[ "$hp0" = 0 ] || bad "$d/$b: $p0dir ERROR (host exit $hp0)"
+	[ "$hc0" = 0 ] || bad "$d/$b: $c0dir ERROR (host exit $hc0)"
+	[ "$hc1" = 0 ] || bad "$d/$b: $c1dir ERROR (host exit $hc1)"
 
 	(cd "$jd" && timeout 300 $SIM pass0.mx -I$d -Ilib -Iinc \
 		-o $s $d/$b.c </dev/null) >"$o.pass0" 2>&1 || true
 	gc=$(gapof "$o.pass0"); : "${gc:=?}"
 	if grep -q "out of memory" "$o.pass0"; then
-		bad "$d/$b: pass0 OUT OF MEMORY (the tipping point)"
+		bad "$d/$b: $p0dir OUT OF MEMORY (the tipping point)"
 		printf '%-18s %-13s %-13s %-13s %-13s\n' "$d/$b" OOM - - - >>"$res"
 		return 0
 	fi
 	if [ "$hp0" = 0 ]; then
-		cmp -s "$jd/$s.x" "$jd/$h.x" || bad "$d/$b: pass0 DIVERGES"
+		cmp -s "$jd/$s.x" "$jd/$h.x" || bad "$d/$b: $p0dir DIVERGES"
 	fi
 
 	(cd "$jd" && timeout 300 $SIM c0.mx $s.x $s.ast $s.dat \
 		</dev/null) >"$o.c0" 2>&1 || true
 	g0=$(gapof "$o.c0"); : "${g0:=?}"
 	if grep -q "out of memory" "$o.c0"; then
-		bad "$d/$b: c0 OUT OF MEMORY (the tipping point)"
+		bad "$d/$b: $c0dir OUT OF MEMORY (the tipping point)"
 		printf '%-18s %-13s %-13s %-13s %-13s\n' "$d/$b" "$gc" OOM - - >>"$res"
 		return 0
 	fi
 	if [ "$hc0" = 0 ]; then
 		cmp -s "$jd/$s.ast" "$jd/$h.ast" && cmp -s "$jd/$s.dat" "$jd/$h.dat" ||
-			bad "$d/$b: c0 DIVERGES"
+			bad "$d/$b: $c0dir DIVERGES"
 	fi
 
 	g1=-
@@ -185,13 +215,13 @@ measure() {
 			</dev/null) >"$o.c1" 2>&1 || true
 		g1=$(gapof "$o.c1"); : "${g1:=?}"
 		if grep -q "out of memory" "$o.c1"; then
-			bad "$d/$b: c1 OUT OF MEMORY"; g1=OOM
+			bad "$d/$b: $c1dir OUT OF MEMORY"; g1=OOM
 		else
 			if [ "$hc1" = 0 ]; then
 				grep -v '^;' "$jd/$s.s" >"$jd/$s.cmp" 2>/dev/null || true
 				grep -v '^;' "$jd/$h.s" >"$jd/$h.cmp" 2>/dev/null || true
 				cmp -s "$jd/$s.cmp" "$jd/$h.cmp" ||
-					bad "$d/$b: c1 DIVERGES"
+					bad "$d/$b: $c1dir DIVERGES"
 			fi
 		fi
 	fi
@@ -215,14 +245,14 @@ measure() {
 	# exactly, which is the question worth asking: does peep.mx do what
 	# peep does?
 	if [ -s "$jd/$s.s" ]; then
-		(cd "$jd" && "$mxhost"/mxpeep $s.s $h.p) >/dev/null 2>&1 || true
+		(cd "$jd" && "$mxhost"/$peephost $s.s $h.p) >/dev/null 2>&1 || true
 		(cd "$jd" && timeout 600 $SIM peep.mx $s.s $s.p \
 			</dev/null) >"$o.pp" 2>&1 || true
 		gp=$(gapof "$o.pp"); : "${gp:=?}"
 		if grep -q "out of memory" "$o.pp"; then
-			bad "$d/$b: peep OUT OF MEMORY"; gp=OOM
+			bad "$d/$b: $peepdir OUT OF MEMORY"; gp=OOM
 		else
-			cmp -s "$jd/$s.p" "$jd/$h.p" || bad "$d/$b: peep DIVERGES"
+			cmp -s "$jd/$s.p" "$jd/$h.p" || bad "$d/$b: $peepdir DIVERGES"
 		fi
 	fi
 
@@ -246,7 +276,7 @@ for d in pass0 c0 c1; do
 	done
 done
 
-printf '%-18s %-13s %-13s %-13s %-13s\n' source "pass0 gap" "c0 gap" "c1 gap" "peep gap"
+printf '%-18s %-13s %-13s %-13s %-13s\n' source "$p0dir gap" "$c0dir gap" "$c1dir gap" "$peepdir gap"
 
 # a batch at a time, JOBS wide.  Every source is independent now that
 # the scratch names carry its tag, so the only thing to wait for is

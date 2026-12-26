@@ -78,7 +78,7 @@ OWN_UPDATE = 1
 
 include $(DEPTH)/GNUmakefile.inc
 
-.PHONY: hostcc hostrt toolchain bootstrap sysinstall sysrt install-man-host install-host footprint cpmdist
+.PHONY: hostcc hostrt toolchain bootstrap sysinstall sysrt install-man-host install-host footprint footprint-z280 footprint280 cpmdist
 
 #
 # The librarian, built for the HOST.
@@ -570,6 +570,9 @@ tarfile:
 #
 footprint:
 	$(MAKE) -C libexec footprint
+
+footprint-z280 footprint280:
+	$(MAKE) -C libexec footprint-z280
 
 #
 # The controller regression matrix: a floppy install, a hard disk boot,
