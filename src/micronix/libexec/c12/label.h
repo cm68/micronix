@@ -8,5 +8,6 @@
 
 void label(Expr *e);
 void assign(Expr *e, unsigned char tgt);
+unsigned char z280imm(Expr *e);
 
 #endif

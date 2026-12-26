@@ -64,6 +64,7 @@ int n_jpnext = 0;
 int n_hlarg = 0;
 int n_pushimm = 0;
 int n_ldamove = 0;
+int n_ldaload = 0;
 int n_idxbase = 0;
 int n_exadd = 0;
 int n_shiftrun = 0;
@@ -782,6 +783,34 @@ r_ldamove(void)
 	insline(0, buf);
 	n_ldamove++;
 	saved += 2;
+	return 1;
+}
+
+/*
+ * lda hl,(hl+dd) / ld hl,(hl) -> ld hl,(hl+dd).
+ * The Z280 can load a word directly from the constant displacement
+ * of the base pointer in HL, so materialising the effective address
+ * first only wastes the LDA.  This is the shape c12 used to special
+ * case while lowering a DEREF of a pointer plus constant.
+ */
+int
+r_ldaload(void)
+{
+	char buf[KLEN + 8];
+	int j1;
+
+	if (!starts(0, "lda hl,(hl+"))
+		return 0;
+	j1 = nextsig(0);
+	if (j1 < 0 || !is(j1, "ld hl,(hl)"))
+		return 0;
+
+	fmtstr(buf, "\tld hl,%s\n", win[0].key + 7);
+	delline(j1, 1);
+	delline(0, 1);
+	insline(0, buf);
+	n_ldaload++;
+	saved += 1;
 	return 1;
 }
 
@@ -1823,8 +1852,11 @@ applyrules(void)
 	case 'l':
 		if (k[1] != 'd')
 			return 0;
-		if (k[2] == 'a' && k[3] == ' ')
-			return r_ldamove();
+		if (k[2] == 'a' && k[3] == ' ') {
+			if (r_ldamove())
+				return 1;
+			return r_ldaload();
+		}
 		if (k[2] != ' ')
 			return 0;
 		if (k[3] == '(' && r_reload())
@@ -1900,8 +1932,9 @@ report(void)
 		n_reload, n_shiftrun);
 	errout(buf);
 	p = fmtstr(buf, "peep: masknoop %d  ldhla %d  idxbase %d  exadd %d"
-		"  ldamove %d\n",
-		n_masknoop, n_ldhla, n_idxbase, n_exadd, n_ldamove);
+		"  ldamove %d  ldaload %d\n",
+		n_masknoop, n_ldhla, n_idxbase, n_exadd, n_ldamove,
+		n_ldaload);
 	errout(buf);
 }
 

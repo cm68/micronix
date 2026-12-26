@@ -2185,36 +2185,6 @@ rewrite1(Expr *e)
 			return n;
 	}
 
-	/*
-	 * DEREF(PLUS(ptr, NUMBER)): a word loaded through a pointer plus a
-	 * constant offset.  The Z280's X mode takes HL as the base register,
-	 * so once the pointer is in HL the whole walk is one ld hl,(hl+off).
-	 * Only when the pointer really lands in HL; a register pointer keeps
-	 * the byte pair, and the DE-target form still wants DE directly.
-	 */
-	if (e->op == DEREF && e->left && e->left->op == PLUS &&
-	    e->left->right && e->left->right->op == NUMBER &&
-	    (e->width | 0x20) == 's' && e->tgt != R_DE &&
-	    !(e->left->nored & NR_NORED)) {
-		Expr *ptr = e->left->left;
-		Expr *p;
-		long off = e->left->right->u.val;
-
-		e->left->left = 0;	/* rewrite1 frees ptr */
-		p = ptr ? rewrite1(ptr) : (Expr *)0;
-		if (p && (p->op == INHL ||
-		    (p->op == CODE && p->u.var.reg == R_HL))) {
-			freeexpr(p);
-			out("\tld hl,(hl+");
-			outd(off);
-			out(")\n");
-			freeexpr(e->left);
-			e->left = 0;
-			return donehl(e, INHL);
-		}
-		e->left->left = p;
-	}
-
 	/* ARGNODE: evaluate left, push, then process right chain */
 	if (e->op == ARGNODE) {
 		e->left = rewrite1(e->left);
@@ -2493,7 +2463,12 @@ rewrite1(Expr *e)
 				e->left = e->right = 0;
 				return donehl(e, INHL);
 			}
-			out(p2_exdehl);
+			if (e->op == PLUS) {
+				n = e->left;
+				e->left = e->right;
+				e->right = n;
+			} else
+				out(p2_exdehl);
 			goto spill_sides;
 		}
 		/* Evaluate left subtree (result in HL) */
@@ -2602,9 +2577,16 @@ rewrite1(Expr *e)
 			else
 				out(p2_lde);
 			out(p2_pophl);
-		} else
-			/* Pop left result, exchange so left in HL, right in DE */
-			out("\tpop de\n\tex de,hl\n");
+		} else {
+			/* add needs no order: swap nodes rather than exchange */
+			out(p2_popde);
+			if (e->op == PLUS) {
+				n = e->left;
+				e->left = e->right;
+				e->right = n;
+			} else
+				out(p2_exdehl);
+		}
 		}
 spill_sides:
 		/*
@@ -2997,7 +2979,9 @@ if (flagbitop(e)) {
 			   e->left->regs <= 1 &&
 			   (e->right->regs > e->left->regs ||
 			    (e->right->regs == e->left->regs &&
-			     needshl(e->left) && needshl(e->right))) &&
+			     needshl(e->left) && needshl(e->right)) ||
+			    (e->op != ASSIGN && !baseop(e->op) &&
+			     z280imm(e->right))) &&
 			   !(e->left->nored & NR_NORED) && !(e->right->nored & NR_NORED)) {
 			/*
 			 * Sethi-Ullman: work out the costlier side first, so
@@ -3022,7 +3006,9 @@ if (flagbitop(e)) {
 			 * way, so qsort compared nothing and reversed its
 			 * input instead of sorting it.
 			 */
-			unsigned char rtgt = e->right->tgt;
+			unsigned char rtgt = (e->op != ASSIGN &&
+			    !baseop(e->op) && z280imm(e->right)) ?
+			    R_DE : e->right->tgt;
 
 			e->right = rewrite1(e->right);
 			e->right = movetotgt(e->right, rtgt);

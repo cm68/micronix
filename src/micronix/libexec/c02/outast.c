@@ -99,14 +99,18 @@ pow2const(struct expr *e)
 }
 
 static unsigned char
-isregvalue(struct expr *e)
+isbcregvalue(struct expr *e)
 {
+	char r;
+
 	if (!e)
 		return 0;
-	if (e->op == SYM)
-		return isRegvar(e) ? 1 : 0;
+	if (e->op == SYM) {
+		r = isRegvar(e);
+		return r == REG_BC || r == REG_B || r == REG_C;
+	}
 	if (e->op == DEREF)
-		return isregvalue(e->left);
+		return isbcregvalue(e->left);
 	return 0;
 }
 
@@ -214,7 +218,8 @@ expr_use(struct expr *e)
 		 * Z280 LDA adds or subtracts an immediate in place without
 		 * touching DE.  The Z80 split between small and large constants
 		 * is not needed here; subtraction still has to exclude a BC
-		 * register value, whose rule uses DE.
+		 * register value, whose rule uses DE.  Pointer registers in
+		 * IX/IY use LDA as well, so only BC is excluded.
 		 */
 		if (!(e->type &&
 		    ((e->type->size == 1 &&
@@ -224,9 +229,15 @@ expr_use(struct expr *e)
 		      ((e->op == PLUS &&
 			(isconst(e->right) || isconst(e->left))) ||
 		       (e->op == MINUS && isconst(e->right) &&
-			(l & AST_RES_MASK) == AST_RES_HL &&
-			!isregvalue(e->left)))))))
+			!isbcregvalue(e->left)))))))
 			u |= AST_USE_DE;
+		/* The same shapes are one-register LDA operations in c1. */
+		if (e->type && e->type->size == 2 &&
+		    ((e->op == PLUS &&
+		      (isconst(e->right) || isconst(e->left))) ||
+		     (e->op == MINUS && isconst(e->right) &&
+		      !isbcregvalue(e->left))))
+			u |= AST_USE_IMM;
 		return (unsigned char)(u | use_home(e->type));
 	case STAR:
 	case TIMES:

@@ -18,6 +18,17 @@ unsigned char islocdesc(Expr *e);
 unsigned char isdestreg(Expr *e);
 
 /*
+ * Does the AST demand mark this node as Z280 immediate arithmetic?
+ * Synthetic nodes carry AST_USE_UNKNOWN, whose all-ones value would
+ * otherwise look like every flag at once.
+ */
+unsigned char
+z280imm(Expr *e)
+{
+	return e && e->use != AST_USE_UNKNOWN && (e->use & AST_USE_IMM);
+}
+
+/*
  * Sethi-Ullman labeling: compute registers needed for each node
  * With only HL and DE available:
  *   0 = already in register (INHL, INDE, some REGVAR)
@@ -244,8 +255,22 @@ label(Expr *e)
 	 * mode takes a 16-bit displacement, so no offset is out of
 	 * reach.  Costs what a leaf costs.  (A word variable in BC is
 	 * not a pointer register and stays on the Sethi-Ullman rule.)
+	 *
+	 * Immediate arithmetic on the Z280 is also a one-register
+	 * operation: LDA adds or subtracts the literal in HL, so the
+	 * literal does not occupy DE and two such operands combine in
+	 * two registers rather than three.  The left operand's own
+	 * demand is kept; a call or computed load still costs two.
 	 */
+	case MINUS:
+		if (!z280imm(e))
+			goto binary;
+		/* fall through */
 	case PLUS:
+		if (z280imm(e)) {
+			e->regs = l ? l : 1;
+			return;
+		}
 		if (e->left && e->left->op == REGVAR &&
 		    (e->left->u.var.reg == R_IX ||
 		     e->left->u.var.reg == R_IY) &&
@@ -256,6 +281,7 @@ label(Expr *e)
 		/* fall through */
 	/* Binary ops: Sethi-Ullman formula */
 	default:
+binary:
 		if (l == r)
 			e->regs = l + 1;
 		else
@@ -272,6 +298,16 @@ label(Expr *e)
 			e->regs = uc;
 		if (baseop(e->op) && e->regs < 2)
 			e->regs = 2;
+		/*
+		 * A right operand whose answer must land in HL rather than
+		 * DE takes the spill block's scheduling when the left side
+		 * would otherwise need DE or more than one register; its
+		 * fast paths keep the result off the stack when one side
+		 * leaves DE alone.
+		 */
+		if (e->left && e->right && z280imm(e->right) &&
+		    ((e->left->use & AST_USE_DE) || e->left->regs > 1))
+			e->regs = 3;
 		return;
 	}
 }
@@ -394,6 +430,20 @@ assign(Expr *e, unsigned char tgt)
 
 	/* Binary ops: left→HL, right→DE (Z80 is HL-centric) */
 	default:
+		/*
+		 * Z280 immediate arithmetic always works in HL: its
+		 * template names hl and never $T, so asking the operands
+		 * for DE puts the right-hand literal in DE and then
+		 * clobbers HL with the answer.  Keep the operation's own
+		 * children aimed at HL; if a parent really needs DE,
+		 * rewrite1 moves the finished answer there.
+		 */
+		if (z280imm(e)) {
+			e->tgt = R_HL;
+			assign(e->left, R_HL);
+			assign(e->right, R_HL);
+			return;
+		}
 		/*
 		 * A comparison reads its operands as VALUES, so an address
 		 * among them has to be formed rather than left as a place
