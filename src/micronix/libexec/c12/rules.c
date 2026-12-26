@@ -1576,7 +1576,7 @@ struct rulep rules[] = {
 	R(PLUS,INBC,INDE,0,0,0, PLUS, P_L, P_R, P_NONE, 0, T_BC_HL T_ADD_HL_DE, R_HL),
 	R(PLUS,INHL,P_SMALL,0,0,0, PLUS, P_L, P_R, P_NONE, 0, "%(\tinc hl\n)", R_HL),
 	R(PLUS,INA,P_SMALL,0,0,0, PLUS, P_L, P_R, P_NONE, 0, "%(\tinc a\n)", R_A),
-	R(PLUS,INHL,P_NUM,0,0,0, PLUS, P_L, P_R, P_NONE, 0, F_LDDER T_ADD_HL_DE, R_HL),
+	R(PLUS,INHL,P_NUM,0,0,0, PLUS, P_L, P_R, P_NONE, 0, "\tlda hl,(hl+$R)\n", R_HL),
 	/*
 	 * A byte in A against a constant, once it is too big for the inc
 	 * and dec runs above.  Only at byte width: at word width A holds
@@ -1630,7 +1630,7 @@ struct rulep rules[] = {
 	 * back.  Only addition of a constant folds into an indexed
 	 * location; subtraction has to be done.
 	 */
-	R(MINUS,REGVAR,P_NUM,0,0,0, MINUS, P_L, P_R, P_L, RF_IXIY, RT183, R_HL),
+	R(MINUS,REGVAR,P_NUM,0,0,0, MINUS, P_L, P_R, P_L, RF_IXIY, "\tlda hl,($i+$Rn)\n", R_HL),
 	R(MINUS,REGVAR,SYMREF,0,0,0, MINUS, P_L, P_R, P_L, RF_IXIY, RT183, R_HL),
 	/*
 	 * And the other way about: a symbol's address less a register
@@ -1744,7 +1744,7 @@ struct rulep rules[] = {
 	/* less a symbol's address, which is one half of a pointer
 	 * difference once the other half is in HL */
 	R(MINUS,INHL,SYMREF,0,0,0, MINUS, P_L, P_R, P_NONE, 0, RT287S, R_HL),
-	R(MINUS,INHL,P_NUM,0,0,0, MINUS, P_L, P_R, P_NONE, 0, RT287S, R_HL),
+	R(MINUS,INHL,P_NUM,0,0,0, MINUS, P_L, P_R, P_NONE, 0, "\tlda hl,(hl+$Rn)\n", R_HL),
 	R(MINUS,INA,DEREF,0,SYMREF,1, MINUS, P_L, P_R, P_NONE, 0, F_LDHLRL1 "\tsub (hl)\n", R_A),
 	R(MINUS,INA,DEREF,0,INDEX,1, MINUS, P_L, P_R, P_NONE, 0, "\tsub ($RL)\n", R_A),
 	R(MINUS,INA,INE,0,0,1, MINUS, P_L, P_R, P_NONE, 0, RT380, R_A),
@@ -2598,7 +2598,7 @@ struct rulep rules[] = {
 	 * is worked out rather than added in place.
 	 */
 	R(ASSIGN,REGVAR,INDEX,0,0,0, ASSIGN, P_L, P_R, P_L, RF_IXIY,
-		"\tlda hl,($R)\n" F_PUSHHL "\tpop $i\n", R_IX),
+		"\tlda $i,($R)\n", R_IX),
 
 	R(ASSIGN,REGVAR,INHL,0,0,0, ASSIGN, P_L, P_R, P_L, RF_IXIY, F_PUSHHL "\tpop $i\n", R_IX),
 	R(ASSIGN,REGVAR,INDE,0,0,0, ASSIGN, P_L, P_R, P_L, RF_IXIY, "\tpush de\n\tpop $i\n", R_IX),

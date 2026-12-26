@@ -88,12 +88,6 @@ isconst(struct expr *e)
 }
 
 static unsigned char
-smallconst(struct expr *e)
-{
-	return e && e->op == CONST && e->v >= 1 && e->v <= 4;
-}
-
-static unsigned char
 pow2const(struct expr *e)
 {
 	unsigned long v;
@@ -216,17 +210,20 @@ expr_use(struct expr *e)
 		 * A constant on the left of PLUS is swapped right by c1, so
 		 * the same test covers it.
 		 */
+		/*
+		 * Z280 LDA adds or subtracts an immediate in place without
+		 * touching DE.  The Z80 split between small and large constants
+		 * is not needed here; subtraction still has to exclude a BC
+		 * register value, whose rule uses DE.
+		 */
 		if (!(e->type &&
 		    ((e->type->size == 1 &&
 		      (isconst(e->right) ||
 		       (e->op == PLUS && isconst(e->left)))) ||
 		     (e->type->size == 2 &&
 		      ((e->op == PLUS &&
-			((smallconst(e->right) &&
-			  !isregvalue(e->left)) ||
-			 (smallconst(e->left) &&
-			  !isregvalue(e->right)))) ||
-		       (e->op == MINUS && smallconst(e->right) &&
+			(isconst(e->right) || isconst(e->left))) ||
+		       (e->op == MINUS && isconst(e->right) &&
 			(l & AST_RES_MASK) == AST_RES_HL &&
 			!isregvalue(e->left)))))))
 			u |= AST_USE_DE;

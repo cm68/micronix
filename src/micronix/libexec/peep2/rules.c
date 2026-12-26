@@ -63,6 +63,7 @@ int n_cret = 0;
 int n_jpnext = 0;
 int n_hlarg = 0;
 int n_pushimm = 0;
+int n_ldamove = 0;
 int n_idxbase = 0;
 int n_exadd = 0;
 int n_shiftrun = 0;
@@ -715,6 +716,47 @@ r_pushimm(void)
 	delline(0, 1);
 	insline(0, buf);
 	n_pushimm++;
+	return 1;
+}
+
+/*
+ * lda hl,(addr) / push hl / pop ix|iy -> lda ix|iy,(addr).
+ * LDA can load the effective address straight into either index
+ * register; going through HL and the stack only wastes bytes and
+ * leaves a copy in HL.  HL has to be dead past the pop, as it is for
+ * a plain pointer assignment statement.
+ */
+int
+r_ldamove(void)
+{
+	char buf[KLEN + 8];
+	char *dst;
+	int j1, j2;
+
+	if (!starts(0, "lda hl,("))
+		return 0;
+	j1 = nextsig(0);
+	if (j1 < 0 || !is(j1, "push hl"))
+		return 0;
+	j2 = nextsig(j1);
+	if (j2 < 0)
+		return 0;
+	if (is(j2, "pop ix"))
+		dst = "ix";
+	else if (is(j2, "pop iy"))
+		dst = "iy";
+	else
+		return 0;
+	if (!isdead(R_HL, j2 + 1))
+		return 0;
+
+	fmtstr(buf, "\tlda %s,%s\n", dst, win[0].key + 7);
+	delline(j2, 1);
+	delline(j1, 1);
+	delline(0, 1);
+	insline(0, buf);
+	n_ldamove++;
+	saved += 2;
 	return 1;
 }
 
@@ -1754,7 +1796,11 @@ applyrules(void)
 	case 's':
 		return r_shiftrun();
 	case 'l':
-		if (k[1] != 'd' || k[2] != ' ')
+		if (k[1] != 'd')
+			return 0;
+		if (k[2] == 'a' && k[3] == ' ')
+			return r_ldamove();
+		if (k[2] != ' ')
 			return 0;
 		if (k[3] == '(' && r_reload())
 			return 1;		/* ld (M),r ; ld r,(M) */
@@ -1828,8 +1874,9 @@ report(void)
 		n_exde, n_ldazero, n_bitset, n_pushswap, n_pushsave,
 		n_reload, n_shiftrun);
 	errout(buf);
-	p = fmtstr(buf, "peep: masknoop %d  ldhla %d  idxbase %d  exadd %d\n",
-		n_masknoop, n_ldhla, n_idxbase, n_exadd);
+	p = fmtstr(buf, "peep: masknoop %d  ldhla %d  idxbase %d  exadd %d"
+		"  ldamove %d\n",
+		n_masknoop, n_ldhla, n_idxbase, n_exadd, n_ldamove);
 	errout(buf);
 }
 

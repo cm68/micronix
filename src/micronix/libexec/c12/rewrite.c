@@ -342,7 +342,7 @@ emitasm(char *tpl, Expr *e)
 			if (*p == 'l' || *p == 'h' ||
 			    *p == '2' || *p == '3' ||
 			    *p == 'a' || *p == 'w' || *p == 'W' ||
-			    *p == 'o' || *p == 'r') {
+			    *p == 'o' || *p == 'r' || *p == 'n') {
 				mod = *p++;
 			}
 			while (*p == '+') {
@@ -392,6 +392,11 @@ emitasm(char *tpl, Expr *e)
 						outu((int)(val + offadj));
 						continue;
 					}
+					/* 'n' - negate the constant, so a
+					 * subtraction becomes an LDA
+					 * add of the other sign */
+					if (mod == 'n')
+						val = -val;
 					outd(val);
 				} else if (n->op == SYMREF) {
 					/* honour $L+ here too - without it a

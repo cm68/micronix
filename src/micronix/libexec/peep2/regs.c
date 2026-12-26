@@ -270,6 +270,8 @@ reads(char *insn)
 		dstregs(op, &rd);
 		return rd | allregs(o2);
 	}
+	if (strcmp(m, "lda") == 0)
+		return allregs(o2);
 	if (strcmp(m, pstr34) == 0)
 		return allregs(op);
 	if (strcmp(m, pstr33) == 0)
@@ -343,6 +345,8 @@ writes(char *insn)
 	o2 = oper2(op);
 
 	if (strcmp(m, pstr30) == 0)
+		return dstregs(op, &rd);
+	if (strcmp(m, "lda") == 0)
 		return dstregs(op, &rd);
 	if (strcmp(m, pstr33) == 0)
 		return allregs(op);
