@@ -23,6 +23,12 @@ CLASS	= libexec
 BINDIR	= /libexec
 
 
+#
+# Z280 pass: compile with -2 and link the Z280 runtime for Z280 ABI.
+#
+CCFLAGS = -m micronix -O -2
+TREELIBS = $(DEPTH)/lib/libc/libc2.a $(DEPTH)/lib/libunix/libunix2.a
+
 HSRCS	= peep.h
 
 CSRCS	= peep.c pool.c regs.c value.c rules.c

@@ -384,7 +384,14 @@ dupexpr(Expr *e)
 	if (!e)
 		return NULL;
 	n = node_alloc();
-	memcpy(n, e, sizeof(Expr));
+	{
+		unsigned char *d = (unsigned char *)n;
+		unsigned char *s = (unsigned char *)e;
+		int k = sizeof(Expr);
+
+		while (k--)
+			*d++ = *s++;
+	}
 	n->left = dupexpr(e->left);
 	n->right = dupexpr(e->right);
 	/*

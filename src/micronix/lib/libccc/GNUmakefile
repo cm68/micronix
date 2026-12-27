@@ -28,7 +28,25 @@ HSRCS	= astops.h astuse.h format.h libutil.h
 
 CSRCS	= libutil.c fmtlong.c
 
+#
+# Z280 variant: the same support code compiled with -2, linked by the
+# Z280 passes (pass02/c02/c12/peep2).
+#
+Z2OBJS	= libutil.2.o fmtlong.2.o
+TARGETS	= libccc2.a
+CLEANMORE = $(Z2OBJS)
+INSTALLMORE = mkdir -p $(LIBINSTDIR); rm -f $(LIBINSTDIR)/libccc2.a; cp libccc2.a $(LIBINSTDIR)/libccc2.a
+
 include $(DEPTH)/GNUmakefile.inc
+
+%.2.o: %.c
+	$(CCC) -2 $(CCFLAGS) $(INC) -c -o $@ $<
+
+$(Z2OBJS): $(HSRCS)
+
+libccc2.a: $(Z2OBJS)
+	rm -f $@
+	$(LIB) cr $@ $(Z2OBJS)
 
 HOSTCC		?= gcc
 HOSTCFLAGS	?= -m32 -ggdb3 -O0 -DDEBUG -Wall -std=gnu89 -I.

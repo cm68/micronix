@@ -105,9 +105,9 @@ main(int argc, char **argv)
 #endif
 			default:
 				{
-					char buf[64];
-					fmtstr(buf, "bad flag %c\n", s[-1]);
-					errout(buf);
+					errout("bad flag ");
+					write(2, &s[-1], 1);
+					write(2, "\n", 1);
 				}
 				break;
 			}
@@ -147,14 +147,14 @@ main(int argc, char **argv)
 #endif
 #endif
 
-	infd = open(argv[0], O_RDONLY);
+	infd = openrd(argv[0], O_RDONLY);
 	if (infd < 0) {
 		errout("cannot open AST file\n");
 		exit(1);
 	}
 
 	nidopen(argv[0]);
-	in2fd = open(argv[1], O_RDONLY);
+	in2fd = openrd(argv[1], O_RDONLY);
 	if (in2fd < 0) {
 		errout("cannot open init file\n");
 		exit(1);

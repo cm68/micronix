@@ -758,9 +758,18 @@ deadnote(int label)
 void
 parseStmt(void)
 {
-	unsigned char op = read1();
-	unsigned char n;
+	unsigned char op, n;
 	Expr *e;
+
+	/*
+	 * No expression tree survives a statement once the statement
+	 * has emitted its code.  Reclaim the arena here as well as at
+	 * the function boundary: a function with many branches otherwise
+	 * keeps every node the largest statement used until it ends, and
+	 * that peak is what the footprint gate measures.
+	 */
+	arena_reset();
+	op = read1();
 
 #ifdef DEBUG
 	if (VERBOSE(V_STMT))
@@ -816,7 +825,14 @@ parseStmt(void)
 			 * straight to the false label, with no nought-or-one
 			 * materialised and retested in between.
 			 */
-			fmtstr(buf, "no%d_%d", lbl, fnindex);
+			{
+				char *fp;
+				fmtpre(buf, "no", lbl);
+				fp = buf;
+				while (*fp)
+					fp++;
+				fmtpre(fp, "_", fnindex);
+			}
 			condfalse(e, buf);
 		}
 		parseStmt();		/* then-body */

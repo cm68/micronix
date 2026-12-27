@@ -910,8 +910,12 @@ tryrule(struct rulep *rpp, Expr *e)
 	if (rp->asmtpl) {
 		unsigned char dest;
 		emitasm(rp->asmtpl, e);
-		/* Use rule's destval, or target register if destval is 0 */
+		/* Use rule's destval, or target register if destval is 0.
+		 * R_IX in a rule's destval means the index register the
+		 * RF_IXIY constraint just matched, which may be IY. */
 		dest = rdest ? rdest : e->tgt;
+		if (dest == R_IX && curidx)
+			dest = curidx;
 		/*
 		 * A rule serving a whole family says F_CC and the operator
 		 * says which flag.  The subtraction is the same for all

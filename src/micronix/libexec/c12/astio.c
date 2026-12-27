@@ -84,6 +84,48 @@ extern long seekraw(int, unsigned, int);
 
 
 /* prototypes for functions defined below */
+#ifdef CCC
+/*
+ * The only open c1 needs is read-only.  Going through libunix's open
+ * wrapper pulls in its O_CREAT/O_TRUNC machinery for nothing; this is
+ * the raw call, with the two-argument stack shape c1's calls already
+ * use.  _openrd's second word is the flags word the wrapper would have
+ * inspected; the kernel masks the access mode itself.
+ */
+asm {
+	.text
+_openrd::
+	.abi	_openrd,0
+	ld	(opnpath),hl
+	pop	hl
+	pop	hl
+	ld	(opnmode),hl
+	ld	hl,-4
+	add	hl,sp
+	ld	sp,hl
+	rst	08h
+	.db	000h
+	.dw	opnscall
+	ret	nc
+	ld	hl,-1
+	ret
+	.data
+opnscall:
+	.db	0cfh
+	.db	005h
+opnpath:
+	.dw	0
+opnmode:
+	.dw	0
+}
+#else
+int
+openrd(char *name, int flags)
+{
+	return open(name, flags);
+}
+#endif
+
 void
 nidopen(char *f1)
 {
@@ -121,11 +163,26 @@ nidopen(char *f1)
 	 * assembler that the assembler rejected, naming a line thirty
 	 * further down than the pass that wrote it.
 	 */
-	strcpy(nf, f1);
-	dot = strrchr(nf, '.');
-	if (dot)
-		strcpy(dot, ".nam");
-	nidfd = open(nf, O_RDONLY);
+	{
+		char *s = f1, *d = nf, *dot2 = 0;
+
+		while (*s) {
+			*d = *s++;
+			if (*d == '.')
+				dot2 = d;
+			d++;
+		}
+		*d = 0;
+		dot = dot2;
+	}
+	if (dot) {
+		dot[0] = '.';
+		dot[1] = 'n';
+		dot[2] = 'a';
+		dot[3] = 'm';
+		dot[4] = 0;
+	}
+	nidfd = openrd(nf, O_RDONLY);
 	nid2off = -1;
 	if (nidfd < 0)
 		return;
@@ -273,6 +330,36 @@ nidxp(char *buf, int size)
 }
 
 /*
+ * Prefix + unsigned decimal, for the few names c1 has to spell
+ * into a buffer.  This replaces fmtstr here: the two forms below are
+ * all this pass needs, and keeping _fmtstr out of the image saves it
+ * a large part of the little room the Z280 footprint leaves.
+ */
+char *
+fmtpre(char *buf, char *pre, unsigned int v)
+{
+	char *d = buf;
+	char *p;
+	char c;
+
+	while (*pre)
+		*d++ = *pre++;
+	p = d;
+	do {
+		*d++ = '0' + v % 10;
+		v /= 10;
+	} while (v);
+	*d = 0;
+	d--;
+	while (p < d) {
+		c = *p;
+		*p++ = *d;
+		*d-- = c;
+	}
+	return buf;
+}
+
+/*
  * Spell a symbol name.  The id rides the char* name field of a
  * SYM/SYMREF and the kind its nored high bits (expr.h NK_*): a global
  * gets the underscore, a static is the one compound form c0 interned
@@ -304,11 +391,9 @@ symname(int kind, char *nameid)
 		nidname2(id, tmp, sizeof(tmp));	/* _@func.N */
 		return namex(tmp);		/* _func.N */
 	case NK_STRING:
-		fmtstr(buf, "str%d", id);
-		return buf;
+		return fmtpre(buf, "str", id);
 	case NK_LABEL:
-		fmtstr(buf, "L%d", id);
-		return buf;
+		return fmtpre(buf, "L", id);
 	}
 	return "";
 }

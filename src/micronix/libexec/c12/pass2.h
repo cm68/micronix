@@ -95,6 +95,8 @@ void parse(void);
 struct Expr;
 void condfalse(struct Expr *e, char *lbl);	/* rewrite.c: branch chaining */
 char *fmtstr(char *buf, char *fmt, ...);	/* libccc */
+char *fmtpre(char *buf, char *pre, unsigned int v);
+int openrd(char *name, int flags);
 
 /* debug options */
 #ifdef DEBUG

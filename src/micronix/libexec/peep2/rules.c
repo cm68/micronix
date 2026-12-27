@@ -1728,7 +1728,7 @@ r_idxbase(void)
 		if (starts(j, "push ") || starts(j, "call ") ||
 		    isbranch(win[j].key) || starts(j, "ld sp,") ||
 		    starts(j, "inc sp") || starts(j, "dec sp") ||
-		    starts(j, "ex (sp)"))
+		    starts(j, "ex (sp)") || stackref(win[j].key))
 			return 0;
 		if ((reads(win[j].key) | writes(win[j].key)) & R_DE)
 			return 0;

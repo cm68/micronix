@@ -31,7 +31,13 @@ INSTNAME = pass02
 # them and none of them contains them, which is what left this
 # undefined at _fmtlong and _fmtstr before lib/libccc existed.
 #
-LIBS	= $(DEPTH)/lib/libccc/libccc.a
+#
+# Z280 pass: generated code and runtime ABI are Z280, so compile with
+# -2 and link the Z280 support archive.
+#
+CCFLAGS = -m micronix -O -2
+TREELIBS = $(DEPTH)/lib/libc/libc2.a $(DEPTH)/lib/libunix/libunix2.a
+LIBS	= $(DEPTH)/lib/libccc/libccc2.a
 
 #
 # Spelled out, because the wildcard is wrong here in three ways: it

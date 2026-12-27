@@ -527,6 +527,7 @@ src/micronix/libexec/pass02/pass02
 src/micronix/libexec/peep/peep
 src/micronix/libexec/peep2/peep2
 src/micronix/lib/libccc/libccc.a
+src/micronix/lib/libccc/libccc2.a
 src/micronix/lib/libu/libu.a
 src/micronix/lib/libutil/libutil.a
 src/micronix/lib/fslib/libfs.a

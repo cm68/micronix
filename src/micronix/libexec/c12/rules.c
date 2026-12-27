@@ -504,14 +504,10 @@ static char RT100[] = "\tld a,$R\n" F_LDLA1;
 static char RT101[] = "\tld a,($RL)\n";
 static char RT108[] = "\tincw (hl)\n";
 static char RT109[] = "\tld a,(hl)\n\tdec (hl)\n";
-static char RT11[] = "$[\tld b,e\n\tinc b\n" "\tjr $$+4\n\tsla a\n\tdjnz $$-2\n$]";
 static char RT111[] = "\tld a,(hl)\n\tinc (hl)\n";
 static char RT113[] = "\tdecw (hl)\n";
-static char RT12[] = "$[\tld b,e\n\tinc b\n" "\tjr $$+4\n\tsra a\n\tdjnz $$-2\n$]";
 static char RT121[] = "\tld a,e\n";
 static char RT128[] = "\tld bc,$R\n";
-static char RT13[] = "$[\tld b,e\n\tinc b\n" "\tjr $$+4\n\tsrl a\n\tdjnz $$-2\n$]";
-static char RT14[] = "$[\tld b,e\n\tld a,$L\n\tinc b\n" "\tjr $$+4\n\tsla a\n\tdjnz $$-2\n$]";
 static char RT143[] = "\tld e,(hl)\n" F_INCHL "\tld d,(hl)\n";
 static char RT162[] = "\tld $i,$R\n";
 static char RT170[] = "\tor e\n";
@@ -520,7 +516,6 @@ static char RT178[] = "\tld hl,$R\n\tcpw hl,$i\n";
 static char RT179[] = "\tpush $i\n" F_POPHL F_CPWR;
 static char RT183[] = "\tpush $i\n" F_POPHL F_LDDER F_ORA F_SBCHLDE;
 static char RT184[] = "\tpush $i\n" F_POPHL F_CPWHLBC;
-static char RT185[] = "\tpush $i\n" F_POPHL F_CPWHLBC;
 static char RT185S[] = "\tpush $i\n" F_POPHL F_ORA F_SBCHLBC;
 static char RT186[] = "\tpush $i\n" F_POPHL F_CPWHLDE;
 static char RT186S[] = "\tpush $i\n" F_POPHL F_ORA F_SBCHLDE;
@@ -541,12 +536,10 @@ static char RT228[] = F_LDAH F_ORA;
 static char RT229[] = F_LDAH F_ORA F_JPM7 F_LDAH "\tor l\n" F_JR3 F_XORA;
 static char RT235[] = F_LDAL;
 static char RT254[] = F_LDAL1;
-static char RT26[] = "%(\tsra h\n\trr l\n)";
 static char RT269[] = F_LDALL F_CPR F_JRNZ3 "\tscf\n";
 static char RT271[] = F_LDALL F_SUBR T_SXORA;
 static char RT272[] = F_LDALL F_SUBR T_SXORA T_SZTAIL;
 static char RT275[] = F_LDDER;
-static char RT28[] = "%(\tsrl h\n\trr l\n)";
 static char RT285[] = F_LDDER F_EXDEHL T_SF_DE;
 static char RT287[] = F_CPWR;
 static char RT287S[] = F_LDDER F_ORA F_SBCHLDE;
@@ -580,8 +573,6 @@ static char RT382[] = F_SUBE T_SXORA T_SZTAIL;
 static char RT384[] = F_SUBR T_SXORA;
 static char RT385[] = F_SUBR T_SXORA T_SZTAIL;
 static char RT388[] = T_BC_HL;
-static char RT390[] = T_BC_HL "%(\tsra h\n\trr l\n)";
-static char RT391[] = T_BC_HL "%(\tsrl h\n\trr l\n)";
 static char RT396[] = T_BC_HL "\tcpw hl,$i\n";
 static char RT396S[] = T_BC_HL "\tpush $i\n\tpop de\n" F_ORA F_SBCHLDE;
 static char RT41[] = "\tcp b\n";
@@ -630,7 +621,6 @@ static char RT85[] = F_EXX "\tld ($L),hl\n" F_EXX "\tld ($L++),hl\n";
  * exx pair used to take.  $Lr names the index register, so one
  * template serves IY and IX and the rule takes RF_IXIY.
  */
-static char RT87[] = "\tcall qst$Lr\n\t.db $Lo\n";
 /*
  * The SP-relative frame forms of the long load and store.  LDA works
  * out the slot address in one instruction, then the plain qld/qst do
@@ -1995,7 +1985,7 @@ struct rulep rules[] = {
 	 */
 	R(EQ,INBC,REGVAR,0,0,0, EQ, P_L, P_R, P_R, RF_IXIY, RT396, F_CC),
 	/* and mirrored, the IX pointer on the left */
-	R(EQ,REGVAR,INBC,0,0,0, EQ, P_L, P_R, P_L, RF_IXIY, RT185, F_CC),
+	R(EQ,REGVAR,INBC,0,0,0, EQ, P_L, P_R, P_L, RF_IXIY, RT184, F_CC),
 	/* index register against index register: two pointer register
 	 * variables compared, possible only now that IY is one */
 	R(EQ,REGVAR,REGVAR,0,0,0, EQ, P_L, P_R, P_L, RF_IXIY,
@@ -2053,7 +2043,7 @@ struct rulep rules[] = {
 		"\tpush $i\n\tpop hl\n\tpush $Rr\n\tpop de\n" F_CPWHLDE, F_CC),
 	R(NEQ,INHL,REGVAR,0,0,0, EQ, P_L, P_R, P_R, RF_IXIY, RT193, F_CC),
 	R(NEQ,INBC,REGVAR,0,0,0, EQ, P_L, P_R, P_R, RF_IXIY, RT396, F_CC),
-	R(NEQ,REGVAR,INBC,0,0,0, EQ, P_L, P_R, P_L, RF_IXIY, RT185, F_CC),
+	R(NEQ,REGVAR,INBC,0,0,0, EQ, P_L, P_R, P_L, RF_IXIY, RT184, F_CC),
 	R(NEQ,CODE,INDE,0,0,0, NEQ, P_L, P_R, P_NONE, 0, RT360, F_NZ),
 	R(NEQ,CODE,SYMREF,0,0,0, NEQ, P_L, P_R, P_NONE, 0, RT287, F_NZ),
 	R(NEQ,INHL,INDE,0,0,0, NEQ, P_L, P_R, P_NONE, 0, RT360, F_NZ),
@@ -2128,7 +2118,7 @@ struct rulep rules[] = {
 	R(LT,REGVAR,INDE,0,0,0, EQ, P_L, P_R, P_L, RF_IXIY, RT186, F_CC),
 	R(LT,INHL,REGVAR,0,0,0, EQ, P_L, P_R, P_R, RF_IXIY, RT193, F_CC),
 	R(LT,INBC,REGVAR,0,0,0, EQ, P_L, P_R, P_R, RF_IXIY, RT396, F_CC),
-	R(LT,REGVAR,INBC,0,0,0, EQ, P_L, P_R, P_L, RF_IXIY, RT185, F_CC),
+	R(LT,REGVAR,INBC,0,0,0, EQ, P_L, P_R, P_L, RF_IXIY, RT184, F_CC),
 	R(LT,REGVAR,REGVAR,0,0,0, LT, P_L, P_R, P_L, RF_IXIY,
 		"\tpush $i\n\tpop hl\n\tpush $Rr\n\tpop de\n" F_CPWHLDE, F_CC),
 
@@ -2268,7 +2258,7 @@ struct rulep rules[] = {
 	R(GE,REGVAR,INDE,0,0,0, EQ, P_L, P_R, P_L, RF_IXIY, RT186, F_CC),
 	R(GE,INHL,REGVAR,0,0,0, EQ, P_L, P_R, P_R, RF_IXIY, RT193, F_CC),
 	R(GE,INBC,REGVAR,0,0,0, EQ, P_L, P_R, P_R, RF_IXIY, RT396, F_CC),
-	R(GE,REGVAR,INBC,0,0,0, EQ, P_L, P_R, P_L, RF_IXIY, RT185, F_CC),
+	R(GE,REGVAR,INBC,0,0,0, EQ, P_L, P_R, P_L, RF_IXIY, RT184, F_CC),
 	R(GE,INHL,P_ZERO,0,0,0, GE, P_L, P_R, P_NONE, RF_SIGNL, RT228, F_P),
 	R(GE,INBC,P_ZERO,0,0,0, GE, P_L, P_R, P_NONE, RF_SIGNL, RT219, F_P),
 	R(GE,INHL,INDE,0,0,0, GE, P_L, P_R, P_NONE, RF_SIGNL, RT462, F_P),
