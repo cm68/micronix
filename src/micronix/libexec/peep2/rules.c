@@ -70,6 +70,7 @@ int n_exts = 0;
 int n_idxbase = 0;
 int n_exadd = 0;
 int n_shiftrun = 0;
+int n_deadld = 0;
 int n_noframe = 0;
 long saved = 0;
 
@@ -2117,6 +2118,69 @@ r_boolhl(void)
 	return 1;
 }
 
+/*
+ * A store to L that nothing reads before L is overwritten again.
+ * Widening a byte to a short emits ld l,a / ld h,0, and a later
+ * byte-width mask emits and n / ld l,a: the first ld l,a is dead.
+ */
+static int
+andimm(int i)
+{
+	if (i < 0 || strncmp(win[i].key, "and ", 4) != 0)
+		return 0;
+	return win[i].key[4] >= '0' && win[i].key[4] <= '9';
+}
+
+/*
+ * The widen/mask sequence:
+ *
+ *      ld l,a / ld h,0 / and n / ld l,a
+ *      ld l,a / ld h,0 / ld a,l / and n / ld l,a
+ *
+ * has a dead first ld l,a: the final ld l,a rewrites L, and the
+ * immediate AND does not read L.  In the longer form the ld a,l is
+ * redundant too, as A has not been written between it and the first
+ * ld l,a.  Only an immediate AND qualifies: and (hl) or and l would
+ * read the HL the removed load set up.  The first ld l,a is kept when
+ * a call or something else could want L in between, so this does not
+ * rely on general liveness across calls.
+ */
+int
+r_deadld(void)
+{
+	int j1, j2, j3, j4;
+
+	if (!is(0, "ld l,a"))
+		return 0;
+	j1 = nextsig(0);
+	if (j1 < 0 || !is(j1, "ld h,0"))
+		return 0;
+	j2 = nextsig(j1);
+	if (andimm(j2)) {
+		j3 = nextsig(j2);
+		if (j3 < 0 || !is(j3, "ld l,a"))
+			return 0;
+		delline(0, 1);
+		n_deadld++;
+		saved += 1;
+		return 1;
+	}
+	if (j2 < 0 || !is(j2, "ld a,l"))
+		return 0;
+	j3 = nextsig(j2);
+	if (!andimm(j3))
+		return 0;
+	j4 = nextsig(j3);
+	if (j4 < 0 || !is(j4, "ld l,a"))
+		return 0;
+
+	delline(j2, 1);
+	delline(0, 1);
+	n_deadld++;
+	saved += 2;
+	return 1;
+}
+
 int
 applyrules(void)
 {
@@ -2203,6 +2267,8 @@ applyrules(void)
 			if (r_bitset())		/* ld a,(p) ; or/and N ; ld (p),a -> set/res */
 				return 1;
 		}
+		if (k[3] == 'l' && r_deadld())	/* ld l,a dead before L is rewritten */
+			return 1;
 		if (k[3] == 'l' && r_pushsrc())	/* ld l,c ; ld h,b ; push hl -> push bc */
 			return 1;
 		if (k[3] == 'l' && r_ptrload())	/* ld l,c ; ld h,b ; ld a,(hl) -> ld a,(bc) */
@@ -2258,7 +2324,8 @@ report(void)
 		n_masknoop, n_ldhla, n_idxbase, n_exadd, n_ldamove,
 		n_ldaload);
 	errout(buf);
-	p = fmtstr(buf, "peep: hlidx %d  exts %d\n", n_hlidx, n_exts);
+	p = fmtstr(buf, "peep: hlidx %d  exts %d  deadld %d\n",
+		n_hlidx, n_exts, n_deadld);
 	errout(buf);
 }
 

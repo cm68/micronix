@@ -276,6 +276,8 @@ reads(char *insn)
 		return allregs(o2);
 	if (strcmp(m, "exts") == 0)
 		return strcmp(op, "hl") == 0 ? R_HL : R_A;
+	if (strcmp(m, "neg") == 0 && strcmp(op, "hl") == 0)
+		return R_HL;		/* Z280 neg hl reads HL, unlike neg a */
 	if (strcmp(m, pstr34) == 0)
 		return allregs(op);
 	if (strcmp(m, pstr33) == 0)
@@ -354,6 +356,8 @@ writes(char *insn)
 		return dstregs(op, &rd);
 	if (strcmp(m, "exts") == 0)
 		return strcmp(op, "hl") == 0 ? R_DE : R_HL;
+	if (strcmp(m, "neg") == 0 && strcmp(op, "hl") == 0)
+		return R_HL | R_F;	/* Z280 neg hl writes HL and flags */
 	if (strcmp(m, pstr33) == 0)
 		return allregs(op);
 	if (strcmp(m, pstr34) == 0)
