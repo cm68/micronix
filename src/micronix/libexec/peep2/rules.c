@@ -72,6 +72,7 @@ int n_exadd = 0;
 int n_shiftrun = 0;
 int n_deadld = 0;
 int n_byteshift = 0;
+int n_bytemul = 0;
 int n_noframe = 0;
 long saved = 0;
 
@@ -2216,6 +2217,93 @@ r_deadld(void)
 	return 1;
 }
 
+/*
+ * A byte times a byte, promoted to a short.  C widens both operands
+ * before the multiply:
+ *
+ *	ld a,rhs / ld l,a / ld h,0 / ex de,hl
+ *	ld a,lhs / ld l,a / ld h,0 / call amul
+ *
+ * (or rla/sbc a,a/ld h,a for a signed byte), then calls the 16-bit
+ * helper.  The Z280 MULT/MULTU does this directly: A times a byte
+ * gives the full 16-bit product in HL, and its source can name the
+ * original load operand.  Check that the source is one the
+ * instruction can encode and that it does not read A, which the left
+ * load overwrites.
+ */
+static int
+muloperand(char *op)
+{
+	if (!*op)
+		return 0;
+	if (op[0] == '(') {
+		if (strcmp(op, "(bc)") == 0 || strcmp(op, "(de)") == 0 ||
+		    strcmp(op, "(ix)") == 0 || strcmp(op, "(iy)") == 0 ||
+		    strcmp(op, "(sp)") == 0 || strcmp(op, "(pc)") == 0)
+			return 0;
+		return 1;
+	}
+	if ((op[0] >= '0' && op[0] <= '9') || op[0] == '-' ||
+	    op[0] == '$' || op[0] == '\'')
+		return 1;
+	if (strcmp(op, "b") == 0 || strcmp(op, "c") == 0 ||
+	    strcmp(op, "d") == 0 || strcmp(op, "e") == 0 ||
+	    strcmp(op, "h") == 0 || strcmp(op, "l") == 0 ||
+	    strcmp(op, "ixh") == 0 || strcmp(op, "ixl") == 0 ||
+	    strcmp(op, "iyh") == 0 || strcmp(op, "iyl") == 0)
+		return 1;
+	return 0;
+}
+
+static int
+bytemul_signed()
+{
+	if (!starts(0, "ld a,"))
+		return 0;
+	return is(1, "ld l,a") && is(2, "rla") && is(3, "sbc a,a") &&
+	    is(4, "ld h,a") && is(5, "ex de,hl") && starts(6, "ld a,") &&
+	    is(7, "ld l,a") && is(8, "rla") && is(9, "sbc a,a") &&
+	    is(10, "ld h,a") && is(11, "call amul");
+}
+
+int
+r_bytemul(void)
+{
+	char lhs[KLEN], rhs[KLEN], buf[KLEN + 16];
+	int n, li;
+	char *sign;
+
+	if (!starts(0, "ld a,"))
+		return 0;
+	if (is(1, "ld l,a") && is(2, "ld h,0") && is(3, "ex de,hl") &&
+	    starts(4, "ld a,") && is(5, "ld l,a") && is(6, "ld h,0") &&
+	    is(7, "call amul")) {
+		n = 8;
+		li = 4;
+		sign = "multu";
+	} else if (bytemul_signed()) {
+		n = 12;
+		li = 6;
+		sign = "mult";
+	} else
+		return 0;
+	strncpy(rhs, win[0].key + 5, KLEN - 1);
+	rhs[KLEN - 1] = 0;
+	strncpy(lhs, win[li].key + 5, KLEN - 1);
+	lhs[KLEN - 1] = 0;
+	if (!muloperand(rhs))
+		return 0;
+
+	delline(0, n);
+	fmtstr(buf, "\tld a,%s\n", lhs);
+	insline(0, buf);
+	fmtstr(buf, "\t%s a,%s\n", sign, rhs);
+	insline(1, buf);
+	n_bytemul++;
+	saved += n == 8 ? 8 : 10;
+	return 1;
+}
+
 int
 applyrules(void)
 {
@@ -2293,6 +2381,8 @@ applyrules(void)
 		if (k[3] == 'd' && r_m1cmp())	/* ld de,-1 */
 			return 1;
 		if (k[3] == 'a') {
+			if (r_bytemul())		/* widened byte multiply -> mult/multu */
+				return 1;
 			if (r_bounce())		/* ld a,x then ld r,a */
 				return 1;
 			if (r_and0())		/* ld a,x then and 0 */
@@ -2361,8 +2451,8 @@ report(void)
 		n_masknoop, n_ldhla, n_idxbase, n_exadd, n_ldamove,
 		n_ldaload);
 	errout(buf);
-	p = fmtstr(buf, "peep: hlidx %d  exts %d  deadld %d  byteshift %d\n",
-		n_hlidx, n_exts, n_deadld, n_byteshift);
+	p = fmtstr(buf, "peep: hlidx %d  exts %d  deadld %d  byteshift %d  bytemul %d\n",
+		n_hlidx, n_exts, n_deadld, n_byteshift, n_bytemul);
 	errout(buf);
 }
 
