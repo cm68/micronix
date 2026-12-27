@@ -2060,6 +2060,63 @@ r_exts(void)
 	return 1;
 }
 
+/*
+ * A boolean comparison materialised as a value:
+ *
+ *      ld a,0
+ *      jr cc,$+3        (or jp cc,$+4)
+ *      inc a
+ *      ld l,a
+ *      ld h,0
+ *
+ * The taken path has A=0 and the fall-through has A=1, so A is in
+ * 0..1 and EXTS A produces the same HL as ld l,a / ld h,0.  EXTS
+ * leaves the flags alone, as do the two loads it replaces, and it
+ * saves a byte.  The branch displacement has to be the one that skips
+ * exactly the inc a: $+3 after the two-byte jr, $+4 after the
+ * three-byte jp.
+ */
+int
+r_boolhl(void)
+{
+	char *b;
+	int n, j1, j2, j3, j4;
+
+	if (!is(0, "ld a,0"))
+		return 0;
+	j1 = nextsig(0);
+	if (j1 < 0 || win[j1].kind != L_INSN)
+		return 0;
+	b = win[j1].key;
+	n = strlen(b);
+	if (n < 6)
+		return 0;
+	if (starts(j1, "jr ")) {
+		if (strcmp(b + n - 4, ",$+3") != 0)
+			return 0;
+	} else if (starts(j1, "jp ")) {
+		if (strcmp(b + n - 4, ",$+4") != 0)
+			return 0;
+	} else
+		return 0;
+	j2 = nextsig(j1);
+	if (j2 < 0 || !is(j2, "inc a"))
+		return 0;
+	j3 = nextsig(j2);
+	if (j3 < 0 || !is(j3, "ld l,a"))
+		return 0;
+	j4 = nextsig(j3);
+	if (j4 < 0 || !is(j4, "ld h,0"))
+		return 0;
+
+	delline(j4, 1);
+	delline(j3, 1);
+	insline(j3, "\texts a\n");
+	n_exts++;
+	saved += 1;
+	return 1;
+}
+
 int
 applyrules(void)
 {
@@ -2140,6 +2197,8 @@ applyrules(void)
 			if (r_and0())		/* ld a,x then and 0 */
 				return 1;
 			if (r_ldazero())	/* ld a,0 -> xor a */
+				return 1;
+			if (r_boolhl())		/* bool in A -> zero-extend via exts */
 				return 1;
 			if (r_bitset())		/* ld a,(p) ; or/and N ; ld (p),a -> set/res */
 				return 1;
