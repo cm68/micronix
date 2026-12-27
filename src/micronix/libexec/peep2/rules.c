@@ -71,6 +71,7 @@ int n_idxbase = 0;
 int n_exadd = 0;
 int n_shiftrun = 0;
 int n_deadld = 0;
+int n_byteshift = 0;
 int n_noframe = 0;
 long saved = 0;
 
@@ -2145,6 +2146,40 @@ andimm(int i)
  * a call or something else could want L in between, so this does not
  * rely on general liveness across calls.
  */
+/*
+ * Zero-extending a byte to a short and then shifting it right.
+ *
+ * c1 promotes a byte to int before a shift, so "ubyte >> 3" becomes
+ * WIDEN + RSHIFT:short and emits ld h,0 followed by srl/sra h / rr l
+ * once per bit.  With H already zero each pair shifts a zero into L's
+ * top bit, so it is just srl l and leaves the same flags; H stays zero
+ * for the next pair.  Keep the ld h,0: the result is still a short.
+ */
+int
+r_byteshift(void)
+{
+	int j, k, n = 0;
+
+	if (!is(0, "ld h,0"))
+		return 0;
+	j = nextsig(0);
+	while (j >= 0 && (is(j, "srl h") || is(j, "sra h"))) {
+		k = nextsig(j);
+		if (k < 0 || !is(k, "rr l"))
+			break;
+		delline(k, 1);
+		delline(j, 1);
+		insline(j, "\tsrl l\n");
+		n++;
+		j = nextsig(j);
+	}
+	if (!n)
+		return 0;
+	n_byteshift += n;
+	saved += 2 * n;
+	return 1;
+}
+
 int
 r_deadld(void)
 {
@@ -2245,6 +2280,8 @@ applyrules(void)
 			return 1;		/* ld (M),r ; ld r,(M) */
 		if (k[3] == 's')
 			return r_fexit();	/* ld sp,iy */
+		if (k[3] == 'h' && r_byteshift())	/* ld h,0 ; srl h / rr l -> srl l */
+			return 1;
 		if (k[3] == 'h' && r_idxbase())	/* ld hl,BASE ; push hl ... pop de */
 			return 1;
 		if (k[3] == 'h' && r_ldhla())	/* ld hl,(M) ; ld a,l -> ld a,(M) */
@@ -2324,8 +2361,8 @@ report(void)
 		n_masknoop, n_ldhla, n_idxbase, n_exadd, n_ldamove,
 		n_ldaload);
 	errout(buf);
-	p = fmtstr(buf, "peep: hlidx %d  exts %d  deadld %d\n",
-		n_hlidx, n_exts, n_deadld);
+	p = fmtstr(buf, "peep: hlidx %d  exts %d  deadld %d  byteshift %d\n",
+		n_hlidx, n_exts, n_deadld, n_byteshift);
 	errout(buf);
 }
 
