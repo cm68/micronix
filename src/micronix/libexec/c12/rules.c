@@ -1827,6 +1827,10 @@ struct rulep rules[] = {
 	R(RSHIFT, INHL, REGVAR, 0, 0, 0, RSHIFT, P_L, P_R, P_R, RF_IXIY, "$[\tld b,$I\n\tinc b\n\tjr $$+6\n\tsrl h\n\trr l\n\tdjnz $$-4\n$]", R_HL),
 	R(RSHIFT, INBC, P_NUM, 0, 0, 0, RSHIFT, P_L, P_R, P_NONE, RF_SIGNL, "\tld l,c\n\tld h,b\n%(\tsra h\n\trr l\n)", R_HL),
 	R(RSHIFT, INBC, P_NUM, 0, 0, 0, RSHIFT, P_L, P_R, P_NONE, 0, "\tld l,c\n\tld h,b\n%(\tsrl h\n\trr l\n)", R_HL),
+	R(RSHIFT, REGVAR, P_NUM, 0, 0, 0, RSHIFT, P_L, P_R, P_L, RF_SIGNL | RF_IXIY,
+		"\tpush $i\n\tpop hl\n%(\tsra h\n\trr l\n)", R_HL),
+	R(RSHIFT, REGVAR, P_NUM, 0, 0, 0, RSHIFT, P_L, P_R, P_L, RF_IXIY,
+		"\tpush $i\n\tpop hl\n%(\tsrl h\n\trr l\n)", R_HL),
 	R(LSHIFT, INBC, P_EIGHT, 0, 0, 0, LSHIFT, P_L, P_R, P_NONE, 0, "\tld h,c\n\tld l,0\n", R_HL),
 	R(LSHIFT, INBC, P_NUM, 0, 0, 0, LSHIFT, P_L, P_R, P_NONE, 0, "\tld l,c\n\tld h,b\n%(\tadd hl,hl\n)", R_HL),
 	R(LSHIFT, INHL, P_EIGHT, 0, 0, 0, LSHIFT, P_L, P_R, P_NONE, 0, "\tld h,l\n\tld l,0\n", R_HL),
@@ -1893,6 +1897,9 @@ struct rulep rules[] = {
 		F_LDAL "\tand $Rl\n" F_LDLA F_LDAH "\tand $Rh\n" F_LDHA, R_HL),
 	R(AND,INBC,P_NUM,0,0,0, AND, P_L, P_R, P_NONE, 0,
 		T_BC_HL F_LDAL "\tand $Rl\n" F_LDLA F_LDAH "\tand $Rh\n" F_LDHA, R_HL),
+	R(AND,REGVAR,P_NUM,0,0,0, AND, P_L, P_R, P_L, RF_IXIY,
+		"\tpush $i\n\tpop hl\n" F_LDAL "\tand $Rl\n" F_LDLA
+		F_LDAH "\tand $Rh\n" F_LDHA, R_HL),
 	R(AND,INHL,INDE,0,0,0, AND, P_L, P_R, P_NONE, 0, F_LDAL "\tand e\n" F_LDLA F_LDAH "\tand d\n" F_LDHA, R_HL),
 	/*
 	 * The same with BC on one side or the other.  A word bitwise
@@ -1924,6 +1931,9 @@ struct rulep rules[] = {
 		F_LDAL "\tor $Rl\n" F_LDLA F_LDAH "\tor $Rh\n" F_LDHA, R_HL),
 	R(OR,INBC,P_NUM,0,0,0, OR, P_L, P_R, P_NONE, 0,
 		T_BC_HL F_LDAL "\tor $Rl\n" F_LDLA F_LDAH "\tor $Rh\n" F_LDHA, R_HL),
+	R(OR,REGVAR,P_NUM,0,0,0, OR, P_L, P_R, P_L, RF_IXIY,
+		"\tpush $i\n\tpop hl\n" F_LDAL "\tor $Rl\n" F_LDLA
+		F_LDAH "\tor $Rh\n" F_LDHA, R_HL),
 	R(OR,INHL,INDE,0,0,0, OR, P_L, P_R, P_NONE, 0, F_LDAL "\tor e\n" F_LDLA F_LDAH "\tor d\n" F_LDHA, R_HL),
 	R(OR,INHL,INBC,0,0,0, OR, P_L, P_R, P_NONE, 0, F_LDAL "\tor c\n" F_LDLA F_LDAH "\tor b\n" F_LDHA, R_HL),
 	R(OR,INBC,INDE,0,0,0, OR, P_L, P_R, P_NONE, 0, T_BC_HL F_LDAL "\tor e\n" F_LDLA F_LDAH "\tor d\n" F_LDHA, R_HL),
@@ -1938,6 +1948,9 @@ struct rulep rules[] = {
 		F_LDAL "\txor $Rl\n" F_LDLA F_LDAH "\txor $Rh\n" F_LDHA, R_HL),
 	R(XOR,INBC,P_NUM,0,0,0, XOR, P_L, P_R, P_NONE, 0,
 		T_BC_HL F_LDAL "\txor $Rl\n" F_LDLA F_LDAH "\txor $Rh\n" F_LDHA, R_HL),
+	R(XOR,REGVAR,P_NUM,0,0,0, XOR, P_L, P_R, P_L, RF_IXIY,
+		"\tpush $i\n\tpop hl\n" F_LDAL "\txor $Rl\n" F_LDLA
+		F_LDAH "\txor $Rh\n" F_LDHA, R_HL),
 	R(XOR,INHL,INDE,0,0,0, XOR, P_L, P_R, P_NONE, 0, F_LDAL "\txor e\n" F_LDLA F_LDAH "\txor d\n" F_LDHA, R_HL),
 	R(XOR,INHL,INBC,0,0,0, XOR, P_L, P_R, P_NONE, 0, F_LDAL "\txor c\n" F_LDLA F_LDAH "\txor b\n" F_LDHA, R_HL),
 	R(XOR,INBC,INDE,0,0,0, XOR, P_L, P_R, P_NONE, 0, T_BC_HL F_LDAL "\txor e\n" F_LDLA F_LDAH "\txor d\n" F_LDHA, R_HL),
@@ -2023,6 +2036,7 @@ struct rulep rules[] = {
 	/* byte comparisons */
 	/* byte comparison against another byte, in E */
 	R(EQ,INA,INE,0,0,0, EQ, P_L, P_R, P_NONE, 0, F_CPE, F_CC),
+	R(EQ,INA,INHL,0,0,0, EQ, P_L, P_R, P_NONE, 0, "\tcp l\n", F_CC),
 	R(EQ,INA,P_NUM,0,0,0, EQ, P_L, P_R, P_NONE, 0, RT200, F_Z),
 	/*
 	 * Against a byte register variable, which lives in B or C.  cp
@@ -2053,6 +2067,7 @@ struct rulep rules[] = {
 	R(NEQ,INHL,SYMREF,0,0,0, NEQ, P_L, P_R, P_NONE, 0, RT287, F_NZ),
 	R(NEQ,INHL,P_NUM,0,0,0, EQ, P_L, P_R, P_NONE, 0, RT287, F_CC),
 	R(NEQ,INA,INE,0,0,0, EQ, P_L, P_R, P_NONE, 0, F_CPE, F_CC),
+	R(NEQ,INA,INHL,0,0,0, EQ, P_L, P_R, P_NONE, 0, "\tcp l\n", F_CC),
 	R(NEQ,INA,P_NUM,0,0,0, NEQ, P_L, P_R, P_NONE, 0, RT200, F_NZ),
 	R(NEQ,INA,REGVAR,0,0,0, NEQ, P_L, P_R, P_R, RF_B, RT41, F_NZ),
 	R(NEQ,INA,REGVAR,0,0,0, NEQ, P_L, P_R, P_R, RF_C, RT42, F_NZ),
@@ -3398,6 +3413,8 @@ struct rulep rules[] = {
 	R(NARROW,INHL,0,0,0,1, NARROW, P_L, P_NONE, P_NONE, 0, RT235, R_A),
 	R(NARROW,INBC,0,0,0,1, NARROW, P_L, P_NONE, P_NONE, 0, RT221, R_A),
 	R(NARROW,INDE,0,0,0,1, NARROW, P_L, P_NONE, P_NONE, 0, RT121, R_A),
+	R(NARROW,REGVAR,0,0,0,1, NARROW, P_L, P_NONE, P_L, RF_IXIY,
+		"\tld a,$I\n", R_A),
 	R(NARROW,INA,0,0,0,0, NARROW, P_L, P_NONE, P_NONE, 0, RT0, R_A),
 	R(NARROW,INE,0,0,0,0, NARROW, P_L, P_NONE, P_NONE, 0, RT0, R_E),
 	R(NARROW,INHL,0,0,0,0, NARROW, P_L, P_NONE, P_NONE, 0, RT0, R_HL),
@@ -3435,10 +3452,14 @@ struct rulep rules[] = {
 		T_BC_HL F_EXX "\tld hl,0\n" F_EXX, R_HL),
 	R(WIDEN,INA,0,0,0,3, WIDEN, P_L, P_NONE, P_NONE, 0,
 		F_LDLA F_LDH0 F_EXX "\tld hl,0\n" F_EXX, R_HL),
+	R(WIDEN,REGVAR,0,0,0,3, WIDEN, P_L, P_NONE, P_L, RF_IXIY,
+		"\tpush $i\n\tpop hl\n" F_EXX "\tld hl,0\n" F_EXX, R_HL),
 	/* widening a word to a word, which the usual conversions ask for
 	 * between two pointers of the same size: nothing to do, except
 	 * where the word is in the index register and has to come out */
 	R(SEXT,REGVAR,0,0,0,2, SEXT, P_L, P_NONE, P_L, RF_IXIY, RT174, R_HL),
+	R(SEXT,REGVAR,0,0,0,3, SEXT, P_L, P_NONE, P_L, RF_IXIY,
+		"\tpush $i\n\tpop hl\n" F_LDAH F_RLA F_SBCAA F_EXX F_LDHA F_LDLA F_EXX, R_HL),
 	R(SEXT,INHL,0,0,0,66, SEXT, P_L, P_NONE, P_NONE, 0, RT0, R_HL),
 	/*
 	 * The same for a word already in BC, where there is still nothing
