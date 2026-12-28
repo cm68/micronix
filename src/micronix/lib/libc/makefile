@@ -26,8 +26,8 @@ CC	= ccc
 CFLAGS	= -O
 AR	= ar
 LIBDIR	= /lib
-TARGET	= libc.a
-Z2TARGET = libc2.a
+TARGET	= z80/libc.a
+Z2TARGET = z280/libc.a
 
 #
 # The man3 pages, listed outright: cmd/make has no $(wildcard), so a
@@ -125,6 +125,7 @@ Z2OBJS	= $(Z2AOBJS1) $(Z2AOBJS2) $(Z2AOBJS3) $(Z2COBJS)
 all: $(TARGET) $(Z2TARGET)
 
 $(TARGET): $(OBJS)
+	mkdir -p z80
 	rm -f $(TARGET)
 	$(AR) cr $(TARGET) $(AOBJS1)
 	$(AR) r $(TARGET) $(AOBJS2)
@@ -132,6 +133,7 @@ $(TARGET): $(OBJS)
 	$(AR) r $(TARGET) $(COBJS)
 
 $(Z2TARGET): $(Z2OBJS)
+	mkdir -p z280
 	rm -f $(Z2TARGET)
 	$(AR) cr $(Z2TARGET) $(Z2AOBJS1)
 	$(AR) r $(Z2TARGET) $(Z2AOBJS2)
@@ -168,9 +170,10 @@ $(COBJS): $*.c
 	$(CC) -2 $(CFLAGS) -c -o $@ $<
 
 install: $(TARGET) $(Z2TARGET)
-	mkdir -p $(LIBDIR)
-	cp $(TARGET) $(LIBDIR)/$(TARGET)
-	cp $(Z2TARGET) $(LIBDIR)/$(Z2TARGET)
+	mkdir -p $(LIBDIR)/z80 $(LIBDIR)/z280
+	cp $(TARGET) $(LIBDIR)/z80/libc.a
+	cp $(Z2TARGET) $(LIBDIR)/z280/libc.a
+	rm -f $(LIBDIR)/libc.a $(LIBDIR)/libc2.a
 	mkdir -p $(MANDIR)
 	cp $(MAN) $(MANDIR)
 
@@ -195,8 +198,8 @@ clobber: clean
 # generation installed.
 #
 verify: $(TARGET) $(Z2TARGET)
-	cmp $(TARGET) $(LIBDIR)/$(TARGET)
-	cmp $(Z2TARGET) $(LIBDIR)/$(Z2TARGET)
+	cmp $(TARGET) $(LIBDIR)/z80/libc.a
+	cmp $(Z2TARGET) $(LIBDIR)/z280/libc.a
 	cmp strcat.3 $(MANDIR)/strcat.3
 	cmp strchr.3 $(MANDIR)/strchr.3
 	cmp strcmp.3 $(MANDIR)/strcmp.3

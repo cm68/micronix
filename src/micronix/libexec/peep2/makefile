@@ -27,7 +27,7 @@ CC	= ccc
 # GNUmakefile.inc, which explains why it is not optional on a machine
 # where the heap is whatever is left of 64k after the image.
 #
-CFLAGS	= -O
+CFLAGS	= -O -2
 LIBEXEC	= /libexec
 PROG	= peep2
 HDRS	= peep.h

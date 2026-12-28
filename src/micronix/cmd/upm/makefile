@@ -60,8 +60,8 @@ PROG	= upm
 # the upm halves so they win over libunix's RST-based ones
 #
 OBJS	= upmhead.o upmsys.o upm_res.o upm_res2.o upm_ccp.o
-LIBC	= /lib/libc.a
-LIBU	= /lib/libunix.a
+LIBC	= /lib/z80/libc.a
+LIBU	= /lib/z80/libunix.a
 
 all: $(PROG)
 

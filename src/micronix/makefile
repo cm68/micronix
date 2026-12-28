@@ -20,10 +20,10 @@
 #
 # THE ORDER IS THE BOOTSTRAP, and every rule here builds AND installs
 # for that reason.  A command's makefile says "ccc -o sh sh.o" and
-# names no library at all: the driver adds /lib/crt0.o, /lib/libc.a
-# and /lib/libunix.a from paths it works out from its own, so what cmd
-# links against is what lib has already put on the system, not
-# anything in this tree.  The same goes for the headers, which cpp
+# names no library at all: the driver adds /lib/z80/crt0.o, libc.a and
+# libunix.a (or /lib/z280/... under -2) from paths it works out from its
+# own, so what cmd links against is what lib has already put on the
+# system, not anything in this tree.  The same goes for the headers, which cpp
 # reads out of /usr/include.
 #
 #	include		the headers, before anything compiles

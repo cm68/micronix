@@ -18,17 +18,17 @@
 CC	= ccc
 #
 # The compiler's own runtime, fmtlong and fmtstr.  ccc adds crt0.o,
-# libc.a and libunix.a out of /lib by itself and knows nothing about this
-# one, so it has to be named - the GNUmakefile beside this does the
-# same.  Without it the link ends at _fmtlong and _fmtstr.
+# libc.a and libunix.a out of /lib/z80 or /lib/z280 by itself and knows
+# nothing about this one, so it has to be named - the GNUmakefile beside
+# this does the same.  Without it the link ends at _fmtlong and _fmtstr.
 #
-LIBS	= /lib/libccc.a
+LIBS	= /lib/z280/libccc.a
 #
 # -O is the peephole pass.  The cross build passes it too - see
 # GNUmakefile.inc, which explains why it is not optional on a machine
 # where the heap is whatever is left of 64k after the image.
 #
-CFLAGS	= -O
+CFLAGS	= -O -2
 LIBEXEC	= /libexec
 PROG	= c02
 OBJS	= decl.o declparse.o declare.o error.o eutil.o expr.o fold.o init.o \

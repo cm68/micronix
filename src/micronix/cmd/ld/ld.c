@@ -1100,7 +1100,14 @@ struct object *obj;
 {
     struct symbol *s;
 
-    s = newsym(name);
+    /*
+     * A local symbol is only reached through its object's symbol index
+     * during relocation.  Its name is never looked up or written, so
+     * do not pay for a name tail on every local the large rule tables
+     * produce; the linker runs in a 64K process.
+     */
+    s = (struct symbol *)permalloc(sizeof(struct symbol));
+    s->name[0] = '\0';
     s->value = value;
     s->seg = seg;
     s->type = type;

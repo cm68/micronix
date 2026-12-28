@@ -5,7 +5,7 @@
 #
 # The native build: this runs inside micronix, under the make in
 # cmd/make, and drives the makefile in each library's directory.
-# make install is what puts the three archives in /lib.
+# make install puts the Z80 and Z280 archives in /lib/z80 and /lib/z280.
 #
 # libunix is built first because it is the system call layer everything
 # else sits on, and it is in this file at all now - the old one built
@@ -55,5 +55,6 @@ clobber:
 verify:
 	cd libunix ; make verify
 	cd libc ; make verify
+	cd libfloat ; make verify
 	cd libutil ; make verify
 	cd libccc ; make verify

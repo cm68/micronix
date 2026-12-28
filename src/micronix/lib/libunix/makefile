@@ -29,8 +29,8 @@ CC	= ccc
 CFLAGS	= -O -x
 AR	= ar
 LIBDIR	= /lib
-TARGET	= libunix.a
-Z2TARGET = libunix2.a
+TARGET	= z80/libunix.a
+Z2TARGET = z280/libunix.a
 
 #
 # The man2 pages, listed outright: cmd/make has no $(wildcard), so a
@@ -106,17 +106,20 @@ Z2OBJS	= $(Z2AOBJS1) $(Z2AOBJS2) $(Z2COBJS)
 # that came out could not parse its own command line.  A file no rule
 # mentions cannot go stale loudly; it goes stale silently.
 #
-CRT0	= crt0.o
+CRT0	= z80/crt0.o
+Z2CRT0	= z280/crt0.o
 
-all: $(TARGET) $(Z2TARGET) $(CRT0) crt02.o
+all: $(TARGET) $(Z2TARGET) $(CRT0) $(Z2CRT0)
 
 $(TARGET): $(OBJS)
+	mkdir -p z80
 	rm -f $(TARGET)
 	$(AR) cr $(TARGET) $(AOBJS1)
 	$(AR) r $(TARGET) $(AOBJS2)
 	$(AR) r $(TARGET) $(COBJS)
 
 $(Z2TARGET): $(Z2OBJS)
+	mkdir -p z280
 	rm -f $(Z2TARGET)
 	$(AR) cr $(Z2TARGET) $(Z2AOBJS1)
 	$(AR) r $(Z2TARGET) $(Z2AOBJS2)
@@ -134,9 +137,11 @@ $(COBJS): $*.c
 	$(CC) $(CFLAGS) -c $*.c
 
 $(CRT0): crt0.s
-	$(CC) $(CFLAGS) -c crt0.s
+	mkdir -p z80
+	$(CC) $(CFLAGS) -c -o $@ crt0.s
 
-crt02.o: crt0.s
+$(Z2CRT0): crt0.s
+	mkdir -p z280
 	$(CC) -2 $(CFLAGS) -c -o $@ crt0.s
 
 #
@@ -157,12 +162,13 @@ crt02.o: crt0.s
 .c.2.o :
 	$(CC) -2 $(CFLAGS) -c -o $@ $<
 
-install: $(TARGET) $(Z2TARGET) $(CRT0) crt02.o
-	mkdir -p $(LIBDIR)
-	cp $(TARGET) $(LIBDIR)/$(TARGET)
-	cp $(Z2TARGET) $(LIBDIR)/$(Z2TARGET)
-	cp $(CRT0) $(LIBDIR)/$(CRT0)
-	cp crt02.o $(LIBDIR)/crt02.o
+install: $(TARGET) $(Z2TARGET) $(CRT0) $(Z2CRT0)
+	mkdir -p $(LIBDIR)/z80 $(LIBDIR)/z280
+	cp $(TARGET) $(LIBDIR)/z80/libunix.a
+	cp $(Z2TARGET) $(LIBDIR)/z280/libunix.a
+	cp $(CRT0) $(LIBDIR)/z80/crt0.o
+	cp $(Z2CRT0) $(LIBDIR)/z280/crt0.o
+	rm -f $(LIBDIR)/libunix.a $(LIBDIR)/libunix2.a $(LIBDIR)/crt0.o $(LIBDIR)/crt02.o
 	mkdir -p $(MANDIR)
 	cp $(MAN) $(MANDIR)
 
@@ -178,7 +184,7 @@ clean:
 	find . -name "*.o" -print -o -name "*.nam" -print -o -name "*.tok" -print -o -name "*.x" -print | xargs rm -f
 
 clobber: clean
-	rm -f $(TARGET) $(Z2TARGET) crt02.o
+	rm -f $(TARGET) $(Z2TARGET) $(CRT0) $(Z2CRT0)
 
 #
 # verify - the inverse of install: every installed artifact against
@@ -186,11 +192,11 @@ clobber: clean
 # second build to prove the rebuild matches what the first
 # generation installed.
 #
-verify: $(TARGET) $(Z2TARGET) $(CRT0) crt02.o
-	cmp $(TARGET) $(LIBDIR)/$(TARGET)
-	cmp $(Z2TARGET) $(LIBDIR)/$(Z2TARGET)
-	cmp $(CRT0) $(LIBDIR)/$(CRT0)
-	cmp crt02.o $(LIBDIR)/crt02.o
+verify: $(TARGET) $(Z2TARGET) $(CRT0) $(Z2CRT0)
+	cmp $(TARGET) $(LIBDIR)/z80/libunix.a
+	cmp $(Z2TARGET) $(LIBDIR)/z280/libunix.a
+	cmp $(CRT0) $(LIBDIR)/z80/crt0.o
+	cmp $(Z2CRT0) $(LIBDIR)/z280/crt0.o
 	cmp Intro.2 $(MANDIR)/Intro.2
 	cmp access.2 $(MANDIR)/access.2
 	cmp break.2 $(MANDIR)/break.2

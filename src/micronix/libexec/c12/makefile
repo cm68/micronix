@@ -18,17 +18,18 @@
 CC	= ccc
 #
 # The compiler's own runtime, fmtlong and fmtstr.  ccc adds crt0.o,
-# libc.a and libunix.a out of /lib by itself and knows nothing about this
-# one, so it has to be named - the GNUmakefile beside this does the
-# same.  Without it the link ends at _fmtlong and _fmtstr.
+# libc.a and libunix.a out of /lib/z80 or /lib/z280 by itself and knows
+# nothing about this one, so it has to be named - the GNUmakefile beside
+# this does the same.  Without it the link ends at _fmtlong and _fmtstr.
 #
-LIBS	= /lib/libccc.a
+LIBS	= /lib/z280/libccc.a
 #
 # -O is the peephole pass.  The cross build passes it too - see
 # GNUmakefile.inc, which explains why it is not optional on a machine
 # where the heap is whatever is left of 64k after the image.
 #
-CFLAGS	= -O
+CFLAGS	= -O -2
+GENCFLAGS = -O
 LIBEXEC	= /libexec
 PROG	= c12
 OBJS	= astio.o expr.o label.o lower.o match.o parseast.o pass2.o rewrite.o rules.o ruleidx.o
@@ -56,10 +57,10 @@ $(PROG): $(OBJS)
 # with RULEGEN for the generator alone.
 #
 rulesgen.o: rules.c rules.h pass2.h opcodes.h lexops.h
-	$(CC) $(CFLAGS) -DRULEGEN -c rules.c -o rulesgen.o
+	$(CC) $(GENCFLAGS) -DRULEGEN -c rules.c -o rulesgen.o
 
 mkruleidx: mkruleidx.c rulesgen.o
-	$(CC) $(CFLAGS) -DRULEGEN -o $@ mkruleidx.c rulesgen.o
+	$(CC) $(GENCFLAGS) -DRULEGEN -o $@ mkruleidx.c rulesgen.o
 
 #
 # Write beside the target and move it over only when the generator

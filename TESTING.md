@@ -296,8 +296,8 @@ matrix without a disk or a boot and is still a long simulated run.
 Direct usersim use (the same invocation `make selfcompile` uses):
 
 ```
-src/usersim/sim -d filesystem -r /bin/sh -c 'cd /usr/src ; make verify'
-src/usersim/sim -S -d filesystem -r /bin/sh -c 'make verify'   # + accounting
+src/usersim/sim280 -d filesystem -r /bin/sh -c 'cd /usr/src ; make verify'
+src/usersim/sim280 -S -d filesystem -r /bin/sh -c 'make verify'   # + accounting
 ```
 
 `-d` is the root directory, `-r` runs as root, `-S` reports cycles, disk

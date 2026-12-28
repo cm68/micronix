@@ -321,7 +321,7 @@ net.o: net.c
 # the two builds link the same way and an image that differs is a
 # difference in the code.
 #
-# -L/lib because ld has no default library path: only a -L adds one
+# -L/lib/z80 because ld has no default library path: only a -L adds one
 # (findlib in ld.c searches nothing else), so -lccc alone is "ld: library
 # not found: ccc" and no link.  The driver is what usually supplies it -
 # ccc builds a -L out of its own argv[0] and hands it over (ccc.c) - and
@@ -352,7 +352,7 @@ ovlslot.o: ovlslot.s
 # and not unix because unix is the *bootable* image: the module pages are
 # appended and the root driver stamped in below.
 unix.link: $(OBJS)
-	$(LD) -Ttext=0x1000 -Shigh -L/lib -lccc -lc \
+	$(LD) -Ttext=0x1000 -Shigh -L/lib/z80 -lccc -lc \
 		-o unix.link low.o highmem.o ovlslot.o win.o upage.o
 
 #

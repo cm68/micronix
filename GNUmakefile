@@ -169,11 +169,11 @@ rulepintest: toolchain src/usersim/sim
 SELFCOMPILE = cd /usr/src ; make ; make install ; make clobber ; make ; make verify
 
 .PHONY: selfcompile
-selfcompile: filesystem src/usersim/sim
+selfcompile: filesystem src/usersim/sim280
 	$(MAKE) -C src/micronix bootstrap
 	$(MAKE) -C src/micronix update ROOT=$(abspath filesystem)
 	@start=$$(date +%s); \
-	src/usersim/sim -d filesystem -r /bin/sh -c '$(SELFCOMPILE)'; \
+	src/usersim/sim280 -d filesystem -r /bin/sh -c '$(SELFCOMPILE)'; \
 	rc=$$?; \
 	echo "=== selfcompile: $$(( $$(date +%s) - start ))s, exit $$rc"; \
 	exit $$rc

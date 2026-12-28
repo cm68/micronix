@@ -13,8 +13,8 @@ CC	= ccc
 CFLAGS	= -O
 AR	= ar
 LIBDIR	= /lib
-TARGET	= libfloat.a
-Z2TARGET = libfloat2.a
+TARGET	= z80/libfloat.a
+Z2TARGET = z280/libfloat.a
 
 LOCAL	= fcmp.o fnum.o atof.o vprintf.o
 FLOATIO	= printf.o fprintf.o sprintf.o scanf.o fscanf.o sscanf.o \
@@ -29,10 +29,12 @@ Z2OBJS	= $(Z2LOCAL) fwrap.2.o $(Z2FLOATIO) float.2.o flmul2.2.o
 all: $(TARGET) $(Z2TARGET)
 
 $(TARGET): $(OBJS)
+	mkdir -p z80
 	rm -f $(TARGET)
 	$(AR) cr $(TARGET) $(OBJS)
 
 $(Z2TARGET): $(Z2OBJS)
+	mkdir -p z280
 	rm -f $(Z2TARGET)
 	$(AR) cr $(Z2TARGET) $(Z2OBJS)
 
@@ -87,13 +89,49 @@ flmul.o: ../libc/flmul.s
 flmul2.2.o: ../libc/flmul2.s
 	$(CC) -2 $(CFLAGS) -c -o $@ ../libc/flmul2.s
 
+printf.2.o: ../libunix/printf.c
+	$(CC) -2 $(CFLAGS) -c -o $@ ../libunix/printf.c
+
+fprintf.2.o: ../libunix/fprintf.c
+	$(CC) -2 $(CFLAGS) -c -o $@ ../libunix/fprintf.c
+
+sprintf.2.o: ../libc/sprintf.c
+	$(CC) -2 $(CFLAGS) -c -o $@ ../libc/sprintf.c
+
+scanf.2.o: ../libunix/scanf.c
+	$(CC) -2 $(CFLAGS) -c -o $@ ../libunix/scanf.c
+
+fscanf.2.o: ../libunix/fscanf.c
+	$(CC) -2 $(CFLAGS) -c -o $@ ../libunix/fscanf.c
+
+sscanf.2.o: ../libc/sscanf.c
+	$(CC) -2 $(CFLAGS) -c -o $@ ../libc/sscanf.c
+
+doprnt.2.o: ../libc/doprnt.c
+	$(CC) -2 $(CFLAGS) -c -o $@ ../libc/doprnt.c
+
+doscan.2.o: ../libc/doscan.c
+	$(CC) -2 $(CFLAGS) -c -o $@ ../libc/doscan.c
+
+float.2.o: ../libc/float.s
+	$(CC) -2 $(CFLAGS) -c -o $@ ../libc/float.s
+
 install: $(TARGET) $(Z2TARGET)
-	mkdir -p $(LIBDIR)
-	cp $(TARGET) $(LIBDIR)/$(TARGET)
-	cp $(Z2TARGET) $(LIBDIR)/$(Z2TARGET)
+	mkdir -p $(LIBDIR)/z80 $(LIBDIR)/z280
+	cp $(TARGET) $(LIBDIR)/z80/libfloat.a
+	cp $(Z2TARGET) $(LIBDIR)/z280/libfloat.a
+	rm -f $(LIBDIR)/libfloat.a $(LIBDIR)/libfloat2.a
 
 clean:
 	rm -f $(OBJS) $(Z2OBJS)
 
 clobber: clean
 	rm -f $(TARGET) $(Z2TARGET)
+
+#
+# verify - the inverse of install: every installed artifact against
+# the one this build just produced.
+#
+verify: $(TARGET) $(Z2TARGET)
+	cmp $(TARGET) $(LIBDIR)/z80/libfloat.a
+	cmp $(Z2TARGET) $(LIBDIR)/z280/libfloat.a
