@@ -127,7 +127,7 @@ INC	?= -i$(DEPTH)/lib/include -I$(DEPTH)/include
 # pass adds nothing, so naming them here is enough and the order does
 # not matter.
 #
-TREELIBS ?= $(DEPTH)/lib/libc/libc.a $(DEPTH)/lib/libunix/libunix.a
+TREELIBS ?= $(DEPTH)/lib/libc/z80/libc.a $(DEPTH)/lib/libunix/z80/libunix.a
 
 #
 # The tree's own filesystem, not a path from somebody's home directory.
@@ -400,6 +400,7 @@ ifndef OWN_TARGET
 ifneq ($(strip $(TARGET)),)
 ifeq ($(suffix $(TARGET)),.a)
 $(TARGET): $(OBJS)
+	mkdir -p $(dir $(TARGET))
 	rm -f $(TARGET)
 	$(LIB) cr $(TARGET) $(OBJS)
 else
@@ -478,7 +479,7 @@ else
 ifeq ($(suffix $(TARGET)),.a)
 install: $(TARGET)
 	$(RECURSE)
-	mkdir -p $(LIBINSTDIR)
+	mkdir -p $(dir $(LIBINSTDIR)/$(TARGET))
 	rm -f $(LIBINSTDIR)/$(TARGET)
 	cp $(TARGET) $(LIBINSTDIR)/$(TARGET)
 	$(INSTALLMORE)

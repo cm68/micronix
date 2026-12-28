@@ -32,7 +32,7 @@
 DEPTH	= ../..
 DIR	= libc
 CLASS	= lib
-TARGET	= libc.a
+TARGET	= z80/libc.a
 
 # Section 3: the library subroutines.  A man page ships beside the
 # source it documents (see GNUmakefile.inc), and these are the .3
@@ -70,7 +70,7 @@ NOTBUILT_S = \
 
 # float.s is not an object here, but libfloat assembles it.  It has to
 # travel with the sources even though this archive does not contain it.
-EXTRA = float.s csv2.s
+EXTRA = float.s flmul.s flmul2.s csv2.s imul2.s idiv2.s qmul2.s qdiv2.s
 
 # Decided: ccc's longjmp.s owns _setjmp and _longjmp both, and the
 # setjmp.s that also defined them is gone.  It was never built, so
@@ -104,14 +104,21 @@ ASSRCS	= abs.s allsh.s alrsh.s asallsh.s asalrsh.s asar.s strdup.s \
 OBJS	= $(ASSRCS:.s=.o) $(CSRCS:.c=.o)
 
 #
-# Z280 variant: the same sources compiled and assembled with -2, and
-# csv2.s in place of the Z80 frame helpers.
+# Z280 variant: the same sources compiled and assembled with -2,
+# csv2.s in place of the Z80 frame helpers, and the Z280 multiply and
+# divide helpers in place of the Z80 shift-and-add / shift-and-subtract
+# arithmetic.
 #
-Z2ASSRCS = $(patsubst csv.s,csv2.s,$(ASSRCS))
+Z2ASSRCS = $(patsubst csv.s,csv2.s,\
+	   $(patsubst imul.s,imul2.s,\
+	   $(patsubst idiv.s,idiv2.s,\
+	   $(patsubst qmul.s,qmul2.s,\
+	   $(patsubst qdiv.s,qdiv2.s,$(ASSRCS))))))
 Z2OBJS	= $(Z2ASSRCS:.s=.2.o) $(CSRCS:.c=.2.o)
-TARGETS	= libc2.a
+Z2TARGET = z280/libc.a
+TARGETS	= $(Z2TARGET)
 CLEANMORE = $(Z2OBJS)
-INSTALLMORE = mkdir -p $(LIBINSTDIR); rm -f $(LIBINSTDIR)/libc2.a; cp libc2.a $(LIBINSTDIR)/libc2.a
+INSTALLMORE = mkdir -p $(LIBINSTDIR)/z280; rm -f $(LIBINSTDIR)/z280/libc.a; cp $(Z2TARGET) $(LIBINSTDIR)/z280/libc.a
 
 include $(DEPTH)/GNUmakefile.inc
 
@@ -125,6 +132,7 @@ $(Z2OBJS): $(HSRCS) $(SYSHDRS)
 
 install: $(TARGETS)
 
-libc2.a: $(Z2OBJS)
+$(Z2TARGET): $(Z2OBJS)
+	mkdir -p $(dir $@)
 	rm -f $@
 	$(LIB) cr $@ $(Z2OBJS)

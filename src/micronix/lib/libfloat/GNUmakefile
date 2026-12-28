@@ -15,6 +15,8 @@
 #
 # float.s lives with libc because it is the representation's own
 # history.  Building it here rather than copying it keeps one source.
+# flmul.s is the Z80 multiply, flmul2.s the Z280 MULTUW version; they
+# are split out so the Z280 build replaces only the multiply core.
 #
 # vim: tabstop=4 shiftwidth=4 noexpandtab:
 #
@@ -22,7 +24,7 @@
 DEPTH	= ../..
 DIR	= libfloat
 CLASS	= lib
-TARGET	= libfloat.a
+TARGET	= z80/libfloat.a
 
 CSRCS	= fcmp.c fnum.c atof.c vprintf.c
 ASSRCS	= fwrap.s
@@ -32,19 +34,19 @@ ASSRCS	= fwrap.s
 # names, which are what ar packs.
 OBJS	= fcmp.o fnum.o atof.o fwrap.o vprintf.o \
 	  printf.o fprintf.o sprintf.o scanf.o fscanf.o sscanf.o \
-	  doprnt.o doscan.o float.o
+	  doprnt.o doscan.o float.o flmul.o
 
 #
-# Z280 variant: compiled and assembled with -2, so the driver can map
-# -lfloat to libfloat2.a there, matching libc2.a and libunix2.a.
+# Z280 variant: compiled and assembled with -2 into z280/, beside the
+# Z80 archive in z80/, so the library path chooses the machine.
 #
-Z2TARGET = libfloat2.a
+Z2TARGET = z280/libfloat.a
 Z2OBJS	= fcmp.2.o fnum.2.o atof.2.o fwrap.2.o vprintf.2.o \
 	  printf.2.o fprintf.2.o sprintf.2.o scanf.2.o fscanf.2.o sscanf.2.o \
-	  doprnt.2.o doscan.2.o float.2.o
+	  doprnt.2.o doscan.2.o float.2.o flmul2.2.o
 TARGETS	= $(Z2TARGET)
 CLEANMORE = $(Z2OBJS)
-INSTALLMORE = mkdir -p $(LIBINSTDIR); rm -f $(LIBINSTDIR)/$(Z2TARGET); cp $(Z2TARGET) $(LIBINSTDIR)/$(Z2TARGET)
+INSTALLMORE = mkdir -p $(LIBINSTDIR)/z280; rm -f $(LIBINSTDIR)/z280/libfloat.a; cp $(Z2TARGET) $(LIBINSTDIR)/z280/libfloat.a
 
 include $(DEPTH)/GNUmakefile.inc
 
@@ -73,6 +75,9 @@ doscan.o: ../libc/doscan.c
 	$(CCC) $(CCFLAGS) $(INC) -c $< -o $@
 
 float.o: ../libc/float.s
+	$(CCC) $(CCFLAGS) -c $< -o $@
+
+flmul.o: ../libc/flmul.s
 	$(CCC) $(CCFLAGS) -c $< -o $@
 
 
@@ -109,6 +114,10 @@ doscan.2.o: ../libc/doscan.c
 float.2.o: ../libc/float.s
 	$(CCC) -2 $(CCFLAGS) -c $< -o $@
 
-libfloat2.a: $(Z2OBJS)
+flmul2.2.o: ../libc/flmul2.s
+	$(CCC) -2 $(CCFLAGS) -c $< -o $@
+
+$(Z2TARGET): $(Z2OBJS)
+	mkdir -p $(dir $@)
 	rm -f $@
 	$(LIB) cr $@ $(Z2OBJS)

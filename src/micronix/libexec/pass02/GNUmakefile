@@ -36,8 +36,8 @@ INSTNAME = pass02
 # -2 and link the Z280 support archive.
 #
 CCFLAGS = -m micronix -O -2
-TREELIBS = $(DEPTH)/lib/libc/libc2.a $(DEPTH)/lib/libunix/libunix2.a
-LIBS	= $(DEPTH)/lib/libccc/libccc2.a
+TREELIBS = $(DEPTH)/lib/libc/z280/libc.a $(DEPTH)/lib/libunix/z280/libunix.a
+LIBS	= $(DEPTH)/lib/libccc/z280/libccc.a
 
 #
 # Spelled out, because the wildcard is wrong here in three ways: it

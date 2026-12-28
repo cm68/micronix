@@ -73,6 +73,7 @@ int n_shiftrun = 0;
 int n_deadld = 0;
 int n_byteshift = 0;
 int n_bytemul = 0;
+int n_bytediv = 0;
 int n_noframe = 0;
 long saved = 0;
 
@@ -2304,6 +2305,120 @@ r_bytemul(void)
 	return 1;
 }
 
+/*
+ * A byte divided or reduced by a byte constant, promoted to a short.
+ * C widens the dividend before calling the 16-bit helper:
+ *
+ *	ld a,dv / ld l,a / ld h,0 / ld de,10 / call adiv
+ *
+ * The Z280 DIVU (and DIV for a sign-extended byte) is a 16/8 divide
+ * with the quotient in A and the remainder in L.  The dividend's
+ * zero-extension leaves H at zero and DIVU leaves it alone, so for an
+ * unsigned byte neither the quotient (ld l,a) nor the remainder needs
+ * extending.  For a signed byte, DIV leaves the remainder's low byte
+ * in L, and A/L are sign-extended to the short the helper would have
+ * returned.
+ *
+ * Only a constant divisor is transformed.  The division trap cannot
+ * be disabled: DIV traps on a zero divisor and on a quotient outside
+ * the 8-bit range.  The constant check makes both impossible, since
+ * the dividend is a byte and the constant is nonzero and fits the
+ * instruction's source.  A variable divisor, including a signed byte
+ * that could be -1, stays with the helper.
+ */
+static int
+byte_div_ext(int i, int *uns)
+{
+	if (!is(i, "ld l,a"))
+		return -1;
+	if (is(i + 1, "ld h,0")) {
+		*uns = 1;
+		return i + 2;
+	}
+	if (is(i + 1, "rla") && is(i + 2, "sbc a,a") &&
+	    is(i + 3, "ld h,a")) {
+		*uns = 0;
+		return i + 4;
+	}
+	return -1;
+}
+
+static int
+byte_div_op(char *helper, int *mod)
+{
+	if (strcmp(helper, "adiv") == 0 || strcmp(helper, "ldiv") == 0) {
+		*mod = 0;
+		return 1;
+	}
+	if (strcmp(helper, "amod") == 0 || strcmp(helper, "lmod") == 0) {
+		*mod = 1;
+		return 1;
+	}
+	return 0;
+}
+
+int
+r_bytediv(void)
+{
+	char buf[KLEN + 16];
+	char constbuf[KLEN];
+	char dvsrc[KLEN];
+	char *constop;
+	int du, i, calli, mod, cval;
+
+	if (!starts(0, "ld a,"))
+		return 0;
+	i = byte_div_ext(1, &du);
+	if (i < 0 || !starts(i, "ld de,"))
+		return 0;
+	if (!vnumber(win[i].key + 6, &cval))
+		return 0;
+	calli = i + 1;
+	if (!starts(calli, "call "))
+		return 0;
+	if (!byte_div_op(win[calli].key + 5, &mod))
+		return 0;
+	constop = win[i].key + 6;
+	strncpy(constbuf, constop, KLEN - 1);
+	constbuf[KLEN - 1] = 0;
+	if (du) {
+		if (cval < 1 || cval > 255)
+			return 0;
+		fmtstr(buf, "\tld e,%s\n", constbuf);
+		delline(i, 1);
+		insline(i, buf);
+		delline(calli, 1);
+		insline(calli, "\tdivu hl,e\n");
+		if (!mod)
+			insline(calli + 1, "\tld l,a\n");
+		n_bytediv++;
+		if (mod)
+			saved += 1;
+		return 1;
+	}
+	if (cval < -128 || cval > 127 || cval == 0 || cval == -1)
+		return 0;
+	strncpy(dvsrc, win[0].key + 5, KLEN - 1);
+	dvsrc[KLEN - 1] = 0;
+	delline(0, calli + 1);
+	fmtstr(buf, "\tld a,%s\n", dvsrc);
+	insline(0, buf);
+	insline(1, "\texts a\n");
+	fmtstr(buf, "\tld e,%s\n", constbuf);
+	insline(2, buf);
+	insline(3, "\tdiv hl,e\n");
+	if (!mod) {
+		insline(4, "\texts a\n");
+		saved -= 1;
+	} else {
+		insline(4, "\tld a,l\n");
+		insline(5, "\texts a\n");
+		saved -= 2;
+	}
+	n_bytediv++;
+	return 1;
+}
+
 int
 applyrules(void)
 {
@@ -2381,6 +2496,8 @@ applyrules(void)
 		if (k[3] == 'd' && r_m1cmp())	/* ld de,-1 */
 			return 1;
 		if (k[3] == 'a') {
+			if (r_bytediv())		/* widened byte divide -> div/divu */
+				return 1;
 			if (r_bytemul())		/* widened byte multiply -> mult/multu */
 				return 1;
 			if (r_bounce())		/* ld a,x then ld r,a */
@@ -2451,8 +2568,8 @@ report(void)
 		n_masknoop, n_ldhla, n_idxbase, n_exadd, n_ldamove,
 		n_ldaload);
 	errout(buf);
-	p = fmtstr(buf, "peep: hlidx %d  exts %d  deadld %d  byteshift %d  bytemul %d\n",
-		n_hlidx, n_exts, n_deadld, n_byteshift, n_bytemul);
+	p = fmtstr(buf, "peep: hlidx %d  exts %d  deadld %d  byteshift %d  bytemul %d  bytediv %d\n",
+		n_hlidx, n_exts, n_deadld, n_byteshift, n_bytemul, n_bytediv);
 	errout(buf);
 }
 

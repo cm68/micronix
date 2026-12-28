@@ -137,7 +137,8 @@ and its body can use the helpers.
 
 The helpers are ordinary long functions; the compiler emits calls and
 links nothing itself.  `<float.h>` declares them.  The tree now builds
-`lib/libfloat/libfloat.a` from `lib/libc/float.s` plus the long-ABI
+`lib/libfloat/z80/libfloat.a` (and the Z280 build in
+`lib/libfloat/z280/libfloat.a`) from `lib/libc/float.s` plus the long-ABI
 wrappers, so a program links them by naming the library:
 
 ```

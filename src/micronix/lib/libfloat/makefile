@@ -19,12 +19,12 @@ Z2TARGET = libfloat2.a
 LOCAL	= fcmp.o fnum.o atof.o vprintf.o
 FLOATIO	= printf.o fprintf.o sprintf.o scanf.o fscanf.o sscanf.o \
 	  doprnt.o doscan.o
-OBJS	= $(LOCAL) fwrap.o $(FLOATIO) float.o
+OBJS	= $(LOCAL) fwrap.o $(FLOATIO) float.o flmul.o
 
 Z2LOCAL	= fcmp.2.o fnum.2.o atof.2.o vprintf.2.o
 Z2FLOATIO = printf.2.o fprintf.2.o sprintf.2.o scanf.2.o fscanf.2.o sscanf.2.o \
 	  doprnt.2.o doscan.2.o
-Z2OBJS	= $(Z2LOCAL) fwrap.2.o $(Z2FLOATIO) float.2.o
+Z2OBJS	= $(Z2LOCAL) fwrap.2.o $(Z2FLOATIO) float.2.o flmul2.2.o
 
 all: $(TARGET) $(Z2TARGET)
 
@@ -80,6 +80,12 @@ doscan.o: ../libc/doscan.c
 
 float.o: ../libc/float.s
 	$(CC) $(CFLAGS) -c ../libc/float.s
+
+flmul.o: ../libc/flmul.s
+	$(CC) $(CFLAGS) -c ../libc/flmul.s
+
+flmul2.2.o: ../libc/flmul2.s
+	$(CC) -2 $(CFLAGS) -c -o $@ ../libc/flmul2.s
 
 install: $(TARGET) $(Z2TARGET)
 	mkdir -p $(LIBDIR)

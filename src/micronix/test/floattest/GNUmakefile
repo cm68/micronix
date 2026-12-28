@@ -14,7 +14,7 @@ CLASS	= test
 
 CSRCS	= floattest.c
 EXTRA	= badmix.c
-LIBS	= $(DEPTH)/lib/libfloat/libfloat.a
+LIBS	= $(DEPTH)/lib/libfloat/z80/libfloat.a
 
 include $(DEPTH)/GNUmakefile.inc
 

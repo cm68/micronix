@@ -31,7 +31,7 @@ INSTNAME = pass0
 # them and none of them contains them, which is what left this
 # undefined at _fmtlong and _fmtstr before lib/libccc existed.
 #
-LIBS	= $(DEPTH)/lib/libccc/libccc.a
+LIBS	= $(DEPTH)/lib/libccc/z80/libccc.a
 
 #
 # Spelled out, because the wildcard is wrong here in three ways: it

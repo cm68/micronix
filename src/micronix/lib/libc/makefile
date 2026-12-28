@@ -92,12 +92,13 @@ COBJS	= rand.o srand1.o mkstemp.o mktemp.o permaloc.o \
 OBJS	= $(AOBJS) $(COBJS)
 
 # The Z280 variant has the same objects compiled with -2, except that
-# csv2.s replaces csv.s.
+# csv2.s replaces csv.s and imul2.s/idiv2.s/qmul2.s/qdiv2.s replace
+# the multiply/divide helpers with Z280 MULTW/DIVW forms.
 Z2AOBJS1 = abs.2.o allsh.2.o alrsh.2.o asallsh.2.o asalrsh.2.o asar.2.o \
 	strdup.2.o asdiv.2.o asladd.2.o asland.2.o asll.2.o \
 	asllrsh.2.o aslmul.2.o aslor.2.o aslr.2.o aslsub.2.o aslxor.2.o \
 	asmod.2.o asmul.2.o atoi.2.o bitfield.2.o blkclr.2.o bmove.2.o \
-	csv2.2.o brelop.2.o wrelop.2.o getsp.2.o idiv.2.o imul.2.o
+	csv2.2.o brelop.2.o wrelop.2.o getsp.2.o idiv2.2.o imul2.2.o
 
 Z2AOBJS2 = index.2.o inout.2.o iregset.2.o isalpha.2.o isdigit.2.o islower.2.o \
 	isspace.2.o isupper.2.o ladd.2.o land.2.o lcom.2.o ldiv.2.o \
@@ -106,7 +107,7 @@ Z2AOBJS2 = index.2.o inout.2.o iregset.2.o isalpha.2.o isdigit.2.o islower.2.o \
 	qadd.2.o qsub.2.o qand.2.o qor.2.o qxor.2.o qcom.2.o
 
 Z2AOBJS3 = qcmp.2.o qshl.2.o qsar.2.o qshr.2.o qinc.2.o qldst.2.o \
-	qmul.2.o qdiv.2.o op16.2.o tramp.2.o rcsv.2.o rindex.2.o \
+	qmul2.2.o qdiv2.2.o op16.2.o tramp.2.o rcsv.2.o rindex.2.o \
 	shar.2.o shl16.2.o shll.2.o shlr.2.o strcat.2.o \
 	strchr.2.o strcmp.2.o strcpy.2.o swdisp.2.o swdispw.2.o oarg.2.o \
 	strlen.2.o strncat.2.o strncmp.2.o strncpy.2.o strrchr.2.o tolower.2.o \

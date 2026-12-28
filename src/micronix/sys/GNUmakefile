@@ -501,7 +501,7 @@ ovlslot.o: ovlslot.s
 # against - is this file with the module pages on the end and a driver
 # stamped into the slot.
 unix.link: $(OBJS)
-	$(MXLD) -Ttext=0x1000 -Shigh -L$(HOSTROOT)/ccc/lib -lccc -lc -o unix.link low.o highmem.o $(OVLSLOT) win.o upage.o
+	$(MXLD) -Ttext=0x1000 -Shigh -L$(HOSTROOT)/ccc/lib/z80 -lccc -lc -o unix.link low.o highmem.o $(OVLSLOT) win.o upage.o
 
 #
 # Driver modules, and the bootable image they go into.

@@ -257,10 +257,10 @@ $(MXTAR): $(MXTARSRC)
 # Then the runtime beside it, because the driver adds crt0.o and
 # libc.a from its own lib directory whatever else is on the link line,
 # and works that directory out from argv[0] - $(BIN)/mxccc reads
-# $(HOSTROOT)/ccc/lib and $(HOSTROOT)/ccc/include.  The archives have to
-# exist before anything links, which is why this is a target you ask
-# for and not part of all: the libraries are built by the compiler it
-# installs.
+# $(HOSTROOT)/ccc/lib/z80 or /z280 and $(HOSTROOT)/ccc/include.  The
+# archives have to exist before anything links, which is why this is a
+# target you ask for and not part of all: the libraries are built by
+# the compiler it installs.
 #
 #	make hostcc		build the compiler
 #	make			build the tree with it, once lib is made
@@ -275,12 +275,19 @@ hostcc: $(ARMX)
 	@echo "host compiler in $(BIN)/mxccc"
 
 hostrt:
-	@mkdir -p $(HOSTROOT)/ccc/lib $(HOSTROOT)/ccc/include/sys $(HOSTROOT)/ccc/include/cpm
-	cp lib/libc/libc.a lib/libc/libc2.a \
-	   lib/libunix/libunix.a lib/libunix/libunix2.a \
-	   lib/libunix/crt0.o lib/libunix/crt02.o \
-	   lib/libccc/libccc.a lib/libccc/libccc2.a \
-	   lib/libfloat/libfloat.a lib/libfloat/libfloat2.a $(HOSTROOT)/ccc/lib
+	@mkdir -p $(HOSTROOT)/ccc/lib/z80 $(HOSTROOT)/ccc/lib/z280 \
+	          $(HOSTROOT)/ccc/include/sys $(HOSTROOT)/ccc/include/cpm
+	cp lib/libc/z80/libc.a lib/libunix/z80/libunix.a \
+	   lib/libunix/z80/crt0.o lib/libccc/z80/libccc.a \
+	   lib/libfloat/z80/libfloat.a $(HOSTROOT)/ccc/lib/z80
+	cp lib/libc/z280/libc.a lib/libunix/z280/libunix.a \
+	   lib/libunix/z280/crt0.o lib/libccc/z280/libccc.a \
+	   lib/libfloat/z280/libfloat.a $(HOSTROOT)/ccc/lib/z280
+	rm -f $(HOSTROOT)/ccc/lib/libc.a $(HOSTROOT)/ccc/lib/libc2.a \
+	      $(HOSTROOT)/ccc/lib/libunix.a $(HOSTROOT)/ccc/lib/libunix2.a \
+	      $(HOSTROOT)/ccc/lib/crt0.o $(HOSTROOT)/ccc/lib/crt02.o \
+	      $(HOSTROOT)/ccc/lib/libccc.a $(HOSTROOT)/ccc/lib/libccc2.a \
+	      $(HOSTROOT)/ccc/lib/libfloat.a $(HOSTROOT)/ccc/lib/libfloat2.a
 	#
 	# The CP/M runtime is the pass-only one: a target directory keeps
 	# its own libc.a and its own crtcpm.o, and -m cpm reads them from
@@ -288,7 +295,7 @@ hostrt:
 	# cpm in the tree except formatmw, with its own -i.
 	#
 	@mkdir -p $(HOSTROOT)/ccc/lib/cpm
-	cp lib/libc/libc.a lib/libcpm/libcpm.a lib/libcpm/libcpmp.a \
+	cp lib/libc/z80/libc.a lib/libcpm/libcpm.a lib/libcpm/libcpmp.a \
 	   lib/libcpm/crtcpm.o $(HOSTROOT)/ccc/lib/cpm
 	#
 	# No micronix headers go here any more, and that is the change.
@@ -347,12 +354,12 @@ CPMPASSES = pass0 c0 c1
 cpmdist: toolchain
 	rm -rf $(CPMDIST)
 	mkdir -p $(CPMDIST) $(CPMBUILD)
-	cp lib/libc/libc.a $(CPMDIST)/libc.a
+	cp lib/libc/z80/libc.a $(CPMDIST)/libc.a
 	cp lib/libcpm/libcpm.a $(CPMDIST)/libcpm.a
 	cp lib/libcpm/libcpmp.a $(CPMDIST)/libcpmp.a
 	cp lib/libcpm/crtcpm.o $(CPMDIST)/crtcpm.o
-	cp lib/libccc/libccc.a $(CPMDIST)/libccc.a
-	cp lib/libfloat/libfloat.a $(CPMDIST)/libfloat.a
+	cp lib/libccc/z80/libccc.a $(CPMDIST)/libccc.a
+	cp lib/libfloat/z80/libfloat.a $(CPMDIST)/libfloat.a
 	cp lib/libutil/libutil.a $(CPMDIST)/libutil.a
 	for f in lib/include/*.h cpm/include/*.h; do \
 		b=$$(basename $$f); \
@@ -361,7 +368,7 @@ cpmdist: toolchain
 	for d in $(CPMPASSES); do \
 		cp -a libexec/$$d $(CPMBUILD)/$$d; \
 		$(MAKE) -C $(CPMBUILD)/$$d DEPTH=$(CURDIR) clean >/dev/null 2>&1 || true; \
-		libs='$(CURDIR)/lib/libccc/libccc.a'; \
+		libs='$(CURDIR)/lib/libccc/z80/libccc.a'; \
 		case $$d in c0|c1) libs="$$libs $(CURDIR)/lib/libcpm/libcpmp.a";; esac; \
 		$(MAKE) -C $(CPMBUILD)/$$d DEPTH=$(CURDIR) \
 			CCFLAGS='-m cpm -O' TREELIBS= LIBS="$$libs" \
@@ -408,14 +415,20 @@ cpmdist: toolchain
 # can write there.
 #
 sysrt:
-	mkdir -p $(DESTDIR)$(PREFIX)/ccc/lib \
+	mkdir -p $(DESTDIR)$(PREFIX)/ccc/lib/z80 $(DESTDIR)$(PREFIX)/ccc/lib/z280 \
 		  $(DESTDIR)$(PREFIX)/ccc/include/sys \
 		  $(DESTDIR)$(PREFIX)/ccc/include/cpm
-	cp lib/libc/libc.a lib/libc/libc2.a \
-	   lib/libunix/libunix.a lib/libunix/libunix2.a \
-	   lib/libunix/crt0.o lib/libunix/crt02.o \
-	   lib/libccc/libccc.a lib/libccc/libccc2.a \
-	   lib/libfloat/libfloat.a lib/libfloat/libfloat2.a $(DESTDIR)$(PREFIX)/ccc/lib
+	cp lib/libc/z80/libc.a lib/libunix/z80/libunix.a \
+	   lib/libunix/z80/crt0.o lib/libccc/z80/libccc.a \
+	   lib/libfloat/z80/libfloat.a $(DESTDIR)$(PREFIX)/ccc/lib/z80
+	cp lib/libc/z280/libc.a lib/libunix/z280/libunix.a \
+	   lib/libunix/z280/crt0.o lib/libccc/z280/libccc.a \
+	   lib/libfloat/z280/libfloat.a $(DESTDIR)$(PREFIX)/ccc/lib/z280
+	rm -f $(DESTDIR)$(PREFIX)/ccc/lib/libc.a $(DESTDIR)$(PREFIX)/ccc/lib/libc2.a \
+	      $(DESTDIR)$(PREFIX)/ccc/lib/libunix.a $(DESTDIR)$(PREFIX)/ccc/lib/libunix2.a \
+	      $(DESTDIR)$(PREFIX)/ccc/lib/crt0.o $(DESTDIR)$(PREFIX)/ccc/lib/crt02.o \
+	      $(DESTDIR)$(PREFIX)/ccc/lib/libccc.a $(DESTDIR)$(PREFIX)/ccc/lib/libccc2.a \
+	      $(DESTDIR)$(PREFIX)/ccc/lib/libfloat.a $(DESTDIR)$(PREFIX)/ccc/lib/libfloat2.a
 	cp include/*.h $(DESTDIR)$(PREFIX)/ccc/include
 	cp include/sys/*.h $(DESTDIR)$(PREFIX)/ccc/include/sys
 	cp lib/include/*.h $(DESTDIR)$(PREFIX)/ccc/include

@@ -52,7 +52,7 @@ codegen or ABI change in ccc, every object in the tree is stale while
 looking current.  Remove the objects and the archives by hand:
 
 ```sh
-rm -f src/micronix/lib/libc/*.o src/micronix/lib/libc/libc.a
+rm -f src/micronix/lib/libc/*.o src/micronix/lib/libc/z80/libc.a src/micronix/lib/libc/z280/libc.a
 rm -f src/micronix/lib/libu/*.o src/micronix/lib/libu/libu.a
 ```
 

@@ -179,7 +179,8 @@ char *progname;
  * that predates it.  open() and exec() do not care.
  */
 #define LIBDIRMAX 512
-char libdir[LIBDIRMAX];
+char libroot[LIBDIRMAX];
+char libdir[LIBDIRMAX + 8];
 char libexecdir[LIBDIRMAX];
 char bindir[LIBDIRMAX];
 
@@ -214,14 +215,16 @@ char bindir[LIBDIRMAX];
  *
  * On Micronix the driver is /bin/ccc and the runtime is v7's - the
  * libraries in /lib, the headers in /usr/include, the CP/M headers in
- * /usr/cpm/include - and CCC (above) selects that arrangement.
+ * /usr/cpm/include - and CCC (above) selects that arrangement.  The
+ * Micronix libraries are split into /lib/z80 and /lib/z280, the same
+ * archive names in each; -2 selects the directory.
  *
  * On the host the runtime is namespaced under a ccc/ directory beside
  * the bin the driver was installed into, so /usr/local/bin/mxccc reads
  * /usr/local/ccc/lib and /usr/local/ccc/include, and the tree's own
  * bin/mxccc reads bin/../ccc/lib and bin/../ccc/include.  The suffix is
  * the only difference between the two builds; the mechanism below is
- * the same either way.
+ * the same either way, and the z80/z280 split is beneath that root.
  */
 #ifdef CCC
 #define LIBSUF	"/../lib"
@@ -898,13 +901,13 @@ main(int argc, char **argv)
                 n = LIBDIRMAX - 16;
             strncpy(bindir, progname, n);
             bindir[n] = '\0';
-            strcpy(libdir, bindir);
+            strcpy(libroot, bindir);
             strcpy(libexecdir, bindir);
-            strcat(libdir, LIBSUF);
+            strcat(libroot, LIBSUF);
             strcat(libexecdir, "/../libexec");
         } else {
             strcpy(bindir, DEFBIN);
-            strcpy(libdir, DEFLIB);
+            strcpy(libroot, DEFLIB);
             strcpy(libexecdir, DEFLIBEXEC);
         }
     }
@@ -1244,10 +1247,11 @@ main(int argc, char **argv)
     /*
      * The headers do not live beside the passes on a Unix, they live
      * in /usr/include, and that is where the Micronix tree keeps them
-     * - so libdir + INCSUF, which is /usr/include when the driver is
-     * /bin/ccc and ccc/include in a host install tree.
+     * - so libroot + INCSUF, which is /usr/include when the driver is
+     * /bin/ccc and ccc/include in a host install tree.  The library
+     * path below adds the machine directory on top of libroot.
      * Nothing about where the tree lives is compiled in, the same way
-     * libdir itself is worked out from argv[0].
+     * libroot itself is worked out from argv[0].
      *
      * CP/M's headers live in a tree of their own, /usr/cpm/include,
      * because its stdio is not Micronix's: the FILE layer there sits
@@ -1261,24 +1265,27 @@ main(int argc, char **argv)
      * 8.3 names: the ccc -m cpm install puts them there.  There is no
      * -i directory to name; the passes search the current drive.
      */
+    strcpy(libdir, libroot);
     strcpy(sysinc_path, "");
     strcpy(libc_path, "LIBC.A");
     strcpy(libunix_path, "LIBCPM.A");
     strcpy(chdr_path, "CRTCPM.O");
 #else
+    /*
+     * The Micronix runtime is split by machine: z80/ and z280/ hold
+     * the same archive names, and -2 chooses the directory as well as
+     * the passes.  The headers stay beside libroot, shared by both.
+     */
     if (cpm_target) {
-        sprintf(libc_path, "%s/cpm/libc.a", libdir);
-        sprintf(sysinc_path, "-i%s%s", libdir, CPMSUF);
-        sprintf(libunix_path, "%s/cpm/libcpm.a", libdir);
-        sprintf(chdr_path, "%s/cpm/crtcpm.o", libdir);
-    } else if (z280) {
-        sprintf(libc_path, "%s/libc2.a", libdir);
-        sprintf(sysinc_path, "-i%s%s", libdir, INCSUF);
-        sprintf(libunix_path, "%s/libunix2.a", libdir);
-        sprintf(chdr_path, "%s/crt02.o", libdir);
+        strcpy(libdir, libroot);
+        sprintf(libc_path, "%s/cpm/libc.a", libroot);
+        sprintf(sysinc_path, "-i%s%s", libroot, CPMSUF);
+        sprintf(libunix_path, "%s/cpm/libcpm.a", libroot);
+        sprintf(chdr_path, "%s/cpm/crtcpm.o", libroot);
     } else {
+        sprintf(libdir, "%s/%s", libroot, z280 ? "z280" : "z80");
         sprintf(libc_path, "%s/libc.a", libdir);
-        sprintf(sysinc_path, "-i%s%s", libdir, INCSUF);
+        sprintf(sysinc_path, "-i%s%s", libroot, INCSUF);
         sprintf(libunix_path, "%s/libunix.a", libdir);
         sprintf(chdr_path, "%s/crt0.o", libdir);
     }
@@ -1457,6 +1464,13 @@ main(int argc, char **argv)
          */
         cpp_args[cpp_argc++] = "-DCCC";
         cpp_args[cpp_argc++] = cpm_target ? "-DCPM" : "-DMICRONIX";
+        /*
+         * -2 is the Z280 machine as well as the Z280 runtime: source
+         * and headers can use #if Z280 to pick the parts that only
+         * make sense with the Z280 ABI or instructions.
+         */
+        if (z280)
+            cpp_args[cpp_argc++] = "-DZ280=1";
         for (j = 1; j < cpp_base_argc; j++)
             cpp_args[cpp_argc++] = cpp_base[j];
         cpp_args[cpp_argc++] = "-o";
@@ -1813,14 +1827,9 @@ main(int argc, char **argv)
         for (i = 0; i < a_count; i++)
             ld_args[ld_argc++] = a_files[i];
 
-        /* Add user-specified libraries (-l options).  Under -2 the
-         * float runtime has to be the one built for the Z280 ABI. */
-        for (i = 0; i < ld_lib_count; i++) {
-            if (z280 && strcmp(ld_libs[i], "-lfloat") == 0)
-                ld_args[ld_argc++] = "-lfloat2";
-            else
-                ld_args[ld_argc++] = ld_libs[i];
-        }
+        /* Add user-specified libraries (-l options). */
+        for (i = 0; i < ld_lib_count; i++)
+            ld_args[ld_argc++] = ld_libs[i];
 
         /*
          * libc, libunix, libc: they call each other - libc's printf wants

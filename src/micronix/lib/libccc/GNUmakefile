@@ -21,7 +21,7 @@
 DEPTH	= ../..
 DIR	= libccc
 CLASS	= lib
-TARGET	= libccc.a
+TARGET	= z80/libccc.a
 
 
 HSRCS	= astops.h astuse.h format.h libutil.h
@@ -33,9 +33,10 @@ CSRCS	= libutil.c fmtlong.c
 # Z280 passes (pass02/c02/c12/peep2).
 #
 Z2OBJS	= libutil.2.o fmtlong.2.o
-TARGETS	= libccc2.a
+Z2TARGET = z280/libccc.a
+TARGETS	= $(Z2TARGET)
 CLEANMORE = $(Z2OBJS)
-INSTALLMORE = mkdir -p $(LIBINSTDIR); rm -f $(LIBINSTDIR)/libccc2.a; cp libccc2.a $(LIBINSTDIR)/libccc2.a
+INSTALLMORE = mkdir -p $(LIBINSTDIR)/z280; rm -f $(LIBINSTDIR)/z280/libccc.a; cp $(Z2TARGET) $(LIBINSTDIR)/z280/libccc.a
 
 include $(DEPTH)/GNUmakefile.inc
 
@@ -44,7 +45,8 @@ include $(DEPTH)/GNUmakefile.inc
 
 $(Z2OBJS): $(HSRCS)
 
-libccc2.a: $(Z2OBJS)
+$(Z2TARGET): $(Z2OBJS)
+	mkdir -p $(dir $@)
 	rm -f $@
 	$(LIB) cr $@ $(Z2OBJS)
 

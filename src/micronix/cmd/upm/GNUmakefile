@@ -56,8 +56,8 @@ OWN_TARGET = 1
 
 include $(DEPTH)/GNUmakefile.inc
 
-LIBC	= $(DEPTH)/lib/libc/libc.a
-LIBU	= $(DEPTH)/lib/libunix/libunix.a
+LIBC	= $(DEPTH)/lib/libc/z80/libc.a
+LIBU	= $(DEPTH)/lib/libunix/z80/libunix.a
 
 # The two halves, the resident one in two units.  -r -Stext folds a
 # resident object's every section into its text segment and -r -Sdata

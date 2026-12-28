@@ -16,7 +16,7 @@
 DEPTH	= ../..
 DIR	= libunix
 CLASS	= lib
-TARGET	= libunix.a
+TARGET	= z80/libunix.a
 
 #
 # Section 2: the system calls.  A man page ships beside the source it
@@ -64,7 +64,7 @@ MANSRCS	= Intro.2 access.2 break.2 chdir.2 chmod.2 chown.2 close.2 \
 # argument had moved into HL.  Every native build linked against it
 # and produced programs that read their own arguments as garbage.
 #
-CRT0	= crt0.o
+CRT0	= z80/crt0.o
 SRCS	= $(CSRCS) $(HSRCS) $(ASSRCS) $(MANSRCS) crt0.s
 
 CSRCS	= signal.c lseek.c seek.c rename.c execvpe.c buf.c cleanup.c fclose.c \
@@ -83,9 +83,11 @@ OBJS	= $(ASSRCS:.s=.o) $(CSRCS:.c=.o)
 # Z280 variant of the system-call layer and startup object.
 #
 Z2OBJS	= $(ASSRCS:.s=.2.o) $(CSRCS:.c=.2.o)
-TARGETS	= libunix2.a crt02.o
+Z2TARGET = z280/libunix.a
+Z2CRT0	= z280/crt0.o
+TARGETS	= $(Z2TARGET) $(Z2CRT0)
 CLEANMORE = $(Z2OBJS)
-INSTALLMORE = mkdir -p $(LIBINSTDIR); rm -f $(LIBINSTDIR)/libunix2.a $(LIBINSTDIR)/crt02.o; cp libunix2.a crt02.o $(LIBINSTDIR)
+INSTALLMORE = mkdir -p $(LIBINSTDIR)/z280; rm -f $(LIBINSTDIR)/z280/libunix.a $(LIBINSTDIR)/z280/crt0.o; cp $(Z2TARGET) $(Z2CRT0) $(LIBINSTDIR)/z280
 
 include $(DEPTH)/GNUmakefile.inc
 
@@ -99,22 +101,26 @@ $(Z2OBJS): $(HSRCS) $(SYSHDRS)
 %.2.o: %.s
 	$(CCC) -2 $(CCFLAGS) -c -o $@ $<
 
-libunix2.a: $(Z2OBJS)
+$(Z2TARGET): $(Z2OBJS)
+	mkdir -p $(dir $@)
 	rm -f $@
 	$(LIB) cr $@ $(Z2OBJS)
 
-crt02.o: crt0.s
+$(Z2CRT0): crt0.s
+	mkdir -p $(dir $@)
 	$(CCC) -2 $(CCFLAGS) -c -o $@ $<
 
 all: $(CRT0)
 
 $(CRT0): crt0.s
-	$(CCC) $(CCFLAGS) -c crt0.s
+	mkdir -p $(dir $@)
+	$(CCC) $(CCFLAGS) -c -o $@ $<
 
 install: installcrt0
 
 installcrt0: $(CRT0)
-	mkdir -p $(LIBINSTDIR)
+	mkdir -p $(dir $(LIBINSTDIR)/$(CRT0))
+	rm -f $(LIBINSTDIR)/$(CRT0)
 	cp $(CRT0) $(LIBINSTDIR)/$(CRT0)
 
 clean: cleancrt0

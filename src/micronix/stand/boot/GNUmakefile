@@ -48,10 +48,10 @@ TREELIBS =
 
 # The compiler and linker are this tree's own.  CCC defaults to
 # $(BIN)/mxccc in GNUmakefile.inc; the linker and the runtime libc it
-# links against live beside it, the latter under $(HOSTROOT)/ccc/lib
+# links against live beside it, the latter under $(HOSTROOT)/ccc/lib/z80
 # where hostrt puts it.
 MXLD	 = $(BIN)/mxld
-CCCLIB	 = $(HOSTROOT)/ccc/lib
+CCCLIB	 = $(HOSTROOT)/ccc/lib/z80
 
 # The loader links manually against ccc's own libc, not through the
 # generic ccc link rule.

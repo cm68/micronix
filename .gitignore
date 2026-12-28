@@ -95,10 +95,18 @@ src/hwsim/d1/scsi-0
 
 src/micronix/lib/libc/*.o
 src/micronix/lib/libc/*.a
+src/micronix/lib/libc/z80
+src/micronix/lib/libc/z280
 src/micronix/lib/libcpm/*.a
 src/micronix/lib/libfloat/*.o
 src/micronix/lib/libfloat/*.a
+src/micronix/lib/libfloat/z80
+src/micronix/lib/libfloat/z280
 src/micronix/lib/libunix/*.a
+src/micronix/lib/libunix/z80
+src/micronix/lib/libunix/z280
+src/micronix/lib/libccc/z80
+src/micronix/lib/libccc/z280
 
 src/tools/dumpsec
 src/tools/setdev
