@@ -283,11 +283,12 @@ usage()
 {
 	errs("usage: ");
 	errs(progname);
-	errs(" [-vmn982l] [ -o <objectfile> ] [<sourcefile>]\n\t-v\tincrease verbosity\n");
+	errs(" [-vmn982l] [ -D name ] [ -o <objectfile> ] [<sourcefile>]\n\t-v\tincrease verbosity\n");
 	errs("\t-l\twrite a listing (<source>.lst): address, bytes, source, symbols\n");
 	errs("\t-9\t9 character symbol names (default 15)\n");
 	errs("\t-8\t8080 mode (no jp->jr relaxation)\n");
 	errs("\t-2\tZ280 mode (Z280 instructions and addressing modes)\n");
+	errs("\t-D name\tdefine a name for #ifdef/#ifndef\n");
 	errs("\t-n\tno timeout\n");
 	exit(1);
 }
@@ -333,6 +334,168 @@ char saw_eof;  /* set when CP/M EOF (^Z) encountered */
 extern char pass;
 
 void gripe(char *);
+
+/*
+ * #ifdef/#ifndef support.
+ *
+ * These conditionals deliberately test only names supplied with -D on
+ * the assembler command line.  They are therefore the same in both
+ * assembly passes, unlike assembler symbols, which pass 0 discovers as
+ * it goes.  The line reader handles the directives before the tokenizer
+ * sees them, so inactive lines are never assembled.
+ */
+#define MAXDEFS  16
+#define MAXCOND  8
+
+static char *defines[MAXDEFS];
+static unsigned char ndefines;
+
+struct condstate {
+    unsigned char parent;
+    unsigned char active;
+    unsigned char else_seen;
+};
+
+static struct condstate condstack[MAXCOND];
+static unsigned char ncond;
+static unsigned char condactive = 1;
+
+static void
+add_define(name)
+char *name;
+{
+    if (ndefines >= MAXDEFS)
+        fail("too many -D names ", name);
+    defines[ndefines++] = name;
+}
+
+static unsigned char
+is_defined(p, len)
+char *p;
+int len;
+{
+    int i, j;
+    char *q;
+
+    for (i = 0; i < ndefines; i++) {
+        q = defines[i];
+        for (j = 0; j < len && q[j] && q[j] == p[j]; j++)
+            ;
+        if (j == len && q[j] == '\0')
+            return 1;
+    }
+    return 0;
+}
+
+void
+cond_reset()
+{
+    ncond = 0;
+    condactive = 1;
+}
+
+static unsigned char
+name_char(c)
+unsigned char c;
+{
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+           (c >= '0' && c <= '9') || c == '_' || c == '@';
+}
+
+static unsigned char
+wordis(p, len, s)
+unsigned char *p;
+int len;
+char *s;
+{
+    int i;
+
+    for (i = 0; i < len; i++)
+        if (p[i] != s[i])
+            return 0;
+    return s[len] == '\0';
+}
+
+/*
+ * Recognize and process a conditional directive line.  Returns 1 if
+ * the line was a conditional directive (and may be discarded), 0 for
+ * an ordinary source line.
+ */
+static unsigned char
+conditional(line)
+unsigned char *line;
+{
+    unsigned char *p, *word, *name;
+    int wlen, nlen;
+    unsigned char parent, neg, yes;
+    struct condstate *st;
+
+    p = line;
+    while (*p == ' ' || *p == '\t')
+        p++;
+    if (*p != '#')
+        return 0;
+    p++;
+    word = p;
+    while ((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z'))
+        p++;
+    wlen = p - word;
+
+    if (wordis(word, wlen, "ifdef") || wordis(word, wlen, "ifndef")) {
+        neg = wordis(word, wlen, "ifndef");
+        while (*p == ' ' || *p == '\t')
+            p++;
+        name = p;
+        while (name_char(*p))
+            p++;
+        nlen = p - name;
+        if (nlen == 0)
+            gripe("expected name after #ifdef/#ifndef");
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+            p++;
+        if (*p != '\0' && *p != T_EOF)
+            gripe("extra text after #ifdef/#ifndef");
+        parent = condactive;
+        if (ncond >= MAXCOND)
+            gripe("too many nested #ifdef/#ifndef");
+        st = &condstack[ncond++];
+        st->parent = parent;
+        st->else_seen = 0;
+        yes = is_defined((char *) name, nlen);
+        if (neg)
+            yes = !yes;
+        st->active = (parent && yes) ? 1 : 0;
+        condactive = st->active;
+        return 1;
+    }
+    if (wordis(word, wlen, "else")) {
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+            p++;
+        if (*p != '\0' && *p != T_EOF)
+            gripe("extra text after #else");
+        if (ncond == 0)
+            gripe("#else without #ifdef/#ifndef");
+        st = &condstack[ncond - 1];
+        if (st->else_seen)
+            gripe("duplicate #else");
+        st->else_seen = 1;
+        st->active = (st->parent && !st->active) ? 1 : 0;
+        condactive = st->active;
+        return 1;
+    }
+    if (wordis(word, wlen, "endif")) {
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+            p++;
+        if (*p != '\0' && *p != T_EOF)
+            gripe("extra text after #endif");
+        if (ncond == 0)
+            gripe("#endif without #ifdef/#ifndef");
+        st = &condstack[--ncond];
+        condactive = st->parent;
+        return 1;
+    }
+    return 0;
+}
 
 int
 fillbuf()
@@ -416,62 +579,78 @@ get_line()
     unsigned char prev;
     int in_string;
 
-    list_line();		/* the line now ending gets its listing record */
+    for (;;) {
+        list_line();		/* the line now ending gets its listing record */
 
-    lineptr = linebuf;
-    prev = 0;
-    in_string = 0;
+        lineptr = linebuf;
+        prev = 0;
+        in_string = 0;
 
-    for (i = 0; i < sizeof(linebuf) - 2; i++) {
-        if (inptr >= limit) {
-            if (fillbuf() == 0) {
+        for (i = 0; i < sizeof(linebuf) - 2; i++) {
+            if (inptr >= limit) {
+                if (fillbuf() == 0) {
+                    *lineptr++ = T_EOF;
+                    break;
+                }
+            }
+            c = *inptr++;
+            /* CP/M EOF marker - treat rest of file as empty */
+            if (c == 0x1A) {
+                saw_eof = 1;
                 *lineptr++ = T_EOF;
                 break;
             }
+
+            /*
+             * A quote toggles; a semicolon outside quotes ends the line.
+             * The escape test looks at the character before, which is
+             * what the second pass over the buffer used to do.
+             */
+            if (c == '"' && prev != '\\') {
+                in_string = !in_string;
+            } else if (c == ';' && !in_string) {
+                skip_comment();
+                *lineptr++ = '\n';
+                break;
+            }
+
+            *lineptr++ = c;
+            prev = c;
+            if (c == '\n')
+                break;
         }
-        c = *inptr++;
-        /* CP/M EOF marker - treat rest of file as empty */
-        if (c == 0x1A) {
-            saw_eof = 1;
-            *lineptr++ = T_EOF;
-            break;
+        if (i == sizeof(linebuf) - 2)
+            gripe("line too long");
+
+        *lineptr = '\0';
+        lineNum++;
+
+        /* strip trailing whitespace before newline */
+        i = strlen((char *)linebuf);
+        while (i >= 2 && (linebuf[i - 2] == ' ' || linebuf[i - 2] == '\t' ||
+                          linebuf[i - 2] == '\r')) {
+            linebuf[i - 2] = '\n';
+            linebuf[i - 1] = '\0';
+            i--;
         }
 
-        /*
-         * A quote toggles; a semicolon outside quotes ends the line.
-         * The escape test looks at the character before, which is
-         * what the second pass over the buffer used to do.
-         */
-        if (c == '"' && prev != '\\') {
-            in_string = !in_string;
-        } else if (c == ';' && !in_string) {
-            skip_comment();
-            *lineptr++ = '\n';
-            break;
+        lineptr = linebuf;
+        list_take();		/* hand the stripped line to the listing */
+
+        if (linebuf[0] == T_EOF) {
+            if (ncond)
+                gripe("unterminated #ifdef/#ifndef");
+            lineptr = linebuf;
+            return;
         }
 
-        *lineptr++ = c;
-        prev = c;
-        if (c == '\n')
-            break;
+        if (conditional(linebuf))
+            continue;           /* compiler/preprocessor directive */
+        if (!condactive)
+            continue;           /* inactive #ifdef/#ifndef branch */
+        lineptr = linebuf;
+        return;
     }
-    if (i == sizeof(linebuf) - 2)
-        gripe("line too long");
-
-    *lineptr = '\0';
-    lineNum++;
-
-    /* strip trailing whitespace before newline */
-    i = strlen((char *)linebuf);
-    while (i >= 2 && (linebuf[i - 2] == ' ' || linebuf[i - 2] == '\t' ||
-                      linebuf[i - 2] == '\r')) {
-        linebuf[i - 2] = '\n';
-        linebuf[i - 1] = '\0';
-        i--;
-    }
-
-    lineptr = linebuf;
-    list_take();		/* hand the stripped line to the listing */
 }
 
 /*
@@ -801,6 +980,18 @@ char **argv;
 
             case '2':
                 z280_flag++;
+                break;
+
+            case 'D':
+                if (*s) {
+                    add_define(s);
+                    s += strlen(s);
+                } else if (argc > 0) {
+                    add_define(*argv++);
+                    argc--;
+                } else {
+                    usage();
+                }
                 break;
 
 			case '9':

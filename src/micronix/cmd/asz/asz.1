@@ -16,7 +16,7 @@ SYNTAX
 .in +5
 .br
 .bd
-asz [ -m982l ] [ -o file ] [ source ]
+asz [ -m982l ] [ -D name ] [ -o file ] [ source ]
 .sp 2
 .in -5
 .bd
@@ -48,6 +48,9 @@ OPTIONS
 -2	Enable Z280 mode: accept the Z280 instruction set and addressing modes.  The object format is unchanged; without -2 the assembler remains Z80-only and rejects Z280-only mnemonics and operands.
 
 .ti -10
+-Dname	Define a name for #ifdef/#ifndef in assembly source.  May be given more than once.  Names are independent of assembler symbols and are the same in both passes.
+
+.ti -10
 -l	Write a listing file, foo.lst beside foo.o.
 
 .ti -10
@@ -74,6 +77,19 @@ control-register and user-space instructions (ldctl, lda, ldud, ldup,
 exts, neg hl, retil, pcache, masked ei/di, im 3), and tset.  All of it
 assembles to the same Whitesmith's object format and relocation records
 as the Z80 instruction set.
+.sp 2
+.in -5
+.bd
+CONDITIONALS
+.in +5
+.br
+Conditional source selection is handled by the line reader before
+tokenizing.  A line whose first non-blank character is # may be #ifdef
+name, #ifndef name, #else or #endif.  name is matched against names
+given with -D; no other symbols are visible to these tests.  Directive
+nesting is limited to eight levels.  Lines in an inactive branch are
+read and discarded without assembly.  Both assembly passes make the
+same test and see the same nesting.
 .sp 2
 .in -5
 .bd

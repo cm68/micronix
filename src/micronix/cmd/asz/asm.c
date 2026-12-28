@@ -2731,6 +2731,7 @@ assemble()
 	 */
 	while (1) {
 
+		cond_reset();
 		change_seg(SEG_TEXT);
 		cur_address = 0;
 		text_top = 0;

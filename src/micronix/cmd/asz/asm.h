@@ -107,6 +107,7 @@ void list_line(void);
 void list_take(void);
 void list_symbols(void);
 void asm_reset(void);
+void cond_reset(void);
 void assemble(void);
 char peek();
 char get_next();
