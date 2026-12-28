@@ -1624,8 +1624,10 @@ main(int argc, char **argv)
         /* Assemble to .o */
         as_args[0] = asm_path;
         j = 1;
-        if (z280)
+        if (z280) {
             as_args[j++] = "-2";
+            as_args[j++] = "-DZ280";
+        }
         as_args[j++] = "-o";
         as_args[j++] = obj_file;
         as_args[j++] = asm_file;
@@ -1691,10 +1693,11 @@ main(int argc, char **argv)
         as_args[0] = asm_path;
         if (z280) {
             as_args[1] = "-2";
-            as_args[2] = "-o";
-            as_args[3] = obj_file;
-            as_args[4] = src;
-            as_args[5] = NULL;
+            as_args[2] = "-DZ280";
+            as_args[3] = "-o";
+            as_args[4] = obj_file;
+            as_args[5] = src;
+            as_args[6] = NULL;
         } else {
             as_args[1] = "-o";
             as_args[2] = obj_file;
