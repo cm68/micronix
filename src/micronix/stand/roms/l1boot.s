@@ -357,6 +357,9 @@ dl_mod	equ	dl_off + 104	;d_model, sixteen bytes
 ;****************************************************************
 
 entry:
+.ifdef Z280
+	ld	sp,stktop		;own stack in the l1boot page
+.endif
 	ld	hl,strset	;"level 1 boot"
 	call	uputs
 	ld	a,(swreg)	;the enable-boot bits, read once
@@ -2216,7 +2219,25 @@ uout:	jp	condrv + csend
 ;* register write).						*
 ;****************************************************************
 
-switch:	ld	hl,gobuff
+switch:
+.ifdef Z280
+	; enter user mode at DE with the shared identity map.
+	; preserve the console id in C and the destination in DE.
+	push	bc
+	push	de
+	ld	hl,0
+	add	hl,sp
+	.db	0edh,08fh		; ldctl usp,hl  (user stack = current)
+	ld	hl,04000h		; MSR: user mode, ints off, no HALT trap
+	ld	c,00h
+	.db	0edh,06eh		; ldctl (c),hl  (c=MSR)
+	pop	de
+	pop	bc
+	ld	h,d
+	ld	l,e
+	jp	(hl)
+.else
+	ld	hl,gobuff
 	ld	(hl),03eh		;ld a,imm
 	inc	hl
 	ld	(hl),a			;task
@@ -2247,6 +2268,7 @@ switch:	ld	hl,gobuff
 	ld	(ctask),a		;the trap handler reads this to know
 					; the trap came from task 1, not 0
 	jp	gobuff
+.endif
 
 jphl:	jp	(hl)			;through a table slot
 

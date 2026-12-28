@@ -598,6 +598,7 @@ src/usersim/sim280
 src/usersim/usersim
 src/usersim/usersim280
 src/usersim/z280_test
+src/usersim/z280_mon_test
 src/usersim/maketables
 src/gui
 src/hwsim/resources/cold_boot_loader.bin

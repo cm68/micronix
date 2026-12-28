@@ -6,6 +6,10 @@
 	.z80
 	aseg
 
+.ifdef Z280
+	.include "z280.inc"
+.endif
+
 ;****************************************************************
 ;*								*
 ;* Decision one CPU firmware, for the Morrow Designs / Thinker	*
@@ -399,7 +403,14 @@ rom0	equ	$			;Local ROM, visible only to task 0
 ;* reset entry: start jumps here, and it hands off to reset0.
 ;
 
-getsw:	jp	reset0
+getsw:
+.ifdef Z280
+	jp	z280init
+.else
+	jp	reset0
+.endif
+
+.ifndef Z280
 ; Initialize the maps and jump vectors
 
 
@@ -1276,6 +1287,8 @@ putmxx: add	hl,de			;add offset to selected map
 ;*							*
 ;********************************************************
 
+.endif
+
 monitor:
 	ld	(monstk -2),sp		;save stack for 'u' & 'c' commands
 	ld	iy,(monstk-2)
@@ -1296,7 +1309,12 @@ cold:	ld	a,(ersav)		;retrieve the error byte if any
 	ld	hl,(ersav + 1)		;retrieve disk command
 	call	uladr
 
-ustart:	ld	sp,monstk
+ustart:
+.ifdef Z280
+	ld	sp,ZSTK
+.else
+	ld	sp,monstk
+.endif
 	LD	DE,USTART
 	PUSH	DE
 	CALL	UCRLF
@@ -1711,6 +1729,13 @@ U..B:	INC	BC
 ;	Return to task which just trapped with old pc and registers restored
 ;	All registers are saved!!
 
+.ifdef Z280
+uretrn:	cp	'B'
+	jr	z,uboot
+	cp	'b'
+	jr	z,uboot
+	jp	uerror
+.else
 uretrn:	cp	'C'
 	jr	z,uretr1
 	cp	'c'	
@@ -1743,6 +1768,8 @@ ucont1:	ld	sp,iy			;get back the user save stack
 	push	de
 	ret				;return to user through 'gotask'
 
+.endif
+
 ;	'B' - boot.  There is one boot now and it is the level 1 rom:
 ;	the resident copy loop at ramhome brings it down from its socket
 ;	and enters it, which is what reset does for a machine with switch
@@ -1769,6 +1796,7 @@ UCERR:	LD	B,A
 	JP	UCRLF
 
 
+.ifndef Z280
 ecode1	equ	$
 	ds	3edh - (ecode1-rom1)
 
@@ -1804,4 +1832,275 @@ fpp0:	ds	8
 fpp1:	ds	1
 
 	.dephase
+.endif
+
+.ifdef Z280
+;****************************************************************
+;*								*
+;* Z280 monitor hardware layer				*
+;*								*
+;****************************************************************
+
+;	Entry from the boot stub at 0800h (getsw jumps here).
+;	The monitor image has been copied to the system low page,
+;	and l1boot is already in physical page 0f000h.
+z280init:
+	ld	sp,ZSTK
+	call	z280mmu
+	call	z280vec
+	call	z280con
+
+	; initial monitor state
+	xor	a
+	ld	(ersav),a
+	ld	(ersav+1),a
+	ld	(stophook),a
+	ld	a,DEFSW
+	ld	(switch),a
+
+	; Breakpoint-on-halt on, system mode, maskable interrupts off.
+	ld	hl,01000h
+	ld	c,00h
+	.db	0edh,06eh		; ldctl (c),hl  (c=MSR)
+
+	ld	a,(switch)
+	and	swboot
+	jp	nz,boot
+
+	ld	sp,ZSTK
+	jp	ustart
+
+;	Boot level 1: it is already in RAM at 0f000h.  The l1boot
+;	entry sets its own stack for Z280.
+boot:
+	jp	0f000h
+
+;****************************************************************
+;* System and user MMU maps, plus the trap vector table pointer	*
+;****************************************************************
+z280mmu:
+	push	bc
+	push	hl
+	; I/O page FF
+	ld	hl,00ffh
+	ld	c,08h
+	.db	0edh,06eh
+	; system descriptors 0..15 from z280syspdr
+	ld	a,10h
+	out	(0f1h),a
+	ld	hl,z280syspdr
+	ld	bc,10f4h
+	.db	0edh,093h		; otirw
+	; user descriptors 0..15 from z280userpdr
+	xor	a
+	out	(0f1h),a
+	ld	hl,z280userpdr
+	ld	bc,10f4h
+	.db	0edh,093h		; otirw
+	; interrupt/trap vector table pointer (control reg 6)
+	ld	hl,ITVP
+	ld	c,06h
+	.db	0edh,06eh		; ldctl (c),hl
+	; I/O page 0 for S-100 devices
+	ld	hl,0000h
+	ld	c,08h
+	.db	0edh,06eh
+	pop	hl
+	pop	bc
+	ret
+
+;	Fill the 4K trap vector page at logical 0d000h (system PDR 13)
+;	with MSR=0, PC=z280trap for offsets 004h..054h.
+z280vec:
+	ld	hl,0d000h
+	ld	de,0d001h
+	ld	bc,00fffh
+	ld	(hl),0
+	ldir
+	ld	hl,0d004h
+	ld	de,z280trap
+	ld	b,21
+z280vlp:
+	ld	(hl),0
+	inc	hl
+	ld	(hl),0
+	inc	hl
+	ld	(hl),e
+	inc	hl
+	ld	(hl),d
+	inc	hl
+	djnz	z280vlp
+	ret
+
+;	Trap entry: abandon the trapped context and show the prompt.
+;	The stack is reset into the system low page; the old Z80
+;	register-resume commands C/U are not meaningful until the
+;	Z280 kernel trap ABI is brought up.
+z280trap:
+	ld	sp,ZSTK
+	jp	ustart
+
+;****************************************************************
+;* On-chip UART console at 19200 8N1 (approx 18750 with 12MHz/4)	*
+;* C/T1 timer mode output pulses clock the UART; UART IRs off.	*
+;****************************************************************
+z280con:
+	; enter I/O page FE
+	ld	hl,00feh
+	ld	c,08h
+	.db	0edh,06eh
+
+	; C/T1 configuration: continuous timer output pulse (IPA=8),
+	; no retrigger, no interrupt -> 88h
+	ld	a,88h
+	out	(0e8h),a
+	; time constant 10 -> 3MHz/10 = 300kHz, /16 = 18750 baud
+	ld	hl,000ah
+	ld	bc,00eah
+	.db	0edh,0bfh		; outw (c),hl
+	; enable, gate, trigger C/T1
+	ld	a,0e0h
+	out	(0e9h),a
+
+	; UART config: 8 bits (BC=11), no parity, internal C/T1 (CS=1),
+	; x16 (CR=01), lb off -> 1100 1010 = CAh
+	ld	a,0cah
+	out	(10h),a
+	; transmitter enable
+	ld	a,80h
+	out	(12h),a
+	; receiver enable
+	ld	a,80h
+	out	(14h),a
+
+	; restore I/O page 0 for S-100 peripherals
+	ld	hl,0000h
+	ld	c,08h
+	.db	0edh,06eh
+
+	; build the console driver at condrv and name console 2
+	ld	a,2
+	ld	(concon),a
+	ld	hl,zcondrv
+	ld	de,condrv
+	ld	bc,zcondrv_end - zcondrv
+	ldir
+	ret
+
+;	Console driver template.  Called in system mode for both the
+;	monitor and level 1; each entry switches the I/O page to FE,
+;	uses the on-chip UART, and restores I/O page 0 before return.
+;	The three entry points are 3 bytes apart for l1boot.
+zcondrv:
+	jr	zc_send
+	nop
+	jr	zc_recv
+	nop
+	jr	zc_ready
+	nop
+
+zc_send:
+	push	af
+	push	bc
+	push	hl
+	ld	b,c
+	ld	hl,00feh
+	ld	c,08h
+	.db	0edh,06eh
+zc_sendw:
+	in	a,(12h)
+	and	01h
+	jr	z,zc_sendw
+	ld	a,b
+	out	(18h),a
+	ld	hl,0000h
+	ld	c,08h
+	.db	0edh,06eh
+	pop	hl
+	pop	bc
+	pop	af
+	ret
+
+zc_recv:
+	push	bc
+	push	hl
+	ld	hl,00feh
+	ld	c,08h
+	.db	0edh,06eh
+zc_recvw:
+	in	a,(14h)
+	and	10h
+	jr	z,zc_recvw
+	in	a,(16h)
+	push	af
+	ld	hl,0000h
+	ld	c,08h
+	.db	0edh,06eh
+	pop	af
+	pop	hl
+	pop	bc
+	ret
+
+zc_ready:
+	push	bc
+	push	hl
+	ld	hl,00feh
+	ld	c,08h
+	.db	0edh,06eh
+	in	a,(14h)
+	and	10h
+	jr	z,zc_ready0
+	ld	a,0ffh
+	jr	zc_readyd
+zc_ready0:
+	xor	a
+zc_readyd:
+	push	af
+	ld	hl,0000h
+	ld	c,08h
+	.db	0edh,06eh
+	pop	af
+	pop	hl
+	pop	bc
+	ret
+zcondrv_end:
+
+;	Descriptor tables.  Low nibble: V=08, C=02 (cacheable) or 08
+;	(non-cacheable).  Physical page in bits 15..4.
+z280syspdr:
+	dw	(MONPAGE << 4) | 0ah	; 0 monitor low page
+	dw	0008h			; 1 bus page 0 window (physical page 0)
+	dw	(002h << 4) | 0ah		; 2..12 identity
+	dw	(003h << 4) | 0ah
+	dw	(004h << 4) | 0ah
+	dw	(005h << 4) | 0ah
+	dw	(006h << 4) | 0ah
+	dw	(007h << 4) | 0ah
+	dw	(008h << 4) | 0ah
+	dw	(009h << 4) | 0ah
+	dw	(00ah << 4) | 0ah
+	dw	(00bh << 4) | 0ah
+	dw	(00ch << 4) | 0ah
+	dw	(VECPAGE << 4) | 0ah	; 13 trap vector page
+	dw	(00eh << 4) | 0ah	; 14 identity
+	dw	(00fh << 4) | 0ah	; 15 l1boot page
+z280userpdr:
+	dw	0008h			; 0 bus page 0 non-cacheable
+	dw	(001h << 4) | 08h		; 1..15 identity non-cacheable
+	dw	(002h << 4) | 08h
+	dw	(003h << 4) | 08h
+	dw	(004h << 4) | 08h
+	dw	(005h << 4) | 08h
+	dw	(006h << 4) | 08h
+	dw	(007h << 4) | 08h
+	dw	(008h << 4) | 08h
+	dw	(009h << 4) | 08h
+	dw	(00ah << 4) | 08h
+	dw	(00bh << 4) | 08h
+	dw	(00ch << 4) | 08h
+	dw	(00dh << 4) | 08h
+	dw	(00eh << 4) | 08h
+	dw	(00fh << 4) | 08h
+.endif
+
 	end

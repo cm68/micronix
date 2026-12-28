@@ -63,3 +63,12 @@ z280_test: z280_test.c z280.c ../include/z280glue.h ../include/sim.h
 
 test280cpu: z280_test
 	./z280_test
+
+# Monitor ROM boot test: run the combined Z280 flash image under the
+# existing Z280 core and a small model of the S-100 card.
+z280_mon_test: z280_mon_test.c z280.c ../include/z280glue.h ../include/sim.h
+	$(CC) $(CFLAGS) -o $@ z280_mon_test.c z280.c
+
+test280rom: z280_mon_test
+	$(MAKE) -C ../micronix/stand/roms mon280.bin l1boot280.sym
+	./z280_mon_test
