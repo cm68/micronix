@@ -55,3 +55,11 @@ test: sim
 
 test280: sim280
 	./sim280 -d ../../filesystem ../../filesystem/bin/ls
+
+# Core tests: control registers, MMU, traps, SC and interrupts, with a
+# flat 4MB physical memory and none of usersim's system-call layer.
+z280_test: z280_test.c z280.c ../include/z280glue.h ../include/sim.h
+	$(CC) $(CFLAGS) -o $@ z280_test.c z280.c
+
+test280cpu: z280_test
+	./z280_test

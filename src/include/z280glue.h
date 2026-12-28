@@ -42,6 +42,17 @@ void z80_run_batch(void);
 void z280_init(void);
 void z280_step(void);
 
+/*
+ * Physical-memory access for the Z280 core when the on-chip MMU is
+ * translating.  The address is the 24-bit physical address produced by
+ * the MMU; each machine supplies these alongside its get_byte/put_byte
+ * logical hooks.  When translation is off the core keeps using the
+ * existing get_byte/put_byte accessors so watchpoints and the usersim
+ * gap check still see logical addresses.
+ */
+byte z280_phys_read(paddr addr);
+void z280_phys_write(paddr addr, byte v);
+
 extern unsigned long long sim_cycles;
 extern unsigned long long batch_stop;
 extern byte status;

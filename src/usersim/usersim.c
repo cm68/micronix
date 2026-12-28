@@ -562,6 +562,28 @@ output(unsigned short p, unsigned char v)
 {
 }
 
+/*
+ * Physical memory hooks for the Z280 MMU.  usersim's memory is one
+ * 64K array; an untranslated access remains on get_byte/put_byte (with
+ * their watchpoints and fault checks), so this is only reached when the
+ * MMU is enabled and maps a page into that array.  Addresses outside
+ * the simulated RAM read as open bus.
+ */
+#ifdef Z280
+unsigned char
+z280_phys_read(paddr addr)
+{
+    return addr < sizeof memory ? memory[addr] : 0xff;
+}
+
+void
+z280_phys_write(paddr addr, unsigned char v)
+{
+    if (addr < sizeof memory)
+        memory[addr] = v;
+}
+#endif
+
 unsigned char
 int_ack()
 {

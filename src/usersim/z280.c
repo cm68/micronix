@@ -7,7 +7,9 @@
  * simulator.  It implements the Z80-compatible base, the Z280
  * addressing modes and extensions the assembler accepts with -2,
  * the byte and word multiply/divide instructions, LDCTL/LDUD/LDUP,
- * TSET, and the block instructions.
+ * TSET, the block instructions, the CPU control registers, the on-chip
+ * MMU (4K flat and 8K program/data split translation), system/user
+ * stacks, traps, SC and interrupt entry.
  *
  * Memory and I/O go through usersim's get_byte/put_byte/input/output
  * hooks so watchpoints, the gap check and retryable stores work the
@@ -33,27 +35,598 @@ z80_t z80;
 #define FC	0x01
 
 /* ------------------------------------------------------------------ */
+/* CPU control registers and the MMU                                   */
+
+#define CR_MSR	0x00
+#define CR_BTC	0x02
+#define CR_SLR	0x04
+#define CR_ITV	0x06
+#define CR_IOP	0x08
+#define CR_TCR	0x10
+#define CR_CCR	0x12
+#define CR_LAR	0x14
+#define CR_ISR	0x16
+#define CR_BTI	0xff
+
+#define MSR_US	0x4000		/* user/system */
+#define MSR_BH	0x1000		/* breakpoint on halt */
+#define MSR_SSP	0x0200		/* single-step pending */
+#define MSR_SS	0x0100		/* single-step enable */
+#define MSR_E	0x007f		/* interrupt enables */
+#define MSR_MASK (MSR_US | MSR_BH | MSR_SSP | MSR_SS | MSR_E)
+
+#define TCR_I	0x04		/* inhibit user I/O */
+#define TCR_E	0x02		/* EPU enable */
+#define TCR_S	0x01		/* stack overflow warning */
+
+#define MMU_UTE	0x8000		/* user translate enable */
+#define MMU_UPD	0x4000		/* user program/data separation */
+#define MMU_STE	0x0800		/* system translate enable */
+#define MMU_SPD	0x0400		/* system program/data separation */
+#define MMU_CTL_MASK 0xcc00
+
+#define PDR_M	0x01
+#define PDR_C	0x02
+#define PDR_WP	0x04
+#define PDR_V	0x08
+
+/* Interrupt/trap vector table offsets (Table 6-5). */
+#define TV_NMI		0x04
+#define TV_INTA		0x08
+#define TV_INTB		0x0c
+#define TV_INTC		0x10
+#define TV_CT0		0x14
+#define TV_CT1		0x18
+#define TV_CT2		0x20
+#define TV_DMA0		0x24
+#define TV_DMA1		0x28
+#define TV_DMA2		0x2c
+#define TV_DMA3		0x30
+#define TV_UARTRX	0x34
+#define TV_UARTTX	0x38
+#define TV_SINGLE	0x3c
+#define TV_BREAK	0x40
+#define TV_DIVIDE	0x44
+#define TV_STACKOVF	0x48
+#define TV_ACCESS	0x4c
+#define TV_SYSCALL	0x50
+#define TV_PRIV		0x54
+
+static byte ctl[256];
+
+static word mmu_ctl;
+static byte pdr_ptr;
+static word pdr[32];
+static byte mmu_pfi;
+
+/* An instruction that faults aborts before changing architectural state. */
+static int trap_req;
+static int trap_req_vec;
+static int trap_req_keep;
+
+static void request_abort_trap(int vec);
+
+static word
+msr_get(void)
+{
+	return (word)(ctl[CR_MSR] | ((word)ctl[CR_MSR + 1] << 8));
+}
+
+static int
+in_user_mode(void)
+{
+	return (msr_get() & MSR_US) != 0;
+}
+
+static void
+msr_raw_set(word v)
+{
+	v &= MSR_MASK;
+	ctl[CR_MSR] = (byte)v;
+	ctl[CR_MSR + 1] = (byte)(v >> 8);
+	z80.iff1 = z80.iff2 = (v & MSR_E) != 0;
+}
+
+/*
+ * Set MSR and, when U/S changes, make z80.sp point at the stack of the
+ * new mode.  The inactive stack pointer lives in usp or ssp.
+ */
+static void
+msr_set(word v)
+{
+	word old = msr_get();
+
+	v &= MSR_MASK;
+	if ((old ^ v) & MSR_US) {
+		if (old & MSR_US) {
+			z80.usp = z80.sp;
+			z80.sp = z80.ssp;
+		} else {
+			z80.ssp = z80.sp;
+			z80.sp = z80.usp;
+		}
+	}
+	msr_raw_set(v);
+}
+
+static word
+usp_get(void)
+{
+	return in_user_mode() ? z80.sp : z80.usp;
+}
+
+static void
+usp_set(word v)
+{
+	z80.usp = v;
+	if (in_user_mode())
+		z80.sp = v;
+}
+
+static int
+ctl_is16(byte r)
+{
+	return r == CR_MSR || r == CR_SLR || r == CR_ITV || r == CR_ISR;
+}
+
+static byte
+isr_pending(void)
+{
+	/* Only the external INT pin is modelled so far; it is level A. */
+	return int_pin ? 0x01 : 0x00;
+}
+
+static word
+ctl_read(byte r)
+{
+	switch (r) {
+	case CR_MSR:
+		return msr_get();
+	case CR_ISR:
+		return (word)((((word)ctl[CR_ISR + 1] << 8) & 0xf000) |
+		    ((word)(z80.im & 3) << 8) | isr_pending());
+	case CR_ITV:
+	case CR_SLR:
+		return (word)(ctl[r] | ((word)ctl[(byte)(r + 1)] << 8));
+	case CR_TCR:
+		return (word)(ctl[r] & (TCR_I | TCR_E | TCR_S));
+	default:
+		return (word)ctl[r];
+	}
+}
+
+static void
+ctl_write(byte r, word v)
+{
+	switch (r) {
+	case CR_MSR:
+		msr_set(v);
+		break;
+	case CR_ISR:
+		/* Only the vector-enable nibble is writable. */
+		ctl[CR_ISR] = 0;
+		ctl[CR_ISR + 1] = (byte)((v >> 8) & 0xf0);
+		break;
+	case CR_ITV:
+	case CR_SLR:
+		v &= 0xfff0;
+		ctl[r] = (byte)v;
+		ctl[(byte)(r + 1)] = (byte)(v >> 8);
+		break;
+	case CR_TCR:
+		ctl[r] = (byte)(v & (TCR_I | TCR_E | TCR_S));
+		break;
+	default:
+		if (ctl_is16(r)) {
+			ctl[r] = (byte)v;
+			ctl[(byte)(r + 1)] = (byte)(v >> 8);
+		} else {
+			ctl[r] = (byte)v;
+		}
+		break;
+	}
+}
+
+/* ------------------------------------------------------------------ */
+/* MMU address translation and physical bus access                     */
+
+static int
+mmu_enabled(int user)
+{
+	return (mmu_ctl & (user ? MMU_UTE : MMU_STE)) != 0;
+}
+
+/*
+ * Translate a 16-bit logical address.  user selects the user or system
+ * page descriptor bank; program selects the program half when the
+ * applicable program/data separation bit is set.  Returns 0 and raises
+ * an access violation trap on an invalid or write-protected page.
+ */
+static int
+mmu_translate(word la, int user, int program, int is_write, paddr *pap)
+{
+	int split = (mmu_ctl & (user ? MMU_UPD : MMU_SPD)) != 0;
+	int idx, off, pi, base;
+	word d;
+
+	if (!mmu_enabled(user)) {
+		*pap = (paddr)la;
+		return 1;
+	}
+
+	if (split) {
+		idx = (la >> 13) & 7;
+		off = la & 0x1fff;
+		base = (user ? 0 : 16) + (program ? 8 : 0);
+		pi = (base + idx) & 0x1f;
+		d = pdr[pi];
+		if (!(d & PDR_V) || (is_write && (d & PDR_WP))) {
+			mmu_pfi = (byte)pi;
+			request_abort_trap(TV_ACCESS);
+			return 0;
+		}
+		if (is_write)
+			pdr[pi] |= PDR_M;
+		*pap = (((paddr)(d & 0xffe0)) << 8) | (paddr)off;
+	} else {
+		idx = (la >> 12) & 0xf;
+		off = la & 0x0fff;
+		pi = ((user ? 0 : 16) + idx) & 0x1f;
+		d = pdr[pi];
+		if (!(d & PDR_V) || (is_write && (d & PDR_WP))) {
+			mmu_pfi = (byte)pi;
+			request_abort_trap(TV_ACCESS);
+			return 0;
+		}
+		if (is_write)
+			pdr[pi] |= PDR_M;
+		*pap = (((paddr)(d & 0xfff0)) << 8) | (paddr)off;
+	}
+	return 1;
+}
+
+static byte
+read8_mode(word la, int user, int program)
+{
+	paddr pa;
+
+	if (!mmu_translate(la, user, program, 0, &pa))
+		return 0;
+	return mmu_enabled(user) ? z280_phys_read(pa) : get_byte(la);
+}
+
+static void
+write8_mode(word la, int user, int program, byte v)
+{
+	paddr pa;
+
+	if (!mmu_translate(la, user, program, 1, &pa))
+		return;
+	if (mmu_enabled(user))
+		z280_phys_write(pa, v);
+	else
+		put_byte(la, v);
+}
+
+static byte
+data_rd8(word a)
+{
+	return read8_mode(a, in_user_mode(), 0);
+}
+
+static void
+data_wr8(word a, byte v)
+{
+	write8_mode(a, in_user_mode(), 0, v);
+}
+
+static word
+data_rd16(word a)
+{
+	return (word)(data_rd8(a) | ((word)data_rd8((word)(a + 1)) << 8));
+}
+
+static void
+data_wr16(word a, word v)
+{
+	data_wr8(a, (byte)(v & 0xff));
+	data_wr8((word)(a + 1), (byte)(v >> 8));
+}
+
+static byte
+fetch8(void)
+{
+	byte v = read8_mode(z80.pc, in_user_mode(), 1);
+	z80.pc = (word)(z80.pc + 1);
+	return v;
+}
+
+/* Vector table accesses are physical and bypass the MMU. */
+static word
+phys_rd16(paddr a)
+{
+	return (word)(z280_phys_read(a) |
+	    ((word)z280_phys_read(a + 1) << 8));
+}
+
+/* Stack accesses made while entering a trap are system-mode data. */
+static void
+sys_push16(word v)
+{
+	z80.sp = (word)(z80.sp - 2);
+	write8_mode(z80.sp, 0, 0, (byte)(v & 0xff));
+	write8_mode((word)(z80.sp + 1), 0, 0, (byte)(v >> 8));
+}
+
+/* ------------------------------------------------------------------ */
+/* On-chip I/O: MMU ports and the on-chip interrupt/IO model           */
+
+static int
+mmu_port(word p, byte low)
+{
+	return ctl[CR_IOP] == 0xff && (byte)(p & 0xff) == low;
+}
+
+static byte
+io_in8(word p)
+{
+	if (mmu_port(p, 0xf1))
+		return pdr_ptr;
+	if (mmu_port(p, 0xf2))
+		return 0xff;
+	return input(p);
+}
+
+static void
+io_out8(word p, byte v)
+{
+	if (mmu_port(p, 0xf1)) {
+		pdr_ptr = v;
+		return;
+	}
+	if (mmu_port(p, 0xf2)) {
+		int i;
+		switch (v & 0x0f) {
+		case 0x01: for (i = 16; i < 24; i++) pdr[i] &= ~PDR_V; break;
+		case 0x02: for (i = 24; i < 32; i++) pdr[i] &= ~PDR_V; break;
+		case 0x03: for (i = 16; i < 32; i++) pdr[i] &= ~PDR_V; break;
+		case 0x04: for (i = 0; i < 8; i++) pdr[i] &= ~PDR_V; break;
+		case 0x08: for (i = 8; i < 16; i++) pdr[i] &= ~PDR_V; break;
+		case 0x0c: for (i = 0; i < 16; i++) pdr[i] &= ~PDR_V; break;
+		}
+		return;
+	}
+	output(p, v);
+}
+
+static word
+io_in16(word p)
+{
+	if (mmu_port(p, 0xf0))
+		return (word)((mmu_ctl & MMU_CTL_MASK) | (mmu_pfi & 0x1f));
+	if (mmu_port(p, 0xf5) || mmu_port(p, 0xf4)) {
+		word v = pdr[pdr_ptr & 0x1f];
+		if (mmu_port(p, 0xf4))
+			pdr_ptr = (byte)((pdr_ptr + 1) & 0x1f);
+		return v;
+	}
+	{
+		byte lo = input(p);
+		byte hi = input(p);
+		return (word)(lo | ((word)hi << 8));
+	}
+}
+
+static void
+io_out16(word p, word v)
+{
+	if (mmu_port(p, 0xf0)) {
+		mmu_ctl = v & MMU_CTL_MASK;
+		return;
+	}
+	if (mmu_port(p, 0xf5) || mmu_port(p, 0xf4)) {
+		pdr[pdr_ptr & 0x1f] = v;
+		if (mmu_port(p, 0xf4))
+			pdr_ptr = (byte)((pdr_ptr + 1) & 0x1f);
+		return;
+	}
+	output(p, (byte)(v & 0xff));
+	output(p, (byte)(v >> 8));
+}
+
+static int
+io_priv_trapped(void)
+{
+	if (in_user_mode() && (ctl[CR_TCR] & TCR_I)) {
+		request_abort_trap(TV_PRIV);
+		return 1;
+	}
+	return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Traps, system calls and interrupt entry                             */
+
+static void
+request_abort_trap(int vec)
+{
+	if (!trap_req) {
+		trap_req = 1;
+		trap_req_vec = vec;
+	}
+}
+
+static int
+need_system(void)
+{
+	if (in_user_mode()) {
+		request_abort_trap(TV_PRIV);
+		return 1;
+	}
+	return 0;
+}
+
+static void
+request_divide_trap(void)
+{
+	if (!trap_req) {
+		trap_req = 1;
+		trap_req_vec = TV_DIVIDE;
+		trap_req_keep = 1;	/* flags hold the exception reason */
+	}
+}
+
+static void
+fatal_halt(void)
+{
+	/* Fatal condition during status save: HL=PC, DE=MSR, halt. */
+	word msr = msr_get();
+	z80.h = (byte)(z80.pc >> 8);
+	z80.l = (byte)z80.pc;
+	z80.d = (byte)(msr >> 8);
+	z80.e = (byte)msr;
+	msr_raw_set(0);
+	status |= S_HLTA;
+}
+
+static void
+take_trap_status(int vec_msr, int vec_pc, word saved_pc,
+    int has_extra, word extra, int clear_ssp)
+{
+	paddr tbl;
+	word old_msr = msr_get();
+	word save_msr = old_msr;
+	word old_usp = z80.usp;
+	word new_msr, new_pc;
+
+	tbl = ((paddr)(ctl[CR_ITV] | ((word)ctl[CR_ITV + 1] << 8)) & 0xfff0) << 8;
+
+	if (clear_ssp)
+		save_msr &= ~MSR_SSP;
+
+	/* Switch to the system stack to save the old status. */
+	if (old_msr & MSR_US) {
+		old_usp = z80.sp;
+		z80.sp = z80.ssp;
+	}
+	sys_push16(saved_pc);
+	sys_push16(save_msr);
+	if (has_extra)
+		sys_push16(extra);
+	if (trap_req) {
+		/* An access violation while saving status is the fatal case. */
+		trap_req = 0;
+		z80.ssp = z80.sp;
+		z80.usp = old_usp;
+		fatal_halt();
+		return;
+	}
+	z80.ssp = z80.sp;
+
+	new_msr = phys_rd16(tbl + (paddr)vec_msr);
+	new_pc = phys_rd16(tbl + (paddr)vec_pc);
+	msr_raw_set(new_msr);
+	z80.usp = old_usp;
+	z80.sp = (new_msr & MSR_US) ? old_usp : z80.ssp;
+	z80.pc = new_pc;
+}
+
+static void
+take_trap(int vec, word saved_pc, int has_extra, word extra, int clear_ssp)
+{
+	take_trap_status(vec, vec + 2, saved_pc, has_extra, extra, clear_ssp);
+}
+
+static int
+trap_clears_ssp(int vec)
+{
+	return vec == TV_SINGLE || vec == TV_BREAK || vec == TV_DIVIDE ||
+	    vec == TV_ACCESS || vec == TV_PRIV;
+}
+
+static int
+take_interrupt(void)
+{
+	word msr = msr_get();
+	byte reason;
+
+	/* Only level A (external INT pin, group 0) is wired here. */
+	if (!int_pin || !(msr & 0x01))
+		return 0;
+
+	if (z80.im == 3) {
+		word isrvect = (word)((ctl[CR_ISR + 1] << 8) & 0xf000);
+		reason = int_ack();
+		if (isrvect & 0x2000) {
+			/* Line A vectored: PC comes from the vector list. */
+			take_trap_status(TV_INTA,
+			    (int)(0x70 + (reason & 0xfe)), z80.pc,
+			    1, (word)(reason & 0xff), 0);
+		} else {
+			take_trap(TV_INTA, z80.pc, 1,
+			    (word)(reason & 0xff), 0);
+		}
+		return 1;
+	}
+
+	/*
+	 * Modes 0/1/2 save only PC and enter system mode with
+	 * interrupts disabled; there is no reason word and no saved MSR.
+	 */
+	{
+		word old_msr = msr;
+		word old_usp = z80.usp;
+		word target;
+
+		if (old_msr & MSR_US) {
+			old_usp = z80.sp;
+			z80.sp = z80.ssp;
+		}
+		sys_push16(z80.pc);
+		if (trap_req) {
+			trap_req = 0;
+			z80.ssp = z80.sp;
+			z80.usp = old_usp;
+			fatal_halt();
+			return 1;
+		}
+		z80.ssp = z80.sp;
+		msr_raw_set(old_msr & ~(MSR_US | MSR_SS | MSR_E));
+		z80.usp = old_usp;
+		z80.sp = z80.ssp;
+
+		if (z80.im == 0) {
+			reason = int_ack();
+			if ((reason & 0xc7) == 0xc7) {
+				z80.pc = (word)(reason & 0x38);
+			} else {
+				z80.pc = 0x0066;
+			}
+		} else if (z80.im == 1) {
+			z80.pc = 0x0038;
+		} else {
+			reason = int_ack();
+			target = (word)(((word)z80.i << 8) | reason);
+			z80.pc = data_rd16(target);
+		}
+	}
+	return 1;
+}
+
+/* ------------------------------------------------------------------ */
 /* small helpers                                                       */
 
-static byte rd8(word a) { return get_byte(a); }
-static void wr8(word a, byte v) { put_byte(a, v); }
+static byte rd8(word a) { return data_rd8(a); }
+static void wr8(word a, byte v) { data_wr8(a, v); }
 
 static word rd16(word a)
 {
-	return (word)(get_byte(a) | ((word)get_byte((word)(a + 1)) << 8));
+	return data_rd16(a);
 }
 
 static void wr16(word a, word v)
 {
-	put_byte(a, (byte)(v & 0xff));
-	put_byte((word)(a + 1), (byte)(v >> 8));
-}
-
-static byte fetch8(void)
-{
-	byte v = get_byte(z80.pc);
-	z80.pc = (word)(z80.pc + 1);
-	return v;
+	data_wr16(a, v);
 }
 
 static word fetch16(void)
@@ -403,11 +976,13 @@ static void div8_s(byte src)
 	if (d == 0) {
 		f |= FZ | FPV;
 		z80.f = f;
+		request_divide_trap();
 		return;
 	}
 	if (dividend == -32768 && d == -1) {
 		f |= FPV;
 		z80.f = f;
+		request_divide_trap();
 		return;
 	}
 	{
@@ -416,6 +991,7 @@ static void div8_s(byte src)
 		if (q < -128 || q > 127) {
 			f |= FPV;
 			z80.f = f;
+			request_divide_trap();
 			return;
 		}
 		z80.a = (byte)q;
@@ -434,6 +1010,7 @@ static void div8_u(byte src)
 	if (d == 0) {
 		f |= FZ | FPV;
 		z80.f = f;
+		request_divide_trap();
 		return;
 	}
 	{
@@ -442,6 +1019,7 @@ static void div8_u(byte src)
 		if (q >= 256) {
 			f |= FPV;
 			z80.f = f;
+			request_divide_trap();
 			return;
 		}
 		z80.a = (byte)q;
@@ -485,11 +1063,13 @@ static void divw_s(word src)
 	if (d == 0) {
 		f |= FZ | FPV;
 		z80.f = f;
+		request_divide_trap();
 		return;
 	}
 	if (dividend == (int32_t)0x80000000UL && d == -1) {
 		f |= FPV;
 		z80.f = f;
+		request_divide_trap();
 		return;
 	}
 	{
@@ -498,6 +1078,7 @@ static void divw_s(word src)
 		if (q < -32768 || q > 32767) {
 			f |= FPV;
 			z80.f = f;
+			request_divide_trap();
 			return;
 		}
 		set_hl((word)q);
@@ -516,6 +1097,7 @@ static void divw_u(word src)
 	if (d == 0) {
 		f |= FZ | FPV;
 		z80.f = f;
+		request_divide_trap();
 		return;
 	}
 	{
@@ -524,39 +1106,13 @@ static void divw_u(word src)
 		if (q >= 0x10000UL) {
 			f |= FPV;
 			z80.f = f;
+			request_divide_trap();
 			return;
 		}
 		set_hl((word)q);
 		set_de((word)r);
 		if (q == 0) f |= FZ;
 		z80.f = f;
-	}
-}
-
-/* ------------------------------------------------------------------ */
-/* control registers / LDCTL                                           */
-
-static byte ctl[256];
-
-static int ctl_is16(byte r)
-{
-	return r == 0x00 || r == 0x04 || r == 0x06 || r == 0x16;
-}
-
-static word ctl_read(byte r)
-{
-	if (ctl_is16(r))
-		return (word)(ctl[r] | ((word)ctl[(byte)(r + 1)] << 8));
-	return ctl[r];
-}
-
-static void ctl_write(byte r, word v)
-{
-	if (ctl_is16(r)) {
-		ctl[r] = (byte)v;
-		ctl[(byte)(r + 1)] = (byte)(v >> 8);
-	} else {
-		ctl[r] = (byte)v;
 	}
 }
 
@@ -838,33 +1394,34 @@ static void do_io_block(int dir, int word_io, int is_out, int repeat)
 	word hl = get_hl();
 	byte c = z80.c;
 
+	if (io_priv_trapped())
+		return;
+
 	do {
 		word port = (word)(((word)b << 8) | c);
 		if (!is_out) {
 			if (word_io) {
-				byte lo = input(port);
-				byte hi = input(port);
-				wr8(hl, lo);
-				wr8((word)(hl + 1), hi);
+				word v = io_in16(port);
+				wr8(hl, (byte)(v & 0xff));
+				wr8((word)(hl + 1), (byte)(v >> 8));
 				hl = (word)(hl + (dir * 2));
 			} else {
-				wr8(hl, input(port));
+				wr8(hl, io_in8(port));
 				hl = (word)(hl + dir);
 			}
 		} else {
 			if (word_io) {
-				byte lo = rd8(hl);
-				byte hi = rd8((word)(hl + 1));
-				output(port, lo);
-				output(port, hi);
+				word v = (word)(rd8(hl) |
+				    ((word)rd8((word)(hl + 1)) << 8));
+				io_out16(port, v);
 				hl = (word)(hl + (dir * 2));
 			} else {
-				output(port, rd8(hl));
+				io_out8(port, rd8(hl));
 				hl = (word)(hl + dir);
 			}
 		}
 		b = (byte)(b - 1);
-	} while (repeat && b != 0);
+	} while (repeat && b != 0 && !trap_req);
 
 	z80.b = b;
 	set_hl(hl);
@@ -967,30 +1524,36 @@ static void exec_ed_plain(void)
 		case 0x9A: do_io_block(-1, 1, 0, 1); return;	/* INDRW */
 		case 0x9B: do_io_block(-1, 1, 1, 1); return;	/* OTDRW */
 		case 0x86: {					/* LDUD A,(HL) */
-			z80.a = rd8(get_hl());
+			if (need_system()) return;
+			z80.a = read8_mode(get_hl(), 1, 0);
 			z80.f &= (byte)~FC;
 			return;
 		}
 		case 0x8E: {					/* LDUD (HL),A */
-			wr8(get_hl(), z80.a);
+			if (need_system()) return;
+			write8_mode(get_hl(), 1, 0, z80.a);
 			z80.f &= (byte)~FC;
 			return;
 		}
 		case 0x96: {					/* LDUP A,(HL) */
-			z80.a = rd8(get_hl());
+			if (need_system()) return;
+			z80.a = read8_mode(get_hl(), 1, 1);
 			z80.f &= (byte)~FC;
 			return;
 		}
 		case 0x9E: {					/* LDUP (HL),A */
-			wr8(get_hl(), z80.a);
+			if (need_system()) return;
+			write8_mode(get_hl(), 1, 1, z80.a);
 			z80.f &= (byte)~FC;
 			return;
 		}
 		case 0x87:					/* LDCTL HL,USP */
-			set_hl(z80.usp);
+			if (need_system()) return;
+			set_hl(usp_get());
 			return;
 		case 0x8F:					/* LDCTL USP,HL */
-			z80.usp = get_hl();
+			if (need_system()) return;
+			usp_set(get_hl());
 			return;
 		case 0xA0: do_ldx(1, 0); return;		/* LDI */
 		case 0xA8: do_ldx(-1, 0); return;		/* LDD */
@@ -1009,18 +1572,13 @@ static void exec_ed_plain(void)
 		case 0xB3: do_io_block(1, 0, 1, 1); return;	/* OTIR */
 		case 0xBB: do_io_block(-1, 0, 1, 1); return;	/* OTDR */
 		case 0xB7: {					/* INW HL,(C) */
-			word port = get_bc();
-			byte lo = input(port);
-			byte hi = input(port);
-			set_hl((word)(lo | ((word)hi << 8)));
+			if (io_priv_trapped()) return;
+			set_hl(io_in16(get_bc()));
 			return;
 		}
 		case 0xBF: {					/* OUTW (C),HL */
-			word port = get_bc();
-			byte lo = z80.l;
-			byte hi = z80.h;
-			output(port, lo);
-			output(port, hi);
+			if (io_priv_trapped()) return;
+			io_out16(get_bc(), get_hl());
 			return;
 		}
 		default:
@@ -1057,10 +1615,12 @@ static void exec_ed_plain(void)
 			return;
 		}
 		if (op == 0x55) {				/* RETIL */
-			word msr = rd16(z80.sp);
-			word npc = rd16((word)(z80.sp + 2));
+			word msr, npc;
+			if (need_system()) return;
+			msr = rd16(z80.sp);
+			npc = rd16((word)(z80.sp + 2));
 			z80.sp = (word)(z80.sp + 4);
-			ctl_write(0x00, msr);
+			msr_set(msr);
 			z80.pc = npc;
 			return;
 		}
@@ -1072,15 +1632,16 @@ static void exec_ed_plain(void)
 		}
 		if (op == 0x45 || op == 0x4D || op == 0x5D ||
 		    op == 0x75 || op == 0x7D) {
+			if (need_system()) return;
 			z80.pc = pop16();
 			return;
 		}
-		if (op == 0x46) { z80.im = 0; return; }
-		if (op == 0x56) { z80.im = 1; return; }
-		if (op == 0x5E) { z80.im = 2; return; }
-		if (op == 0x4E) { z80.im = 3; return; }
-		if (op == 0x47) { z80.i = z80.a; return; }
-		if (op == 0x4F) { z80.r = z80.a; return; }
+		if (op == 0x46) { if (!need_system()) z80.im = 0; return; }
+		if (op == 0x56) { if (!need_system()) z80.im = 1; return; }
+		if (op == 0x5E) { if (!need_system()) z80.im = 2; return; }
+		if (op == 0x4E) { if (!need_system()) z80.im = 3; return; }
+		if (op == 0x47) { if (!need_system()) z80.i = z80.a; return; }
+		if (op == 0x4F) { if (!need_system()) z80.r = z80.a; return; }
 		if (op == 0x57 || op == 0x5F) {
 			byte v = (op == 0x57) ? z80.i : z80.r;
 			byte f = (byte)(z80.f & FC);
@@ -1109,38 +1670,53 @@ static void exec_ed_plain(void)
 			return;
 		}
 		if (op == 0x66) {				/* LDCTL HL,(C) */
+			if (need_system()) return;
 			set_hl(ctl_read(z80.c));
 			return;
 		}
 		if (op == 0x6E) {				/* LDCTL (C),HL */
+			if (need_system()) return;
 			ctl_write(z80.c, get_hl());
 			return;
 		}
 		if (op == 0x70) {				/* TSTI (C) */
-			byte v = input(get_bc());
-			byte f = (byte)(z80.f & FC);
+			byte v;
+			byte f;
+			if (io_priv_trapped()) return;
+			v = io_in8(get_bc());
+			f = (byte)(z80.f & FC);
 			if (v & 0x80) f |= FS;
 			if (v == 0) f |= FZ;
 			if (parity_even(v)) f |= FPV;
 			z80.f = f;
 			return;
 		}
+		if (op == 0x71) {				/* SC nn */
+			word nn = fetch16();
+			take_trap(TV_SYSCALL, z80.pc, 1, nn, 0);
+			return;
+		}
 		if (op == 0x77 || op == 0x7E) {		/* DI mask */
-			byte mask = fetch8();
-			ctl[0x00] &= (byte)~(mask & 0x7f);
-			z80.iff1 = z80.iff2 = 0;
+			byte mask;
+			if (need_system()) return;
+			mask = fetch8();
+			msr_set((word)(msr_get() & ~(mask & MSR_E)));
 			return;
 		}
 		if (op == 0x7F) {				/* EI mask */
-			byte mask = fetch8();
-			ctl[0x00] |= (byte)(mask & 0x7f);
-			z80.iff1 = z80.iff2 = 1;
+			byte mask;
+			if (need_system()) return;
+			mask = fetch8();
+			msr_set((word)(msr_get() | (mask & MSR_E)));
 			return;
 		}
 		if ((op & 7) == 0) {				/* IN R,(C), field != 6 */
 			int field = (op >> 3) & 7;
-			byte v = input(get_bc());
-			byte f = (byte)(z80.f & FC);
+			byte v;
+			byte f;
+			if (io_priv_trapped()) return;
+			v = io_in8(get_bc());
+			f = (byte)(z80.f & FC);
 			if (v & 0x80) f |= FS;
 			if (v == 0) f |= FZ;
 			if (parity_even(v)) f |= FPV;
@@ -1151,9 +1727,11 @@ static void exec_ed_plain(void)
 		}
 		if ((op & 7) == 1) {				/* OUT (C),R */
 			int field = (op >> 3) & 7;
-			byte v = (field == 6) ? 0 : z280_r8(&z80, field, 0);
+			byte v;
+			if (io_priv_trapped()) return;
+			v = (field == 6) ? 0 : z280_r8(&z80, field, 0);
 			if (field == 7) v = z80.a;
-			output(get_bc(), v);
+			io_out8(get_bc(), v);
 			return;
 		}
 		if ((op & 0x0f) == 0x02 && op >= 0x42 && op <= 0x72) {
@@ -1298,10 +1876,12 @@ static void exec_ed_prefixed(int prefix, byte op)
 			return;
 		}
 		if (op == 0x66) {			/* LDCTL dst,(C) */
+			if (need_system()) return;
 			set_idx(prefix, ctl_read(z80.c));
 			return;
 		}
 		if (op == 0x6E) {			/* LDCTL (C),src */
+			if (need_system()) return;
 			ctl_write(z80.c, get_idx(prefix));
 			return;
 		}
@@ -1320,8 +1900,11 @@ static void exec_ed_prefixed(int prefix, byte op)
 		if ((op & 7) == 0) {			/* IN dst,(C) */
 			int field = (op >> 3) & 7;
 			Op8 o = fetch_op8(prefix, field, 0);
-			byte v = input(get_bc());
-			byte f = (byte)(z80.f & FC);
+			byte v;
+			byte f;
+			if (io_priv_trapped()) return;
+			v = io_in8(get_bc());
+			f = (byte)(z80.f & FC);
 			if (v & 0x80) f |= FS;
 			if (v == 0) f |= FZ;
 			if (parity_even(v)) f |= FPV;
@@ -1332,8 +1915,10 @@ static void exec_ed_prefixed(int prefix, byte op)
 		if ((op & 7) == 1) {			/* OUT (C),src */
 			int field = (op >> 3) & 7;
 			Op8 o = fetch_op8(prefix, field, 0);
-			byte v = read_op8(&o);
-			output(get_bc(), v);
+			byte v;
+			if (io_priv_trapped()) return;
+			v = read_op8(&o);
+			io_out8(get_bc(), v);
 			return;
 		}
 		return;
@@ -1341,24 +1926,28 @@ static void exec_ed_prefixed(int prefix, byte op)
 
 	if (op >= 0x80 && op < 0xC0) {
 		if (op == 0x87) {			/* LDCTL dst,USP */
-			set_idx(prefix, z80.usp);
+			if (need_system()) return;
+			set_idx(prefix, usp_get());
 			return;
 		}
 		if (op == 0x8F) {			/* LDCTL USP,src */
-			z80.usp = get_idx(prefix);
+			if (need_system()) return;
+			usp_set(get_idx(prefix));
 			return;
 		}
 		if (op == 0x86 || op == 0x96) {		/* LDUD/LDUP A,(XY+d) */
 			int8_t d = (int8_t)fetch8();
 			word addr = (word)((prefix == 1 ? z80.ix : z80.iy) + d);
-			z80.a = rd8(addr);
+			if (need_system()) return;
+			z80.a = read8_mode(addr, 1, op == 0x96);
 			z80.f &= (byte)~FC;
 			return;
 		}
 		if (op == 0x8E || op == 0x9E) {		/* LDUD/LDUP (XY+d),A */
 			int8_t d = (int8_t)fetch8();
 			word addr = (word)((prefix == 1 ? z80.ix : z80.iy) + d);
-			wr8(addr, z80.a);
+			if (need_system()) return;
+			write8_mode(addr, 1, op == 0x9E, z80.a);
 			z80.f &= (byte)~FC;
 			return;
 		}
@@ -1435,12 +2024,26 @@ static void exec_ed_prefixed(int prefix, byte op)
 /* ------------------------------------------------------------------ */
 /* DD/FD prefixed base opcodes                                         */
 
+static void
+do_halt(void)
+{
+	if (msr_get() & MSR_BH) {
+		request_abort_trap(TV_BREAK);
+		return;
+	}
+	if (in_user_mode()) {
+		request_abort_trap(TV_PRIV);
+		return;
+	}
+	z80.pc = (word)(z80.pc - 1);
+	status |= S_HLTA;
+}
+
 static void exec_prefixed(int prefix, byte op)
 {
 	/* HALT */
 	if (op == 0x76) {
-		z80.pc = (word)(z80.pc - 1);
-		status |= S_HLTA;
+		do_halt();
 		return;
 	}
 
@@ -1744,12 +2347,12 @@ static void exec_prefixed(int prefix, byte op)
 		z80.sp = get_idx(prefix);
 		return;
 	case 0xF3:
-		z80.iff1 = z80.iff2 = 0;
-		ctl[0x00] &= (byte)~0x7f;
+		if (need_system()) return;
+		msr_set((word)(msr_get() & ~MSR_E));
 		return;
 	case 0xFB:
-		z80.iff1 = z80.iff2 = 1;
-		ctl[0x00] |= 0x7f;
+		if (need_system()) return;
+		msr_set((word)(msr_get() | 0x7f));
 		return;
 	case 0xD9: {					/* EXX */
 		byte t;
@@ -1838,12 +2441,14 @@ static void exec_prefixed(int prefix, byte op)
 		return;
 	case 0xD3: {
 		byte n = fetch8();
-		output((word)(((word)z80.a << 8) | n), z80.a);
+		if (io_priv_trapped()) return;
+		io_out8((word)(((word)z80.a << 8) | n), z80.a);
 		return;
 	}
 	case 0xDB: {
 		byte n = fetch8();
-		z80.a = input((word)(((word)z80.a << 8) | n));
+		if (io_priv_trapped()) return;
+		z80.a = io_in8((word)(((word)z80.a << 8) | n));
 		return;
 	}
 	default:
@@ -1861,8 +2466,7 @@ static void exec_base(byte op)
 		int src = op & 7;
 		byte v;
 		if (op == 0x76) {
-			z80.pc = (word)(z80.pc - 1);
-			status |= S_HLTA;
+			do_halt();
 			return;
 		}
 		if (src == 6)
@@ -2067,12 +2671,14 @@ static void exec_base(byte op)
 	}
 	case 0xD3: {
 		byte n = fetch8();
-		output((word)(((word)z80.a << 8) | n), z80.a);
+		if (io_priv_trapped()) return;
+		io_out8((word)(((word)z80.a << 8) | n), z80.a);
 		return;
 	}
 	case 0xDB: {
 		byte n = fetch8();
-		z80.a = input((word)(((word)z80.a << 8) | n));
+		if (io_priv_trapped()) return;
+		z80.a = io_in8((word)(((word)z80.a << 8) | n));
 		return;
 	}
 	case 0xE3: {
@@ -2092,12 +2698,12 @@ static void exec_base(byte op)
 	}
 	case 0xF9: z80.sp = get_hl(); return;
 	case 0xF3:
-		z80.iff1 = z80.iff2 = 0;
-		ctl[0x00] &= (byte)~0x7f;
+		if (need_system()) return;
+		msr_set((word)(msr_get() & ~MSR_E));
 		return;
 	case 0xFB:
-		z80.iff1 = z80.iff2 = 1;
-		ctl[0x00] |= 0x7f;
+		if (need_system()) return;
+		msr_set((word)(msr_get() | 0x7f));
 		return;
 	default:
 		return;
@@ -2112,9 +2718,16 @@ z280_init(void)
 {
 	memset(&z80, 0, sizeof z80);
 	memset(ctl, 0, sizeof ctl);
-	ctl[0x02] = 0x30;	/* Bus Timing and Control reset value */
-	ctl[0xff] = 0x80;	/* Bus Timing and Initialization */
-	ctl[0x12] = 0x20;	/* Cache Control */
+	memset(pdr, 0, sizeof pdr);
+	mmu_ctl = 0;
+	pdr_ptr = 0;
+	mmu_pfi = 0;
+	trap_req = 0;
+	trap_req_vec = 0;
+	trap_req_keep = 0;
+	ctl[CR_BTC] = 0x30;	/* Bus Timing and Control reset value */
+	ctl[CR_BTI] = 0x80;	/* Bus Timing and Initialization */
+	ctl[CR_CCR] = 0x20;	/* Cache Control */
 	z80.a = z80.f = 0xff;
 	z80.b = z80.c = z80.d = z80.e = z80.h = z80.l = 0xff;
 	z80.a_ = z80.f_ = 0xff;
@@ -2124,7 +2737,7 @@ z280_init(void)
 	z80.wz = 0xffff;
 	z80.pc = 0;
 	z80.usp = 0;
-	z80.ssp = 0;
+	z80.ssp = 0xffff;
 	z80.im = 0;
 	z80.iff1 = z80.iff2 = 0;
 }
@@ -2134,11 +2747,27 @@ z280_step(void)
 {
 	int prefix = 0;
 	byte op;
+	z80_t saved;
 
 	if (unhalt) {
 		status &= (byte)~S_HLTA;
 		unhalt = 0;
 	}
+	if (msr_get() & MSR_SSP) {
+		take_trap(TV_SINGLE, z80.pc, 0, 0, 1);
+		return;
+	}
+	if (take_interrupt())
+		return;
+	if (msr_get() & MSR_SS) {
+		word m = msr_get();
+		msr_set((word)(m | MSR_SSP));
+	}
+
+	saved = z80;
+	trap_req = 0;
+	trap_req_keep = 0;
+
 	op = fetch8();
 	while (op == 0xDD || op == 0xFD) {
 		prefix = (op == 0xDD) ? 1 : 2;
@@ -2152,19 +2781,27 @@ z280_step(void)
 		} else {
 			exec_cb_plain(fetch8());
 		}
-		return;
-	}
-	if (op == 0xED) {
+	} else if (op == 0xED) {
 		if (prefix)
 			exec_ed_prefixed(prefix, fetch8());
 		else
 			exec_ed_plain();
-		return;
-	}
-	if (prefix)
+	} else if (prefix)
 		exec_prefixed(prefix, op);
 	else
 		exec_base(op);
+
+	if (trap_req) {
+		int vec = trap_req_vec;
+		int keep = trap_req_keep;
+		trap_req = 0;
+		trap_req_keep = 0;
+		if (keep)
+			z80.pc = saved.pc;
+		else
+			z80 = saved;
+		take_trap(vec, saved.pc, 0, 0, trap_clears_ssp(vec));
+	}
 }
 
 void
