@@ -54,6 +54,7 @@ module z280_tiny (
     wire        retire_pc_we;
     wire [15:0] retire_pc;
     wire        halted;
+    wire        irq_en, msr_ss, msr_ssp;
 
     // --------------------------------------------------------------
     // execution bus request
@@ -61,6 +62,7 @@ module z280_tiny (
     wire        x_req;
     wire        x_we;
     wire        x_io;
+    wire        x_inta;
     wire [23:0] x_pa;
     wire [7:0]  x_wdata;
     reg         x_done;
@@ -68,6 +70,8 @@ module z280_tiny (
 
     z280_front u_front (
         .clk(clk), .reset_n(reset_n), .halted(halted),
+        .int_n(int_n), .nmi_n(nmi_n),
+        .irq_en(irq_en), .msr_ss(msr_ss), .msr_ssp(msr_ssp),
         .f_req(f_req), .f_addr(f_addr), .f_xlate_fault(fetch_fault),
         .f_done(f_done), .f_rdata(f_rdata),
         .retire_pulse(retire_pulse), .retire_pc_we(retire_pc_we),
@@ -85,8 +89,9 @@ module z280_tiny (
         .f_vaddr(f_addr), .fetch_pa(fetch_pa), .fetch_fault(fetch_fault),
         .retire_pulse(retire_pulse), .retire_pc_we(retire_pc_we),
         .retire_pc(retire_pc), .halted(halted),
-        .x_req(x_req), .x_we(x_we), .x_io(x_io), .x_pa(x_pa),
-        .x_wdata(x_wdata), .x_done(x_done), .x_rdata(x_rdata)
+        .irq_en(irq_en), .msr_ss(msr_ss), .msr_ssp(msr_ssp),
+        .x_req(x_req), .x_we(x_we), .x_io(x_io), .x_inta(x_inta),
+        .x_pa(x_pa), .x_wdata(x_wdata), .x_done(x_done), .x_rdata(x_rdata)
     );
 
     // --------------------------------------------------------------
@@ -132,7 +137,7 @@ module z280_tiny (
                     iorq_r <= ~x_io;
                     rd_r <= x_we;
                     wr_r <= ~x_we;
-                    m1_r <= 1'b1;
+                    m1_r <= x_inta ? 1'b0 : 1'b1;
                     bstate <= B_ACT;
                 end else if (f_ok) begin
                     b_owner <= 1'b0;       // front fetch
@@ -202,6 +207,11 @@ module z280_front (
     input  wire        clk,
     input  wire        reset_n,
     input  wire        halted,
+    input  wire        int_n,
+    input  wire        nmi_n,
+    input  wire        irq_en,
+    input  wire        msr_ss,
+    input  wire        msr_ssp,
     output reg         f_req,
     output reg  [15:0] f_addr,
     input  wire        f_xlate_fault,
@@ -237,7 +247,8 @@ module z280_front (
         S_REQ_OP = 4'd0, S_LOOKUP = 4'd1, S_EXTRACT = 4'd2,
         S_REQ_OPERAND = 4'd3, S_WAIT_RETIRE = 4'd4,
         S_REQ_CB_DISP = 4'd5, S_REQ_CB_OP = 4'd6,
-        S_REQ_CB_OP_IDX = 4'd7, S_HALTED = 4'd8;
+        S_REQ_CB_OP_IDX = 4'd7, S_HALTED = 4'd8,
+        S_BOUNDARY = 4'd9;
 
     reg [3:0] state;
     reg [15:0] pc;
@@ -249,10 +260,15 @@ module z280_front (
     reg [2:0]  extra;
     reg [1:0]  oper_idx;
     reg [7:0]  op_tmp [0:3];
+    reg        nmi_prev, nmi_pending;
+    reg        ss_step_armed;
 
     always @(posedge clk) begin
         if (!reset_n) begin
-            state <= S_REQ_OP;
+            state <= S_BOUNDARY;
+            nmi_prev <= 1'b1;
+            nmi_pending <= 1'b0;
+            ss_step_armed <= 1'b0;
             pc <= 16'h0000;
             instr_pc <= 16'h0000;
             first_byte <= 1'b1;
@@ -274,7 +290,46 @@ module z280_front (
             extra <= 3'd0;
             oper_idx <= 2'd0;
         end else begin
+            nmi_prev <= nmi_n;
+            if (nmi_prev && !nmi_n)
+                nmi_pending <= 1'b1;
             case (state)
+            S_BOUNDARY: begin
+                if (ss_step_armed || msr_ssp) begin
+                    ss_step_armed <= 1'b0;
+                    valid <= 1'b1;
+                    entry <= UADDR_TRAP_SINGLE;
+                    pfx <= 2'd0;
+                    ir <= 8'h00;
+                    op0 <= 8'h00; op1 <= 8'h00; op2 <= 8'h00; op3 <= 8'h00;
+                    bundle_pc <= pc;
+                    next_pc <= pc;
+                    state <= S_WAIT_RETIRE;
+                end else if (nmi_pending) begin
+                    nmi_pending <= 1'b0;
+                    valid <= 1'b1;
+                    entry <= UADDR_TRAP_NMI;
+                    pfx <= 2'd0;
+                    ir <= 8'h00;
+                    op0 <= 8'h00; op1 <= 8'h00; op2 <= 8'h00; op3 <= 8'h00;
+                    bundle_pc <= pc;
+                    next_pc <= pc;
+                    state <= S_WAIT_RETIRE;
+                end else if (!int_n && irq_en) begin
+                    valid <= 1'b1;
+                    entry <= UADDR_TRAP_INT;
+                    pfx <= 2'd0;
+                    ir <= 8'h00;
+                    op0 <= 8'h00; op1 <= 8'h00; op2 <= 8'h00; op3 <= 8'h00;
+                    bundle_pc <= pc;
+                    next_pc <= pc;
+                    state <= S_WAIT_RETIRE;
+                end else begin
+                    if (msr_ss)
+                        ss_step_armed <= 1'b1;
+                    state <= S_REQ_OP;
+                end
+            end
             S_REQ_OP: begin
                 if (!f_req) begin
                     f_req <= 1'b1;
@@ -467,12 +522,12 @@ module z280_front (
                     if (halted)
                         state <= S_HALTED;
                     else
-                        state <= S_REQ_OP;
+                        state <= S_BOUNDARY;
                 end
             end
             S_HALTED: begin
                 if (!halted) begin
-                    state <= S_REQ_OP;
+                    state <= S_BOUNDARY;
                     first_byte <= 1'b1;
                     idx_pfx <= 2'd0;
                     ed_mode <= 1'b0;
@@ -545,9 +600,13 @@ module z280_exec (
     output wire        retire_pc_we,
     output reg  [15:0] retire_pc,
     output reg         halted,
+    output wire        irq_en,
+    output wire        msr_ss,
+    output wire        msr_ssp,
     output reg         x_req,
     output reg         x_we,
     output reg         x_io,
+    output reg         x_inta,
     output reg  [23:0] x_pa,
     output reg  [7:0]  x_wdata,
     input  wire        x_done,
@@ -563,7 +622,9 @@ module z280_exec (
         OP_CTL_RD = 5'd15, OP_CTL_WR = 5'd16, OP_SET_TRAP = 5'd17,
         OP_PC_SET = 5'd18, OP_SWAP_SP = 5'd19, OP_UCALL = 5'd20,
         OP_URET = 5'd21, OP_RETIRE = 5'd22, OP_HALT = 5'd23,
-        OP_FORCE_SYS = 5'd24;
+        OP_FORCE_SYS = 5'd24, OP_INTA = 5'd25, OP_SET_TRAP_PC = 5'd26,
+        OP_MAR_TRAP_PC = 5'd27, OP_FORCE_USER = 5'd28,
+        OP_FORCE_UPROG = 5'd29, OP_RD_DYN = 5'd30;
 
     localparam [4:0]
         C_ = 5'd0, B_ = 5'd1, E_ = 5'd2, D_ = 5'd3,
@@ -575,15 +636,17 @@ module z280_exec (
 
     localparam [5:0]
         V_OP0 = 6'd32, V_OP1 = 6'd33, V_OP2 = 6'd34, V_OP3 = 6'd35,
-        V_IR = 6'd36, V_PFX = 6'd37,
+        V_D0 = 6'd36, V_40 = 6'd37,
         V_PC_NEXT_L = 6'd38, V_PC_NEXT_H = 6'd39,
-        V_ZERO = 6'd40, V_ONE = 6'd41, V_FF = 6'd42,
+        V_ZERO = 6'd40, V_ONE = 6'd41, V_04 = 6'd42,
         V_MAR_L = 6'd43, V_MAR_H = 6'd44,
         V_IDXL = 6'd45, V_IDXH = 6'd46,
-        V_IRSRC = 6'd47, V_CBREG = 6'd48, V_TRAPVEC = 6'd49,
+        V_IRSRC = 6'd47, V_CBREG = 6'd48, V_E9 = 6'd49,
         V_CUR_PC_L = 6'd50, V_CUR_PC_H = 6'd51,
         V_TWO = 6'd52, V_THREE = 6'd53, V_7F = 6'd54,
-        V_80 = 6'd55, V_BF = 6'd56;
+        V_80 = 6'd55, V_BF = 6'd56, V_FE = 6'd57, V_70 = 6'd58,
+        V_FD = 6'd59, V_11 = 6'd60, V_C4 = 6'd61, V_0F = 6'd62,
+        V_F0 = 6'd63;
 
     localparam [4:0]
         F_ADD = 5'd0, F_ADC = 5'd1, F_SUB = 5'd2, F_SBC = 5'd3,
@@ -597,8 +660,8 @@ module z280_exec (
 
     // microcode ROM: two 20-bit halves so each fits an altsyncram
     // block-ROM inference cleanly (depth 1024)
-    reg [19:0] urom_lo [0:1023];
-    reg [19:0] urom_hi [0:1023];
+    reg [19:0] urom_lo [0:2047];
+    reg [19:0] urom_hi [0:2047];
     initial begin
         $readmemh("rtl/z280_ucode_lo.hex", urom_lo);
         $readmemh("rtl/z280_ucode_hi.hex", urom_hi);
@@ -618,7 +681,9 @@ module z280_exec (
     reg [31:0] pdr_valid;             // descriptor V bit per PDR
     reg [31:0] pdr_mod;               // descriptor M bit per PDR
     reg        trap_has_reason;
+    reg        trap_clear_ssp;
     reg [6:0]  trap_vec;
+    reg [7:0]  trap_vec_pc;
     reg        cc_true;
 
     // sequencer state
@@ -631,6 +696,7 @@ module z280_exec (
     reg [2:0]  ret_sp;
     reg        fault;
     reg        force_sys;
+    reg        force_user, force_prog;
     reg        bus_started;
     reg        io_word_pending;
     reg [7:0]  io_pend_data;
@@ -675,8 +741,9 @@ module z280_exec (
     wire [4:0] dx_pi;
     wire [23:0] dx_pa;
     z280_mmu_xlate u_dx (
-        .la(mar[15:0]), .prog(1'b0), .wr(uop == OP_MEM_WR),
-        .user(msr[14] && !force_sys), .mmu_ctl(mmu_ctl), .pdr_flat(pdr_flat),
+        .la(mar[15:0]), .prog(force_prog), .wr(uop == OP_MEM_WR),
+        .user(force_user ? 1'b1 : (msr[14] && !force_sys)),
+        .mmu_ctl(mmu_ctl), .pdr_flat(pdr_flat),
         .fault(dx_fault), .pi(dx_pi), .pa(dx_pa)
     );
     wire data_xfault = mem_phys ? 1'b0 : dx_fault;
@@ -699,13 +766,13 @@ module z280_exec (
         V_OP1: OUT = b_op1; \
         V_OP2: OUT = b_op2; \
         V_OP3: OUT = b_op3; \
-        V_IR:  OUT = b_ir; \
-        V_PFX: OUT = {6'b0, b_pfx}; \
+        V_D0: OUT = 8'hd0; \
+        V_40: OUT = 8'h40; \
         V_PC_NEXT_L: OUT = b_nextpc[7:0]; \
         V_PC_NEXT_H: OUT = b_nextpc[15:8]; \
         V_ZERO: OUT = 8'h00; \
         V_ONE:  OUT = 8'h01; \
-        V_FF:   OUT = 8'hff; \
+        V_04:   OUT = 8'h04; \
         V_MAR_L: OUT = mar[7:0]; \
         V_MAR_H: OUT = mar[15:8]; \
         V_IDXL: OUT = (b_pfx == 2'd1) ? rf[16] : \
@@ -734,7 +801,7 @@ module z280_exec (
             3'd7: OUT = rf[7]; \
             default: OUT = 8'h00; \
             endcase \
-        V_TRAPVEC: OUT = {1'b0, trap_vec}; \
+        V_E9:   OUT = 8'he9; \
         V_CUR_PC_L: OUT = b_pc[7:0]; \
         V_CUR_PC_H: OUT = b_pc[15:8]; \
         V_TWO:  OUT = 8'h02; \
@@ -742,6 +809,13 @@ module z280_exec (
         V_7F:   OUT = 8'h7f; \
         V_80:   OUT = 8'h80; \
         V_BF:   OUT = 8'hbf; \
+        V_FE:   OUT = 8'hfe; \
+        V_70:   OUT = 8'h70; \
+        V_FD:   OUT = 8'hfd; \
+        V_11:   OUT = 8'h11; \
+        V_C4:   OUT = 8'hc4; \
+        V_0F:   OUT = 8'h0f; \
+        V_F0:   OUT = 8'hf0; \
         default: OUT = 8'h00; \
         endcase
 
@@ -966,6 +1040,15 @@ module z280_exec (
         5'd20: cond_true = (b_ir[7:6] == 2'b01);
         5'd21: cond_true = (b_pfx == 2'd0) && (b_ir[2:0] != 3'd6);
         5'd22: cond_true = (b_ir[2:0] == 3'd6);
+        5'd23: cond_true = isr[13];
+        5'd24: cond_true = (im == 2'd3);
+        5'd25: cond_true = trap_clear_ssp;
+        5'd26: cond_true = ~trap_clear_ssp;
+        5'd27: cond_true = b_ir[3];
+        5'd28: cond_true = b_ir[4];
+        5'd29: cond_true = b_ir[0];
+        5'd30: cond_true = ~b_ir[5];
+        5'd31: cond_true = (b_ir[5:3] == 3'd6);
         default: cond_true = 1'b0;
         endcase
     end
@@ -1009,7 +1092,10 @@ module z280_exec (
     always @* begin
         advance = 1'b0;
         if (state == CPU_RUN) begin
-            if (uop == OP_MEM_RD || uop == OP_MEM_WR) begin
+            if (uop == OP_INTA) begin
+                if (!bus_started) advance = 1'b0;
+                else if (x_done) advance = 1'b1;
+            end else if (uop == OP_MEM_RD || uop == OP_MEM_WR) begin
                 if (!bus_started) begin
                     if (data_xfault) advance = 1'b1;
                     else advance = 1'b0;
@@ -1040,6 +1126,9 @@ module z280_exec (
     end
 
     assign retire_pc_we = pc_we;
+    assign irq_en = msr[0];
+    assign msr_ss = msr[8];
+    assign msr_ssp = msr[9];
 
     integer i;
     reg [15:0] val16;
@@ -1052,6 +1141,50 @@ module z280_exec (
     wire [15:0] io_rd_word = io_mmu_f0 ?
                              ((mmu_ctl & 16'hcc00) | {11'b0, mmu_pfi}) :
                              pdr_rd_desc;
+
+    // dynamic IR-selected operand for Z280 word/bytem operations
+    reg [7:0] rd_dyn_val;
+    reg [7:0] idxl_v, idxh_v, spl_v, sph_v;
+    always @* begin
+        idxl_v = (b_pfx == 2'd1) ? rf[16] :
+                 (b_pfx == 2'd2) ? rf[18] : rf[4];
+        idxh_v = (b_pfx == 2'd1) ? rf[17] :
+                 (b_pfx == 2'd2) ? rf[19] : rf[5];
+        spl_v = (msr[14] && !force_sys) ? rf[22] : rf[20];
+        sph_v = (msr[14] && !force_sys) ? rf[23] : rf[21];
+        rd_dyn_val = 8'h00;
+        case (uopt[1:0])
+        2'd0: begin
+            case (b_ir[5:3])
+            3'd0: rd_dyn_val = rf[1];
+            3'd1: rd_dyn_val = rf[0];
+            3'd2: rd_dyn_val = rf[3];
+            3'd3: rd_dyn_val = rf[2];
+            3'd4: rd_dyn_val = idxh_v;
+            3'd5: rd_dyn_val = idxl_v;
+            3'd7: rd_dyn_val = rf[7];
+            default: rd_dyn_val = 8'h00;
+            endcase
+        end
+        2'd1: begin
+            case (b_ir[5:4])
+            2'd0: rd_dyn_val = rf[0];
+            2'd1: rd_dyn_val = rf[2];
+            2'd2: rd_dyn_val = idxl_v;
+            default: rd_dyn_val = spl_v;
+            endcase
+        end
+        2'd2: begin
+            case (b_ir[5:4])
+            2'd0: rd_dyn_val = rf[1];
+            2'd1: rd_dyn_val = rf[3];
+            2'd2: rd_dyn_val = idxh_v;
+            default: rd_dyn_val = sph_v;
+            endcase
+        end
+        default: rd_dyn_val = 8'h00;
+        endcase
+    end
 
     // --------------------------------------------------------------
     // single-port register-file write plan (one byte register and/or
@@ -1081,6 +1214,11 @@ module z280_exec (
         if (state == CPU_RUN) begin
             if (uop == OP_MOV) begin
                 `RF_WRITE(ua, src_b)
+            end else if (uop == OP_RD_DYN) begin
+                `RF_WRITE(ua, rd_dyn_val)
+            end else if (uop == OP_INTA) begin
+                if (bus_started && x_done)
+                    `RF_WRITE(ua, x_rdata)
             end else if (uop == OP_MEM_RD) begin
                 if (bus_started && x_done)
                     `RF_WRITE(ua, x_rdata)
@@ -1130,8 +1268,8 @@ module z280_exec (
 
     // registered-address block ROM read (single synchronous port)
     always @(posedge clk) begin
-        uir_lo <= urom_lo[rom_addr[9:0]];
-        uir_hi <= urom_hi[rom_addr[9:0]];
+        uir_lo <= urom_lo[rom_addr[10:0]];
+        uir_hi <= urom_hi[rom_addr[10:0]];
     end
 
     // --------------------------------------------------------------
@@ -1172,10 +1310,14 @@ module z280_exec (
             pdr_ptr <= 8'h00;
             mmu_pfi <= 5'd0;
             trap_has_reason <= 1'b0;
+            trap_clear_ssp <= 1'b0;
             trap_vec <= 7'd0;
+            trap_vec_pc <= 8'd0;
             cc_true <= 1'b0;
             fault <= 1'b0;
             force_sys <= 1'b0;
+            force_user <= 1'b0;
+            force_prog <= 1'b0;
             bus_started <= 1'b0;
             io_word_pending <= 1'b0;
             io_pend_data <= 8'h00;
@@ -1188,6 +1330,7 @@ module z280_exec (
             x_req <= 1'b0;
             x_we <= 1'b0;
             x_io <= 1'b0;
+            x_inta <= 1'b0;
             x_pa <= 24'd0;
             x_wdata <= 8'h00;
         end else begin
@@ -1202,11 +1345,15 @@ module z280_exec (
                     bus_started <= 1'b0;
                     fault <= 1'b0;
                     force_sys <= 1'b0;
+                    force_user <= 1'b0;
+                    force_prog <= 1'b0;
                     io_word_pending <= 1'b0;
                     pc_we <= 1'b0;
                     pc_new <= 16'h0000;
                     trap_has_reason <= 1'b0;
+                    trap_clear_ssp <= 1'b0;
                     x_req <= 1'b0;
+                    x_inta <= 1'b0;
                 end
             end else if (state == CPU_FETCH) begin
                 state <= CPU_RUN;
@@ -1217,7 +1364,23 @@ module z280_exec (
                 // ----------------------------------------------
                 // bus-request handling for MEM/IO micro-ops
                 // ----------------------------------------------
-                if (uop == OP_MEM_RD || uop == OP_MEM_WR) begin
+                if (uop == OP_INTA) begin
+                    if (!bus_started) begin
+                        x_req <= 1'b1;
+                        x_we <= 1'b0;
+                        x_io <= 1'b1;
+                        x_inta <= 1'b1;
+                        x_pa <= 24'd0;
+                        x_wdata <= 8'h00;
+                        bus_started <= 1'b1;
+                        fault <= 1'b0;
+                    end else if (x_done) begin
+                        x_req <= 1'b0;
+                        x_inta <= 1'b0;
+                        bus_started <= 1'b0;
+                        fault <= 1'b0;
+                    end
+                end else if (uop == OP_MEM_RD || uop == OP_MEM_WR) begin
                     if (!bus_started) begin
                         if (data_xfault) begin
                             fault <= 1'b1;
@@ -1318,6 +1481,10 @@ module z280_exec (
                         trapbase = {itv[15:8], itv[7:0] & 8'hf0, 8'h00};
                         mar <= trapbase + {16'b0, 1'b0, trap_vec};
                     end
+                    OP_MAR_TRAP_PC: begin
+                        trapbase = {itv[15:8], itv[7:0] & 8'hf0, 8'h00};
+                        mar <= trapbase + {16'b0, 1'b0, trap_vec_pc};
+                    end
                     OP_ALU, OP_ALU_IR: ;
                     OP_ALU_CB: ;
                     OP_EVAL_CC:
@@ -1361,7 +1528,12 @@ module z280_exec (
                     end
                     OP_SET_TRAP: begin
                         trap_vec <= uopt[6:0];
+                        trap_vec_pc <= {1'b0, uopt[6:0]} + 8'd2;
                         trap_has_reason <= ub[0];
+                        trap_clear_ssp <= ub[1];
+                    end
+                    OP_SET_TRAP_PC: begin
+                        trap_vec_pc <= src_a;
                     end
                     OP_PC_SET: begin
                         pc_we <= 1'b1;
@@ -1389,12 +1561,22 @@ module z280_exec (
                     OP_FORCE_SYS: begin
                         force_sys <= 1'b1;
                     end
+                    OP_FORCE_USER: begin
+                        force_user <= 1'b1;
+                        force_prog <= 1'b0;
+                    end
+                    OP_FORCE_UPROG: begin
+                        force_user <= 1'b1;
+                        force_prog <= 1'b1;
+                    end
                     OP_RETIRE: begin
                         state <= CPU_RET;
                         retire_pulse <= 1'b1;
                         retire_pc <= pc_new;
                         bus_started <= 1'b0;
                         force_sys <= 1'b0;
+                        force_user <= 1'b0;
+                        force_prog <= 1'b0;
                     end
                     default: ;
                     endcase

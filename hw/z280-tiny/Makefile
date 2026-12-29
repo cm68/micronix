@@ -1,6 +1,6 @@
 IVERILOG = iverilog -g2005 -I rtl
 BUILD = build
-TESTS = tb_basic tb_isa tb_z280
+TESTS = tb_basic tb_isa tb_z280 tb_int tb_more
 
 all: gen $(addprefix $(BUILD)/,$(TESTS))
 	@for t in $(TESTS); do echo "== $$t =="; ./$(BUILD)/$$t || exit 1; done

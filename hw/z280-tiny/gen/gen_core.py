@@ -29,7 +29,8 @@ OPS = [
     "MAR_TRAP", "MEM_RD", "MEM_WR", "IO_RD", "IO_WR",
     "ALU", "ALU_IR", "ALU_CB", "EVAL_CC", "CTL_RD", "CTL_WR",
     "SET_TRAP", "PC_SET", "SWAP_SP", "UCALL", "URET", "RETIRE",
-    "HALT", "FORCE_SYS"
+    "HALT", "FORCE_SYS", "INTA", "SET_TRAP_PC", "MAR_TRAP_PC",
+    "FORCE_USER", "FORCE_UPROG", "RD_DYN"
 ]
 OP = {name: i for i, name in enumerate(OPS)}
 
@@ -37,8 +38,8 @@ CONDS = [
     "NEVER", "ALWAYS", "Z", "NZ", "C", "NC", "PE", "PO", "P", "M",
     "USER", "SYS", "FAULT", "NOFAULT", "PFX_NZ", "PFX_Z",
     "CCT", "CCF", "HASR", "HASR_N", "CB_BIT", "CB_REG", "IR_MEM",
-    "NEVER2", "NEVER3", "NEVER4", "NEVER5", "NEVER6", "NEVER7",
-    "NEVER8", "NEVER9", "NEVER10"
+    "ISRVEC", "IM3", "CLRSSP", "NOCLRSSP", "BLK_DEC", "BLK_REP",
+    "BLK_OUT", "BLK_WORD", "MUL_MEM", "NEVER10"
 ]
 COND = {name: i for i, name in enumerate(CONDS)}
 SEQ = COND["NEVER"]
@@ -61,14 +62,16 @@ T0, T1, T2, T3, T4, T5, T6, T7 = range(24, 32)
 
 # virtual sources (6-bit source index)
 OP0, OP1, OP2, OP3 = 32, 33, 34, 35
-V_IR, V_PFX = 36, 37
+V_D0, V_40 = 36, 37
 PC_NEXT_L, PC_NEXT_H = 38, 39
-V_ZERO, V_ONE, V_FF = 40, 41, 42
+V_ZERO, V_ONE, V_04 = 40, 41, 42
 MAR_L, MAR_H = 43, 44
 IDXL, IDXH = 45, 46
-IRSRC, CBREG, TRAPVEC = 47, 48, 49
+IRSRC, CBREG, V_E9 = 47, 48, 49
 CUR_PC_L, CUR_PC_H = 50, 51
 V_TWO, V_THREE, V_7F, V_80, V_BF = 52, 53, 54, 55, 56
+V_FE, V_70, V_FD = 57, 58, 59
+V_11, V_C4, V_0F, V_F0 = 60, 61, 62, 63
 
 # Z80 r field -> register, with H/L as protocol-dependent IDX virtuals
 R8 = [B, C, D, E, IDXH, IDXL, -1, A]
@@ -119,7 +122,7 @@ class Asm:
             if label not in self.labels:
                 raise RuntimeError("undefined label " + label)
             self.code[idx][5] = self.labels[label]
-        if len(self.code) > 1024:
+        if len(self.code) > 2048:
             raise RuntimeError("microcode too big: %d" % len(self.code))
         return self.code
 
@@ -237,22 +240,62 @@ P.uret()
 # ----------------------------------------------------------------------
 # trap entry
 # ----------------------------------------------------------------------
+def set_trap(vec, has_reason=0, clear_ssp=0):
+    P.emit("SET_TRAP", opt=vec, b=(1 if has_reason else 0) | (2 if clear_ssp else 0))
+
 P.label("TRAP_PRIV")
 mov(T2, CUR_PC_L)
 mov(T3, CUR_PC_H)
-P.emit("SET_TRAP", opt=0x54, b=0, cond=ALW, tgt="TRAP_COMMON")
+set_trap(0x54)
+P.jmp("TRAP_COMMON")
 
 P.label("TRAP_ACCESS_CUR")
 mov(T2, CUR_PC_L)
 mov(T3, CUR_PC_H)
-P.emit("SET_TRAP", opt=0x4c, b=0, cond=ALW, tgt="TRAP_COMMON")
+set_trap(0x4c)
+P.jmp("TRAP_COMMON")
+
+P.label("TRAP_SINGLE")
+mov(T2, CUR_PC_L)
+mov(T3, CUR_PC_H)
+set_trap(0x3c, clear_ssp=1)
+P.jmp("TRAP_COMMON")
+
+P.label("TRAP_DIV")
+mov(T2, CUR_PC_L)
+mov(T3, CUR_PC_H)
+set_trap(0x44)
+P.jmp("TRAP_COMMON")
 
 P.label("TRAP_SC")
 mov(T2, PC_NEXT_L)
 mov(T3, PC_NEXT_H)
 mov(T0, OP0)
 mov(T1, OP1)
-P.emit("SET_TRAP", opt=0x50, b=1, cond=ALW, tgt="TRAP_COMMON")
+set_trap(0x50, has_reason=1)
+P.jmp("TRAP_COMMON")
+
+P.label("TRAP_NMI")
+mov(T2, CUR_PC_L)
+mov(T3, CUR_PC_H)
+set_trap(0x04)
+P.jmp("TRAP_COMMON")
+
+P.label("TRAP_INT")
+P.emit("INTA", a=T0)
+mov(T1, V_ZERO)
+mov(T2, CUR_PC_L)
+mov(T3, CUR_PC_H)
+P.jif("ISRVEC", "TRAP_INT_VEC")
+set_trap(0x08, has_reason=1)
+P.jmp("TRAP_COMMON")
+P.label("TRAP_INT_VEC")
+mov(T6, T0)
+alu(T6, V_FE, F_AND, noflags=True)
+alu(T6, V_70, F_ADD, noflags=True)
+set_trap(0x08, has_reason=1)
+P.emit("SET_TRAP_PC", a=T6)
+P.jmp("TRAP_COMMON")
 
 P.label("TRAP_COMMON")
 # stack saves during trap entry are system-mode data and use the system
@@ -261,6 +304,9 @@ P.emit("FORCE_SYS")
 # old MSR into T4/T5
 P.emit("CTL_RD", a=T4, opt=1)          # MSR low
 P.emit("CTL_RD", a=T5, opt=1 | 8)      # MSR high
+P.jif("NOCLRSSP", "TRAP_NO_CLRSSP")
+alu(T4, V_FD, F_AND, noflags=True)     # clear SSP (bit 9 = bit 1 of low byte)
+P.label("TRAP_NO_CLRSSP")
 # push saved PC
 mov(T6, T2)
 mov(T7, T3)
@@ -275,12 +321,12 @@ mov(T6, T0)
 mov(T7, T1)
 P.call("SUB_PUSH16")
 P.label("TRAP_NO_REASON")
-# physical trap-vector table read
+# physical trap-vector table read (MSR at trap_vec, PC at trap_vec_pc)
 P.emit("MAR_TRAP")
 mem_rd(T4, phys=True, on_fault="FAULT_FATAL")   # new MSR low
 P.emit("MAR_INC")
 mem_rd(T5, phys=True, on_fault="FAULT_FATAL")   # new MSR high
-P.emit("MAR_INC")
+P.emit("MAR_TRAP_PC")
 mem_rd(T2, phys=True, on_fault="FAULT_FATAL")   # new PC low
 P.emit("MAR_INC")
 mem_rd(T3, phys=True, on_fault="FAULT_FATAL")   # new PC high
@@ -670,18 +716,25 @@ P.label("ED_INW")
 P.emit("IO_RD", a=4, b=C, opt=3)
 P.emit("RETIRE")
 
-P.label("ED_OTIRW")
-# save flags, then write B words from HL to port C, incrementing HL and
-# decrementing B until zero (monitor uses this to load PDRs).
-mov(T6, F)
-P.label("OTIRW_LOOP")
-P.emit("IO_WR", a=4, b=C, opt=3)
-# HL++
-inc16(L, H, "OTIRW_HL")
-# B--
-alu(B, V_ONE, F_SUB)
-P.jif("NZ", "OTIRW_LOOP")
-mov(F, T6)
+P.label("ED_DI_MASK")
+P.jif("USER", "TRAP_PRIV")
+P.emit("CTL_RD", a=T0, opt=1)
+P.emit("CTL_RD", a=T1, opt=1 | 8)
+mov(T2, OP0)
+alu(T2, V_7F, F_AND, noflags=True)
+alu(T2, V_7F, F_XOR, noflags=True)
+alu(T0, T2, F_AND, noflags=True)
+P.emit("CTL_WR", a=T0, opt=1)
+P.emit("RETIRE")
+
+P.label("ED_EI_MASK")
+P.jif("USER", "TRAP_PRIV")
+P.emit("CTL_RD", a=T0, opt=1)
+P.emit("CTL_RD", a=T1, opt=1 | 8)
+mov(T2, OP0)
+alu(T2, V_7F, F_AND, noflags=True)
+alu(T0, T2, F_OR, noflags=True)
+P.emit("CTL_WR", a=T0, opt=1)
 P.emit("RETIRE")
 
 P.label("ED_IM0")
@@ -692,6 +745,630 @@ P.label("ED_IM2")
 mov(T0, V_TWO); P.emit("CTL_WR", a=T0, opt=7); P.emit("RETIRE")
 P.label("ED_IM3")
 mov(T0, V_THREE); P.emit("CTL_WR", a=T0, opt=7); P.emit("RETIRE")
+
+# ----------------------------------------------------------------------
+# 16-bit add/adc/sbc helper sequences
+# ----------------------------------------------------------------------
+def emit_add16_preserve(lo, hi, slo, shi):
+    mov(T7, F)
+    alu(lo, slo, F_ADD)
+    alu(hi, shi, F_ADC)
+    mov(T6, F)
+    alu(T6, V_11, F_AND, noflags=True)
+    mov(T2, T7)
+    alu(T2, V_C4, F_AND, noflags=True)
+    alu(T6, T2, F_OR, noflags=True)
+    mov(F, T6)
+
+def emit_add16_full(lo, hi, slo, shi, lowfn, highfn, tag):
+    alu(lo, slo, lowfn)
+    alu(hi, shi, highfn)
+    mov(T7, F)
+    mov(T0, lo)
+    alu(T0, hi, F_OR)
+    mov(T6, T7)
+    alu(T6, V_BF, F_AND, noflags=True)
+    P.jif("NZ", "S16_SKIP_" + tag)
+    alu(T6, V_40, F_OR, noflags=True)
+    P.label("S16_SKIP_" + tag)
+    mov(F, T6)
+
+def add16_std_entry(name, lo, hi, slo, shi):
+    P.label(name)
+    emit_add16_preserve(lo, hi, slo, shi)
+    P.emit("RETIRE")
+
+def add16_full_entry(name, lo, hi, slo, shi, lowfn, highfn):
+    P.label(name)
+    emit_add16_full(lo, hi, slo, shi, lowfn, highfn, name)
+    P.emit("RETIRE")
+
+add16_std_entry("ADD16_BC", IDXL, IDXH, C, B)
+add16_std_entry("ADD16_DE", IDXL, IDXH, E, D)
+add16_std_entry("ADD16_HL", IDXL, IDXH, IDXL, IDXH)
+add16_std_entry("ADD16_SP", IDXL, IDXH, SPL, SPH)
+
+# Z280 / Z80 extended 16-bit arithmetic (full flags where applicable)
+add16_full_entry("ADC16_BC", IDXL, IDXH, C, B, F_ADC, F_ADC)
+add16_full_entry("ADC16_DE", IDXL, IDXH, E, D, F_ADC, F_ADC)
+add16_full_entry("ADC16_HL", IDXL, IDXH, IDXL, IDXH, F_ADC, F_ADC)
+add16_full_entry("ADC16_SP", IDXL, IDXH, SPL, SPH, F_ADC, F_ADC)
+add16_full_entry("SBC16_BC", IDXL, IDXH, C, B, F_SBC, F_SBC)
+add16_full_entry("SBC16_DE", IDXL, IDXH, E, D, F_SBC, F_SBC)
+add16_full_entry("SBC16_HL", IDXL, IDXH, IDXL, IDXH, F_SBC, F_SBC)
+add16_full_entry("SBC16_SP", IDXL, IDXH, SPL, SPH, F_SBC, F_SBC)
+
+P.label("EX_SP_HL")
+mar_set(SPL, SPH)
+mem_rd(T0)
+P.emit("MAR_INC")
+mem_rd(T1)
+mar_set(SPL, SPH)
+mov(T2, IDXL)
+mem_wr(T2)
+P.emit("MAR_INC")
+mov(T2, IDXH)
+mem_wr(T2)
+mov(IDXL, T0)
+mov(IDXH, T1)
+P.emit("RETIRE")
+
+# ----------------------------------------------------------------------
+# block memory copy/compare instructions
+# ----------------------------------------------------------------------
+P.label("BLK_LD")
+mov(T6, F)
+P.label("BLK_LD_LOOP")
+mar_set(L, H)
+mem_rd(T0)
+mar_set(E, D)
+mem_wr(T0)
+P.jif("BLK_DEC", "BLK_LD_DEC")
+# increment HL, DE, BC
+alu(L, V_ONE, F_ADD); P.jif("NZ", "BLDLD_I1")
+alu(H, V_ONE, F_ADD, noflags=True)
+P.label("BLDLD_I1")
+alu(E, V_ONE, F_ADD); P.jif("NZ", "BLDLD_I2")
+alu(D, V_ONE, F_ADD, noflags=True)
+P.label("BLDLD_I2")
+alu(C, V_ONE, F_SUB); P.jif("NC", "BLDLD_I3")
+alu(B, V_ONE, F_SUB, noflags=True)
+P.label("BLDLD_I3")
+P.jmp("BLK_LD_PTRDONE")
+P.label("BLK_LD_DEC")
+alu(L, V_ONE, F_SUB); P.jif("NC", "BLDLD_D1")
+alu(H, V_ONE, F_SUB, noflags=True)
+P.label("BLDLD_D1")
+alu(E, V_ONE, F_SUB); P.jif("NC", "BLDLD_D2")
+alu(D, V_ONE, F_SUB, noflags=True)
+P.label("BLDLD_D2")
+alu(C, V_ONE, F_SUB); P.jif("NC", "BLDLD_D3")
+alu(B, V_ONE, F_SUB, noflags=True)
+P.label("BLDLD_D3")
+P.label("BLK_LD_PTRDONE")
+# f = old_f & 0xE9; PV if !repeat && BC != 0
+mov(T1, T6)
+alu(T1, V_E9, F_AND, noflags=True)
+mov(T2, C)
+alu(T2, B, F_OR)                  # Z = (BC == 0)
+P.jif("Z", "BLK_LD_FIN")
+P.jif("BLK_REP", "BLK_LD_LOOP_NOW")
+alu(T1, V_04, F_OR, noflags=True)
+P.jmp("BLK_LD_FIN")
+P.label("BLK_LD_LOOP_NOW")
+mov(F, T1)
+P.jmp("BLK_LD_LOOP")
+P.label("BLK_LD_FIN")
+mov(F, T1)
+P.emit("RETIRE")
+
+P.label("BLK_CP")
+mov(T6, F)
+P.label("BLK_CP_LOOP")
+mar_set(L, H)
+mem_rd(T0)
+P.jif("BLK_DEC", "BLK_CP_DEC")
+alu(L, V_ONE, F_ADD); P.jif("NZ", "BLKCP_I1")
+alu(H, V_ONE, F_ADD, noflags=True)
+P.label("BLKCP_I1")
+P.jmp("BLK_CP_HLDONE")
+P.label("BLK_CP_DEC")
+alu(L, V_ONE, F_SUB); P.jif("NC", "BLKCP_D1")
+alu(H, V_ONE, F_SUB, noflags=True)
+P.label("BLKCP_D1")
+P.label("BLK_CP_HLDONE")
+# build flags: ((old C) | N) + (S,Z,H from A-v)
+mov(T3, T6)
+alu(T3, V_ONE, F_AND, noflags=True)
+alu(T3, V_TWO, F_OR, noflags=True)
+mov(T2, A)
+alu(T2, T0, F_SUB)                # F has S,Z,H from subtraction
+mov(T4, F)
+alu(T4, V_D0, F_AND, noflags=True)
+alu(T3, T4, F_OR, noflags=True)
+mov(T5, V_ZERO)
+P.jif("NZ", "BLK_CP_NE")
+mov(T5, V_ONE)
+P.label("BLK_CP_NE")
+# decrement BC
+alu(C, V_ONE, F_SUB); P.jif("NC", "BLKCP_NB")
+alu(B, V_ONE, F_SUB, noflags=True)
+P.label("BLKCP_NB")
+mov(T2, C)
+alu(T2, B, F_OR)                  # Z = (BC == 0)
+P.jif("Z", "BLK_CP_FIN")
+alu(T3, V_04, F_OR, noflags=True)
+P.jif("BLK_REP", "BLK_CP_REP")
+P.jmp("BLK_CP_FIN")
+P.label("BLK_CP_REP")
+alu(T5, V_ZERO, F_ADD)            # Z = (A == v)
+P.jif("NZ", "BLK_CP_FIN")
+mov(F, T3)
+P.jmp("BLK_CP_LOOP")
+P.label("BLK_CP_FIN")
+mov(F, T3)
+P.emit("RETIRE")
+
+# ----------------------------------------------------------------------
+# block I/O instructions (byte/word, in/out, inc/dec, repeated)
+# ----------------------------------------------------------------------
+P.label("SUB_INC_HL1")
+alu(L, V_ONE, F_ADD); P.jif("NZ", "SIH1_D")
+alu(H, V_ONE, F_ADD, noflags=True)
+P.label("SIH1_D")
+P.uret()
+P.label("SUB_DEC_HL1")
+alu(L, V_ONE, F_SUB); P.jif("NC", "SDH1_D")
+alu(H, V_ONE, F_SUB, noflags=True)
+P.label("SDH1_D")
+P.uret()
+P.label("SUB_HL_ADV")
+P.jif("BLK_DEC", "HLADV_DEC")
+P.jif("BLK_WORD", "HLADV_INC2")
+P.call("SUB_INC_HL1")
+P.uret()
+P.label("HLADV_INC2")
+P.call("SUB_INC_HL1")
+P.call("SUB_INC_HL1")
+P.uret()
+P.label("HLADV_DEC")
+P.jif("BLK_WORD", "HLADV_DEC2")
+P.call("SUB_DEC_HL1")
+P.uret()
+P.label("HLADV_DEC2")
+P.call("SUB_DEC_HL1")
+P.call("SUB_DEC_HL1")
+P.uret()
+
+P.label("BLK_IO")
+mov(T6, F)
+P.label("BLK_IO_LOOP")
+P.jif("BLK_OUT", "BLK_IO_OUT")
+P.jif("BLK_WORD", "BLK_IO_INW")
+P.emit("IO_RD", a=T0, b=C, opt=2)
+mar_set(L, H)
+mem_wr(T0)
+P.jmp("BLK_IO_ADV")
+P.label("BLK_IO_INW")
+P.emit("IO_RD", a=T0, b=C, opt=3)
+mar_set(L, H)
+mem_wr(T0)
+P.emit("MAR_INC")
+mem_wr(T1)
+P.jmp("BLK_IO_ADV")
+P.label("BLK_IO_OUT")
+P.jif("BLK_WORD", "BLK_IO_OUTW")
+mar_set(L, H)
+mem_rd(T0)
+P.emit("IO_WR", a=T0, b=C, opt=2)
+P.jmp("BLK_IO_ADV")
+P.label("BLK_IO_OUTW")
+mar_set(L, H)
+mem_rd(T0)
+P.emit("MAR_INC")
+mem_rd(T1)
+P.emit("IO_WR", a=T0, b=C, opt=3)
+P.label("BLK_IO_ADV")
+P.call("SUB_HL_ADV")
+alu(B, V_ONE, F_SUB)
+# T7 = T6 with N=1, Z from B==0
+mov(T7, T6)
+alu(T7, V_BF, F_AND, noflags=True)
+alu(T7, V_FD, F_AND, noflags=True)
+alu(T7, V_TWO, F_OR, noflags=True)
+P.jif("NZ", "BLK_IO_NOZ")
+alu(T7, V_40, F_OR, noflags=True)
+P.label("BLK_IO_NOZ")
+mov(F, T7)
+P.jif("BLK_REP", "BLK_IO_REP")
+P.emit("RETIRE")
+P.label("BLK_IO_REP")
+P.jif("Z", "BLK_IO_RET")
+P.jmp("BLK_IO_LOOP")
+P.label("BLK_IO_RET")
+P.emit("RETIRE")
+
+# ----------------------------------------------------------------------
+# Z280 LDUD/LDUP (user data/program access from system mode)
+# ----------------------------------------------------------------------
+P.label("ED_LDUD")
+P.jif("USER", "TRAP_PRIV")
+P.jif("BLK_REP", "ED_LDUP_PATH")
+P.emit("FORCE_USER")
+P.jmp("ED_LDUD_GO")
+P.label("ED_LDUP_PATH")
+P.emit("FORCE_UPROG")
+P.label("ED_LDUD_GO")
+P.jif("BLK_DEC", "ED_LDUD_STORE")
+mar_set(L, H)
+mem_rd(A)
+P.jmp("ED_LDUD_FIN")
+P.label("ED_LDUD_STORE")
+mar_set(L, H)
+mem_wr(A)
+P.label("ED_LDUD_FIN")
+mov(T0, F)
+alu(T0, V_FE, F_AND, noflags=True)
+mov(F, T0)
+P.emit("RETIRE")
+
+# ----------------------------------------------------------------------
+# Z280 extended arithmetic: NEG HL, EXTS, ADD HL,A, ADDW/SUBW/CPW
+# ----------------------------------------------------------------------
+P.label("ED_NEG_HL")
+mov(T0, V_ZERO)
+alu(T0, L, F_SUB)
+mov(T1, V_ZERO)
+alu(T1, H, F_SBC)
+mov(T7, F)
+mov(T2, T0)
+alu(T2, T1, F_OR)
+mov(T6, T7)
+alu(T6, V_BF, F_AND, noflags=True)
+P.jif("NZ", "NEGHL_NOZ")
+alu(T6, V_40, F_OR, noflags=True)
+P.label("NEGHL_NOZ")
+mov(F, T6)
+mov(L, T0)
+mov(H, T1)
+P.emit("RETIRE")
+
+P.label("ED_EXTS_A")
+mov(T0, A)
+alu(T0, V_80, F_AND)
+P.jif("Z", "EXTSA_POS")
+mov(T1, V_ZERO)
+alu(T1, V_ZERO, F_CPL)
+mov(IDXL, T1)
+mov(IDXH, T1)
+P.emit("RETIRE")
+P.label("EXTSA_POS")
+mov(IDXL, V_ZERO)
+mov(IDXH, V_ZERO)
+P.emit("RETIRE")
+
+P.label("ED_EXTS_HL")
+mov(T0, H)
+alu(T0, V_80, F_AND)
+P.jif("Z", "EXTSHL_POS")
+mov(T1, V_ZERO)
+alu(T1, V_ZERO, F_CPL)
+mov(D, T1)
+mov(E, T1)
+P.emit("RETIRE")
+P.label("EXTSHL_POS")
+mov(D, V_ZERO)
+mov(E, V_ZERO)
+P.emit("RETIRE")
+
+P.label("ED_ADD_HL_A")
+mov(T0, A)
+mov(T1, V_ZERO)
+alu(T0, V_ZERO, F_ADD)
+P.jif("P", "ADDHLAPOS")
+alu(T1, V_ZERO, F_CPL)
+P.label("ADDHLAPOS")
+emit_add16_full(IDXL, IDXH, T0, T1, F_ADD, F_ADC, "ADDHLA")
+P.emit("RETIRE")
+
+P.label("ED_ADDW")
+P.emit("RD_DYN", a=T0, opt=1)
+P.emit("RD_DYN", a=T1, opt=2)
+emit_add16_full(IDXL, IDXH, T0, T1, F_ADD, F_ADC, "ADDW")
+P.emit("RETIRE")
+
+P.label("ED_SUBW")
+P.emit("RD_DYN", a=T0, opt=1)
+P.emit("RD_DYN", a=T1, opt=2)
+emit_add16_full(IDXL, IDXH, T0, T1, F_SUB, F_SBC, "SUBW")
+P.emit("RETIRE")
+
+P.label("ED_CPW")
+P.emit("RD_DYN", a=T0, opt=1)
+P.emit("RD_DYN", a=T1, opt=2)
+mov(T2, IDXL)
+mov(T3, IDXH)
+alu(T2, T0, F_SUB)
+alu(T3, T1, F_SBC)
+mov(T7, F)
+mov(T0, T2)
+alu(T0, T3, F_OR)
+mov(T6, T7)
+alu(T6, V_BF, F_AND, noflags=True)
+P.jif("NZ", "CPW_NOZ")
+alu(T6, V_40, F_OR, noflags=True)
+P.label("CPW_NOZ")
+mov(F, T6)
+P.emit("RETIRE")
+
+# ----------------------------------------------------------------------
+# Z280 multiply / divide (byte forms first)
+# ----------------------------------------------------------------------
+P.label("SUB_MUL8")
+mov(T3, V_ZERO)
+mov(L, V_ZERO)
+mov(H, V_ZERO)
+P.label("MUL8_LOOP")
+mov(T2, T0)
+alu(T2, V_ZERO, F_OR)
+P.jif("Z", "MUL8_DONE")
+alu(T0, V_ZERO, F_SRL)
+P.jif("NC", "MUL8_NOADD")
+alu(L, T4, F_ADD)
+alu(H, T3, F_ADC)
+P.label("MUL8_NOADD")
+alu(T4, V_ZERO, F_SLA)
+alu(T3, V_ZERO, F_RL)
+P.jmp("MUL8_LOOP")
+P.label("MUL8_DONE")
+P.uret()
+
+P.label("ED_MUL8")
+mov(T7, F)
+P.jif("MUL_MEM", "MUL8_MEM")
+P.emit("RD_DYN", a=T0, opt=0)
+P.jmp("MUL8_LOADED")
+P.label("MUL8_MEM")
+mar_set(IDXL, IDXH)
+mem_rd(T0)
+P.label("MUL8_LOADED")
+P.jif("BLK_OUT", "MUL8_UNS")
+# signed: compute abs(A)->T4, abs(src)->T0, sign->T5
+mov(T5, A)
+alu(T5, T0, F_XOR)
+alu(T5, V_80, F_AND, noflags=True)
+mov(T4, A)
+alu(T4, V_ZERO, F_ADD)
+P.jif("P", "MULS_APOS")
+alu(T4, V_ZERO, F_NEG)
+P.label("MULS_APOS")
+alu(T0, V_ZERO, F_ADD)
+P.jif("P", "MULS_BPOS")
+alu(T0, V_ZERO, F_NEG)
+P.label("MULS_BPOS")
+P.call("SUB_MUL8")
+alu(T5, V_ZERO, F_ADD)
+P.jif("P", "MULS_NONEG")
+mov(T2, V_ZERO)
+alu(T2, L, F_SUB)
+mov(T4, V_ZERO)
+alu(T4, H, F_SBC)
+mov(L, T2)
+mov(H, T4)
+P.label("MULS_NONEG")
+# flags: preserve H,N from old F
+mov(T6, T7)
+alu(T6, V_11, F_AND, noflags=True)
+alu(T6, V_FE, F_AND, noflags=True)
+alu(T6, V_TWO, F_OR, noflags=True)
+# C if product outside signed 8-bit range: H != signext(L)
+mov(T2, V_ZERO)
+mov(T3, L)
+alu(T3, V_ZERO, F_ADD)
+P.jif("P", "MULS_SGNZERO")
+alu(T2, V_ZERO, F_CPL)
+P.jmp("MULS_SGNDONE")
+P.label("MULS_SGNZERO")
+# T2 stays 0
+P.label("MULS_SGNDONE")
+mov(T3, H)
+alu(T3, T2, F_SUB)
+P.jif("Z", "MULS_NOC")
+alu(T6, V_ONE, F_OR, noflags=True)
+P.label("MULS_NOC")
+# Z if product == 0; S if bit15 (H bit 7)
+mov(T2, H)
+alu(T2, L, F_OR)
+P.jif("NZ", "MULS_NZ")
+alu(T6, V_40, F_OR, noflags=True)
+P.label("MULS_NZ")
+P.jif("P", "MULS_NOS")
+alu(T6, V_80, F_OR, noflags=True)
+P.label("MULS_NOS")
+mov(F, T6)
+P.emit("RETIRE")
+# unsigned
+P.label("MUL8_UNS")
+mov(T4, A)
+P.call("SUB_MUL8")
+mov(T6, T7)
+alu(T6, V_11, F_AND, noflags=True)
+alu(T6, V_FE, F_AND, noflags=True)
+alu(T6, V_TWO, F_OR, noflags=True)
+mov(T2, H)
+alu(T2, V_ZERO, F_OR)
+P.jif("Z", "MULU_NOC")
+alu(T6, V_ONE, F_OR, noflags=True)
+P.label("MULU_NOC")
+mov(T2, H)
+alu(T2, L, F_OR)
+P.jif("NZ", "MULU_NZ")
+alu(T6, V_40, F_OR, noflags=True)
+P.label("MULU_NZ")
+mov(F, T6)
+P.emit("RETIRE")
+
+# ---- byte divide: SUB_DIV16_8 divides T2:T1 by T0 -> A quotient, T1 rem
+#      precondition: T0 != 0 and T2 < T0 (quotient fits in 8 bits)
+P.label("SUB_DIV16_8")
+mov(A, V_ZERO)
+P.label("DIV16_LOOP")
+mov(T3, T2)
+alu(T3, V_ZERO, F_OR)
+P.jif("Z", "DIV16_HI0")
+P.jmp("DIV16_SUB")
+P.label("DIV16_HI0")
+mov(T3, T1)
+alu(T3, T0, F_SUB)
+P.jif("C", "DIV16_DONE")
+P.label("DIV16_SUB")
+alu(T1, T0, F_SUB)
+alu(T2, V_ZERO, F_SBC)
+alu(A, V_ONE, F_ADD)
+P.jmp("DIV16_LOOP")
+P.label("DIV16_DONE")
+P.uret()
+
+# Build flags for divide: T6 = T7 & (H|N|C)
+def div_base_flags():
+    mov(T6, T7)
+    alu(T6, V_11, F_AND, noflags=True)
+    mov(T3, T7)
+    alu(T3, V_TWO, F_AND, noflags=True)
+    alu(T6, T3, F_OR, noflags=True)
+
+P.label("ED_DIV8")
+mov(T7, F)
+P.jif("MUL_MEM", "DIV8_MEM")
+P.emit("RD_DYN", a=T0, opt=0)
+P.jmp("DIV8_LOADED")
+P.label("DIV8_MEM")
+mar_set(IDXL, IDXH)
+mem_rd(T0)
+P.label("DIV8_LOADED")
+mov(T3, T0)
+alu(T3, V_ZERO, F_OR)
+P.jif("Z", "DIV8_ZERO")
+P.jif("BLK_OUT", "DIV8_UNS")
+# signed divide
+# dividend sign -> T5, divisor sign -> T4
+mov(T5, V_ZERO)
+mov(T3, H)
+alu(T3, V_ZERO, F_ADD)
+P.jif("P", "DIVS_HD_POS")
+alu(T5, V_ZERO, F_CPL)
+alu(T5, V_80, F_AND, noflags=True)
+P.label("DIVS_HD_POS")
+mov(T1, L)
+mov(T2, H)
+# negate dividend magnitude if negative
+mov(T3, T5)
+alu(T3, V_ZERO, F_ADD)
+P.jif("P", "DIVS_HD_ABS")
+mov(T3, V_ZERO)
+alu(T3, T1, F_SUB)
+mov(T4, V_ZERO)
+alu(T4, T2, F_SBC)
+mov(T1, T3)
+mov(T2, T4)
+P.label("DIVS_HD_ABS")
+# divisor sign -> T4, negate T0 if negative
+mov(T4, V_ZERO)
+mov(T3, T0)
+alu(T3, V_ZERO, F_ADD)
+P.jif("P", "DIVS_BD_POS")
+alu(T4, V_ZERO, F_CPL)
+alu(T4, V_80, F_AND, noflags=True)
+alu(T0, V_ZERO, F_NEG)
+P.label("DIVS_BD_POS")
+# quotient sign in T2 (free after this? T2 holds dividend high!)
+mov(T3, T2)                       # save high byte? not needed yet; use? Actually need check overflow
+mov(T3, T2)
+alu(T3, T0, F_SUB)
+P.jif("NC", "DIVS_OVF")           # magnitude quotient >= 256
+P.call("SUB_DIV16_8")
+# T2 is now free
+mov(T2, T5)
+alu(T2, T4, F_XOR)                # quotient sign (0 / 0x80)
+# signed range check on magnitude A
+mov(T3, T2)
+alu(T3, V_ZERO, F_ADD)
+P.jif("P", "DIVS_QPOS")
+# negative quotient valid if A <= 128
+mov(T3, A)
+alu(T3, V_80, F_SUB)
+P.jif("C", "DIVS_QOK")
+P.jif("Z", "DIVS_QOK")
+P.jmp("DIVS_OVF")
+P.label("DIVS_QPOS")
+# positive quotient valid if A < 128
+mov(T3, A)
+alu(T3, V_80, F_SUB)
+P.jif("C", "DIVS_QOK")
+P.jmp("DIVS_OVF")
+P.label("DIVS_QOK")
+# negate quotient if T2 negative
+mov(T3, T2)
+alu(T3, V_ZERO, F_ADD)
+P.jif("P", "DIVS_QDONE")
+alu(A, V_ZERO, F_NEG)
+P.label("DIVS_QDONE")
+# negate remainder if T5 (dividend sign) negative
+mov(T3, T5)
+alu(T3, V_ZERO, F_ADD)
+P.jif("P", "DIVS_RDONE")
+alu(T1, V_ZERO, F_NEG)
+P.label("DIVS_RDONE")
+mov(L, T1)
+# flags
+div_base_flags()
+mov(T3, A)
+alu(T3, V_ZERO, F_OR)             # Z if q==0, S if q<0
+P.jif("NZ", "DIVS_NZ")
+alu(T6, V_40, F_OR, noflags=True)
+P.label("DIVS_NZ")
+P.jif("P", "DIVS_NOS")
+alu(T6, V_80, F_OR, noflags=True)
+P.label("DIVS_NOS")
+mov(F, T6)
+P.emit("RETIRE")
+
+# unsigned divide
+P.label("DIV8_UNS")
+mov(T1, L)
+mov(T2, H)
+mov(T3, T2)
+alu(T3, T0, F_SUB)
+P.jif("NC", "DIVU_OVF")
+P.call("SUB_DIV16_8")
+mov(L, T1)
+div_base_flags()
+mov(T3, A)
+alu(T3, V_ZERO, F_OR)
+P.jif("NZ", "DIVU_NZ")
+alu(T6, V_40, F_OR, noflags=True)
+P.label("DIVU_NZ")
+mov(F, T6)
+P.emit("RETIRE")
+
+P.label("DIV8_ZERO")
+div_base_flags()
+alu(T6, V_04, F_OR, noflags=True)
+alu(T6, V_40, F_OR, noflags=True)
+mov(F, T6)
+P.jmp("TRAP_DIV")
+
+P.label("DIVU_OVF")
+div_base_flags()
+alu(T6, V_04, F_OR, noflags=True)
+mov(F, T6)
+P.jmp("TRAP_DIV")
+
+P.label("DIVS_OVF")
+div_base_flags()
+alu(T6, V_04, F_OR, noflags=True)
+mov(F, T6)
+P.jmp("TRAP_DIV")
 
 # ----------------------------------------------------------------------
 # decoder tables
@@ -737,6 +1414,11 @@ B(0x17, "OP_RLA"); B(0x1F, "OP_RRA")
 B(0x27, "OP_DAA"); B(0x2F, "OP_CPL")
 B(0x37, "OP_SCF"); B(0x3F, "OP_CCF")
 B(0x08, "EX_AF")
+B(0x09, "ADD16_BC")
+B(0x19, "ADD16_DE")
+B(0x29, "ADD16_HL")
+B(0x39, "ADD16_SP")
+B(0xE3, "EX_SP_HL")
 B(0x10, "DJNZ", 1)
 B(0x18, "JR_E", 1)
 for op in (0x20, 0x28, 0x30, 0x38):
@@ -828,16 +1510,47 @@ for op in (0x44, 0x54, 0x5C, 0x74, 0x7C):
     E(op, "ED_NEG_A")
 for op in (0x45, 0x4D, 0x5D, 0x75, 0x7D):
     E(op, "ED_RETN")
+E(0x4A, "ADC16_BC"); E(0x5A, "ADC16_DE")
+E(0x6A, "ADC16_HL"); E(0x7A, "ADC16_SP")
+E(0x42, "SBC16_BC"); E(0x52, "SBC16_DE")
+E(0x62, "SBC16_HL"); E(0x72, "SBC16_SP")
 E(0x46, "ED_IM0"); E(0x4E, "ED_IM3"); E(0x56, "ED_IM1"); E(0x5E, "ED_IM2")
 E(0x55, "ED_RETIL")
 E(0x66, "ED_LDCTL_RD")
 E(0x6E, "ED_LDCTL_WR")
 E(0x71, "ED_SC", 2)
+E(0x77, "ED_DI_MASK", 1)
+E(0x7E, "ED_DI_MASK", 1)
+E(0x7F, "ED_EI_MASK", 1)
+E(0x4C, "ED_NEG_HL")
+E(0x64, "ED_EXTS_A")
+E(0x6C, "ED_EXTS_HL")
+E(0x6D, "ED_ADD_HL_A")
+for op in (0xC6, 0xD6, 0xE6, 0xF6):
+    E(op, "ED_ADDW")
+for op in (0xCE, 0xDE, 0xEE, 0xFE):
+    E(op, "ED_SUBW")
+for op in (0xC7, 0xD7, 0xE7, 0xF7):
+    E(op, "ED_CPW")
 E(0x87, "ED_LDCTL_RD_USP")
 E(0x8F, "ED_LDCTL_WR_USP")
+for op in (0xA0, 0xA8, 0xB0, 0xB8):
+    E(op, "BLK_LD")
+for op in (0xA1, 0xA9, 0xB1, 0xB9):
+    E(op, "BLK_CP")
 E(0xB7, "ED_INW")
 E(0xBF, "ED_OUTW")
-E(0x93, "ED_OTIRW")
+for op in (0x82, 0x83, 0x8A, 0x8B, 0x92, 0x93, 0x9A, 0x9B,
+           0xA2, 0xA3, 0xAA, 0xAB, 0xB2, 0xB3, 0xBA, 0xBB):
+    E(op, "BLK_IO")
+for op in (0x86, 0x8E, 0x96, 0x9E):
+    E(op, "ED_LDUD")
+for op in range(0xC0, 0x100):
+    lo = op & 7
+    if lo in (0, 1):
+        E(op, "ED_MUL8")
+    elif lo in (4, 5):
+        E(op, "ED_DIV8")
 
 # CB table: every opcode goes to CB_EXEC
 cb = {op: "CB_EXEC" for op in range(256)}
@@ -855,7 +1568,7 @@ def pack(op, a, b, opt, cond, tgt):
 # full 40-bit image for inspection, plus 20-bit halves used by the
 # two M9K-friendly ROM arrays in z280_tiny.v
 nop = pack(OP["NOP"], 0, 0, 0, 0, 0)
-words = [pack(*row) for row in code] + [nop] * (1024 - len(code))
+words = [pack(*row) for row in code] + [nop] * (2048 - len(code))
 with open(os.path.join(RTL, "z280_ucode.hex"), "w") as f:
     for v in words:
         f.write("%010x\n" % v)
@@ -896,6 +1609,12 @@ with open(os.path.join(RTL, "z280_defs.vh"), "w") as f:
             P.labels["TRAP_PRIV"])
     f.write("localparam [10:0] UADDR_TRAP_ACCESS = %d;\n" %
             P.labels["TRAP_ACCESS_CUR"])
+    f.write("localparam [10:0] UADDR_TRAP_SINGLE = %d;\n" %
+            P.labels["TRAP_SINGLE"])
+    f.write("localparam [10:0] UADDR_TRAP_INT = %d;\n" %
+            P.labels["TRAP_INT"])
+    f.write("localparam [10:0] UADDR_TRAP_NMI = %d;\n" %
+            P.labels["TRAP_NMI"])
     f.write("localparam [10:0] UADDR_UNIMPL = %d;\n" %
             P.labels["UNIMPL"])
 

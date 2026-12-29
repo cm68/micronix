@@ -18,17 +18,19 @@ without designing random-logic FSMs.
 | `rtl/z280_tiny.v` | front end (`z280_front`), bus interface, microsequencer/datapath (`z280_exec`), and combinational MMU translator (`z280_mmu_xlate`) |
 | `rtl/z280_alu.v` | shared 8-bit ALU with Z80 S/Z/H/PV/N/C flag generation |
 | `gen/gen_core.py` | microcode assembler + decoder-table generator |
-| `rtl/z280_ucode.hex` | generated 1024 x 40-bit control-store image (inspection) |
+| `rtl/z280_ucode.hex` | generated 2048 x 40-bit control-store image (inspection) |
 | `rtl/z280_ucode_lo.hex`, `rtl/z280_ucode_hi.hex` | two 20-bit block-ROM halves used by the fitter |
 | `rtl/z280_decode.hex` | generated 1024 x 16-bit prefix/opcode decoder table |
 | `rtl/z280_defs.vh` | generated trap microcode entry addresses |
 | `sim/tb_basic.v` | base load/store/ALU/CALL/RET/PUSH/POP smoke test |
 | `sim/tb_isa.v` | indexed IX/IY, CB bit/rotate, DJNZ, conditional CALL test |
 | `sim/tb_z280.v` | control registers, user/system stacks, privileged trap, SC, RETIL, flat/split MMU, access violation/PFI |
+| `sim/tb_int.v` | mode-3 interrupts, vectored line A, single-step trap |
+| `sim/tb_more.v` | 16-bit arithmetic, EX (SP), block memory/I/O, LDUD/LDUP, byte multiply/divide and divide trap |
 
 Build and run the simulations from this directory:
 
-    make            # generate ROMs and run all three testbenches
+    make            # generate ROMs and run all testbenches
     make gen        # only regenerate microcode/decoder ROMs
     make clean
 
@@ -61,8 +63,8 @@ changing the microcode interface.
 - Control store: 40-bit microinstructions in M9K block ROM:
   `op[4:0]`, `a[5:0]`, `b[5:0]`, `opt[6:0]`, `cond[4:0]`,
   `target[10:0]`.
-- `z280_ucode_lo/hi.hex` currently have **645 valid microcode words**
-  (padded to 1024); the 20-bit halves let Quartus infer the control store
+- `z280_ucode_lo/hi.hex` currently have **1289 valid microcode words**
+  (padded to 2048); the 20-bit halves let Quartus infer the control store
   as M9K block ROMs rather than logic.
 - Register file: 32 bytes of flip-flops with a direct read mux and one
   write port, plus the small separate active-flags register.  Pairs
@@ -100,10 +102,19 @@ split program/data translation, valid/write-protect checks,
 modified-bit setting and PFI capture.
 
 Traps implemented in microcode: system call (`SC`), privileged
-instruction, access violation (data and fetch), with system-stack
-saving, raw MSR/PC vector fetch from the physical ITV table and user/
-system stack switching.  `RETIL` restores MSR and PC and switches
-stacks.
+instruction, access violation (data and fetch), single-step (MSR
+SS/SSP), divide-by-zero/overflow (vector `0x44`), and maskable external
+interrupts in mode 3 (including the vectored line A ISR bit).  Trap
+entry saves PC/MSR/reason on the system stack, reads the physical
+ITV table, supports a separate PC vector offset for vectored line A,
+and applies the source-specific status rules (such as single-step
+SSP clearing).  `RETIL` restores MSR and PC and switches stacks.
+
+The front end accepts interrupts/NMI and single-step traps only at
+instruction boundaries, runs the INTA bus cycle with `M1`/`IORQ`/`RD`
+asserted for the 8-bit vector byte, and uses the same trap microcode
+as synchronous traps.  HALT/interrupt mode 0/1/2 and full on-chip
+peripheral emulation remain future work.
 
 ## Implemented instructions (initial cut)
 
@@ -116,18 +127,25 @@ stacks.
 - `JP nn`, `JP cc,nn`, `JP (HL/IX/IY)`, `JR e`, `JR cc,e`,
   `DJNZ`, `CALL nn`, `CALL cc,nn`, `RET`, `RET cc`, `RST`,
   `PUSH`/`POP` BC/DE/HL/IX/IY/AF, `EX AF,AF'`, `EXX`, `EX DE,HL`,
-  `LD SP,HL/IX/IY`, `DI`, `EI`, `HALT`
+  `EX (SP),HL/IX/IY`, `LD SP,HL/IX/IY`, `DI`, `EI`, `HALT`
 - CB prefix: rotations/shifts, `BIT`, `RES`, `SET`, Z280 `TSET`
+- 16-bit arithmetic: `ADD HL/IX/IY,rr`, `ADC HL,rr`, `SBC HL,rr`,
+  Z280 `NEG HL`, `EXTS A`, `EXTS HL`, `ADD HL,A`, `ADDW`, `SUBW`, `CPW`
+- Z280 byte multiply/divide `MULT/MULTU/DIV/DIVU` with register or
+  `(HL)` source and divide exception trap
+- block memory `LDI/LDD/LDIR/LDDR/CPI/CPD/CPIR/CPDR`
+- block I/O byte/word `INI/IND/INIR/INDR/OUTI/OUTD/OTIR/OTDR` and the
+  Z280 `...W` word variants (including `OTIRW` for MMU descriptors)
 - `IN A,(n)`, `OUT (n),A`, `ED INW HL,(C)`/`OUTW (C),HL`,
-  `OTIRW`, `ED LDCTL HL,(C)`/`(C),HL`, `LDCTL USP,HL`/HL,USP,
-  `SC`/`RETIL`, `RETN`/`RETI` pop, `NEG A`, `IM 0-3`
+  `ED LDCTL HL,(C)`/`(C),HL`, `LDCTL USP,HL`/HL,USP,
+  `LDUD`/`LDUP`, `SC`/`RETIL`, `RETN`/`RETI` pop, `NEG A`, `IM 0-3`,
+  `DI/EI` mask forms, mode-3 interrupts and single-step traps
 
-Not yet implemented (next phases): 16-bit ALU (`ADD HL,rr`, `ADC/SBC
-HL`), 16-bit Z280 `ADDW/SUBW/CPW`, multiply/divide, `LDA`/`LDUD`/`LDUP`,
-block memory/I/O repeats other than `OTIRW`, `RLD/RRD`, `EX (SP),HL`,
-full `IN/OUT r,(C)` and ED-prefixed indexed forms, interrupts/NMI,
-privilege checks on HALT/RETN/IO, and verification against the full
-`usersim/z280_test.c` image.
+Not yet implemented (next phases): word multiply/divide (`MULTW`,
+`MULTUW`, `DIVW`, `DIVUW`), `LDA` and the ED extended address forms,
+`RLD/RRD`, remaining `IN/OUT r,(C)`/`OUT (C),r` forms, interrupt modes
+0/1/2, NMI/interrupt wake from HALT, privilege checks on HALT/RETN/IO,
+and verification against the full `usersim/z280_test.c` image.
 
 ## Measured area (initial fit)
 
@@ -136,11 +154,11 @@ Quartus Prime 22.1std.2 Lite, EP4CE10F17C8, no pin/time constraints
 
 | resource | used |
 |---|---:|
-| logic elements | 4,236 / 10,320 (41%) |
-| combinational functions | 3,835 / 10,320 (37%) |
-| dedicated registers | 1,309 / 10,320 (13%) |
-| M9K blocks | 7 / 46 (15%) |
-| block memory bits | 53,248 / 423,936 (13%) |
+| logic elements | 4,412 / 10,320 (43%) |
+| combinational functions | 3,962 / 10,320 (38%) |
+| dedicated registers | 1,331 / 10,320 (13%) |
+| M9K blocks | 12 / 46 (26%) |
+| block memory bits | 96,256 / 423,936 (23%) |
 | user I/O pins | 70 / 180 (39%, unconstrained) |
 
 For comparison, the current T80 + `mpz80_seq` pair in `v11_top` uses
