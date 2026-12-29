@@ -35,13 +35,18 @@ OPS = [
 OP = {name: i for i, name in enumerate(OPS)}
 
 CONDS = [
-    "NEVER", "ALWAYS", "Z", "NZ", "C", "NC", "PE", "PO", "P", "M",
-    "USER", "SYS", "FAULT", "NOFAULT", "PFX_NZ", "PFX_Z",
+    "NEVER", "ALWAYS", "Z", "NZ", "C", "NC", "IM0", "IM1", "P", "M",
+    "USER", "SYS", "FAULT", "IO_PRIV", "IM2", "PFX_Z",
     "CCT", "CCF", "HASR", "HASR_N", "CB_BIT", "CB_REG", "IR_MEM",
-    "ISRVEC", "IM3", "CLRSSP", "NOCLRSSP", "BLK_DEC", "BLK_REP",
+    "ISRVEC", "IM3", "IFF", "NOCLRSSP", "BLK_DEC", "BLK_REP",
     "BLK_OUT", "BLK_WORD", "MUL_MEM", "NEVER10"
 ]
 COND = {name: i for i, name in enumerate(CONDS)}
+# same encodings as the raw IR bit conditions, named for ISA decode
+COND["IR_BIT3"] = COND["BLK_DEC"]
+COND["IR_BIT4"] = COND["BLK_REP"]
+COND["IR_BIT0"] = COND["BLK_OUT"]
+COND["IR_BIT5N"] = COND["BLK_WORD"]
 SEQ = COND["NEVER"]
 ALW = COND["ALWAYS"]
 
@@ -63,17 +68,17 @@ T0, T1, T2, T3, T4, T5, T6, T7 = range(24, 32)
 
 
 # virtual sources (6-bit source index)
-OP0, OP1, OP2, OP3 = 32, 33, 34, 35
+OP0, OP1, V_I, V_R = 32, 33, 34, 35
 V_D0, V_40 = 36, 37
-PC_NEXT_L, PC_NEXT_H = 38, 39
+PC_NEXT_L, V_66 = 38, 39
 V_ZERO, V_ONE, V_04 = 40, 41, 42
-MAR_L, MAR_H = 43, 44
+V_EDREG, V_10 = 43, 44
 IDXL, IDXH = 45, 46
 IRSRC, CBREG, V_E9 = 47, 48, 49
-CUR_PC_L, CUR_PC_H = 50, 51
+CUR_PC_L, V_DYNRR = 50, 51
 V_TWO, V_THREE, V_7F, V_80, V_BF = 52, 53, 54, 55, 56
 V_FE, V_70, V_FD = 57, 58, 59
-V_11, V_C4, V_0F, V_F0 = 60, 61, 62, 63
+V_11, V_C7, V_0F, V_F0 = 60, 61, 62, 63
 # 16-bit pair register bases (same low-byte code selects the pair)
 P_BC, P_DE, P_HL, P_AF = C, E, L, F
 P_BCp, P_DEp, P_HLp, P_AFp = Cp, Ep, Lp, Fp
@@ -273,6 +278,12 @@ P.uret()
 def set_trap(vec, has_reason=0, clear_ssp=0):
     P.emit("SET_TRAP", opt=vec, b=(1 if has_reason else 0) | (2 if clear_ssp else 0))
 
+P.label("TRAP_BREAK")
+P.emit("WB_ABORT", opt=0)
+mov16(P_T23, CUR_PC_L)
+set_trap(0x40, clear_ssp=1)
+P.jmp("TRAP_COMMON")
+
 P.label("TRAP_PRIV")
 P.emit("WB_ABORT", opt=0)               # inhibit faulting instruction writeback
 mov16(P_T23, CUR_PC_L)
@@ -309,6 +320,57 @@ set_trap(0x04)
 P.jmp("TRAP_COMMON")
 
 P.label("TRAP_INT")
+P.jif("IM3", "TRAP_INT_IM3")
+# IM 0/1/2: save only PC on the system stack, switch to system mode
+# with interrupts disabled, and vector without an MSR/reason frame.
+P.emit("FORCE_SYS")
+mov16(P_T67, CUR_PC_L)
+P.call("SUB_PUSH16")
+ctl_rd16(P_T45, 1)
+mov(T4, V_ZERO)                        # clear MSR E (interrupt mask)
+alu(T5, V_FE, F_AND, noflags=True)     # clear SS (bit 8)
+alu(T5, V_BF, F_AND, noflags=True)     # clear US (bit 14)
+P.emit("CTL_WR", a=T4, opt=1)
+P.jif("IM0", "TRAP_INT_IM0")
+P.jif("IM2", "TRAP_INT_IM2")
+# IM 1: fixed RST 38 vector
+mov(T1, V_70)
+alu(T1, V_ZERO, F_SRL, noflags=True)   # 0x38
+mov(T2, T1)
+mov(T3, V_ZERO)
+pc_set16(P_T23)
+P.emit("RETIRE")
+P.label("TRAP_INT_IM0")
+P.emit("INTA", a=T0)
+mov(T1, T0)
+alu(T1, V_C7, F_AND)
+mov(T2, V_C7)
+alu(T1, T2, F_CP)
+P.jif("Z", "TRAP_INT_IM0_RST")
+mov16(P_T23, V_66)
+pc_set16(P_T23)
+P.emit("RETIRE")
+P.label("TRAP_INT_IM0_RST")
+mov(T1, V_70)
+alu(T1, V_ZERO, F_SRL, noflags=True)   # 0x38
+mov(T2, T0)
+alu(T2, T1, F_AND, noflags=True)
+mov(T3, V_ZERO)
+pc_set16(P_T23)
+P.emit("RETIRE")
+P.label("TRAP_INT_IM2")
+P.emit("INTA", a=T0)
+mov(T2, T0)
+mov(T3, V_I)
+mar_set16(P_T23)
+mem_rd(T0)
+P.emit("MAR_INC")
+mem_rd(T1)
+mov16(P_T23, P_T01)
+pc_set16(P_T23)
+P.emit("RETIRE")
+
+P.label("TRAP_INT_IM3")
 P.emit("INTA", a=T0)
 mov(T1, V_ZERO)
 mov16(P_T23, CUR_PC_L)
@@ -330,7 +392,7 @@ P.emit("FORCE_SYS")
 # old MSR into T4/T5
 ctl_rd16(P_T45, 1)
 P.jif("NOCLRSSP", "TRAP_NO_CLRSSP")
-alu(T4, V_FD, F_AND, noflags=True)     # clear SSP (bit 9 = bit 1 of low byte)
+alu(T5, V_FD, F_AND, noflags=True)     # clear SSP (MSR bit 9 = high byte bit 1)
 P.label("TRAP_NO_CLRSSP")
 # push saved PC
 mov16(P_T67, P_T23)
@@ -363,6 +425,13 @@ P.label("OP_NOP")
 P.emit("RETIRE")
 
 P.label("OP_HALT")
+mov(T7, F)                             # preserve flags for normal HALT
+ctl_rd16(P_T01, 1)                     # current MSR
+mov(T2, T1)
+alu(T2, V_10, F_AND)                   # high byte bit 4 = MSR_BH
+P.jif("NZ", "TRAP_BREAK")
+P.jif("USER", "TRAP_PRIV")
+mov(F, T7)
 P.emit("HALT")
 P.emit("RETIRE")
 
@@ -632,9 +701,11 @@ pop_pair(P_AF, "AF"); P.emit("RETIRE")
 
 # IN/OUT
 P.label("OUT_N_A")
+P.jif("IO_PRIV", "TRAP_PRIV")
 P.emit("IO_WR", a=A, b=OP0, opt=0)
 P.emit("RETIRE")
 P.label("IN_A_N")
+P.jif("IO_PRIV", "TRAP_PRIV")
 P.emit("IO_RD", a=A, b=OP0, opt=0)
 P.emit("RETIRE")
 
@@ -685,27 +756,28 @@ alu(A, V_ZERO, F_NEG)
 P.emit("RETIRE")
 
 P.label("ED_RETN")
+P.jif("USER", "TRAP_PRIV")
 P.call("SUB_POP16")
 pc_set16(P_T67)
 P.emit("RETIRE")
 
 P.label("ED_LDCTL_RD")
 P.jif("USER", "TRAP_PRIV")
-ctl_rd16(P_HL, 0)
+ctl_rd16(P_HLIDX, 0)
 P.emit("RETIRE")
 
 P.label("ED_LDCTL_WR")
 P.jif("USER", "TRAP_PRIV")
-P.emit("CTL_WR", a=4, opt=0)            # HL pair base = L=4
+P.emit("CTL_WR", a=P_HLIDX, opt=0)
 P.emit("RETIRE")
 
 P.label("ED_LDCTL_RD_USP")
 P.jif("USER", "TRAP_PRIV")
-mov16(P_HL, P_USP)
+mov16(P_HLIDX, P_USP)
 P.emit("RETIRE")
 P.label("ED_LDCTL_WR_USP")
 P.jif("USER", "TRAP_PRIV")
-mov16(P_USP, P_HL)
+mov16(P_USP, P_HLIDX)
 P.emit("RETIRE")
 
 P.label("ED_SC")
@@ -728,9 +800,11 @@ pc_set16(P_T23)
 P.emit("RETIRE")
 
 P.label("ED_OUTW")
+P.jif("IO_PRIV", "TRAP_PRIV")
 P.emit("IO_WR", a=4, b=C, opt=3)       # word, port C, data HL
 P.emit("RETIRE")
 P.label("ED_INW")
+P.jif("IO_PRIV", "TRAP_PRIV")
 P.emit("IO_RD", a=4, b=C, opt=3)
 P.emit("RETIRE")
 
@@ -754,12 +828,16 @@ P.emit("CTL_WR", a=T0, opt=1)
 P.emit("RETIRE")
 
 P.label("ED_IM0")
+P.jif("USER", "TRAP_PRIV")
 mov(T0, V_ZERO); P.emit("CTL_WR", a=T0, opt=7); P.emit("RETIRE")
 P.label("ED_IM1")
+P.jif("USER", "TRAP_PRIV")
 mov(T0, V_ONE); P.emit("CTL_WR", a=T0, opt=7); P.emit("RETIRE")
 P.label("ED_IM2")
+P.jif("USER", "TRAP_PRIV")
 mov(T0, V_TWO); P.emit("CTL_WR", a=T0, opt=7); P.emit("RETIRE")
 P.label("ED_IM3")
+P.jif("USER", "TRAP_PRIV")
 mov(T0, V_THREE); P.emit("CTL_WR", a=T0, opt=7); P.emit("RETIRE")
 
 # ----------------------------------------------------------------------
@@ -900,6 +978,7 @@ alu16(P_HL, V_TWO, F_SUB, noflags=True)
 P.uret()
 
 P.label("BLK_IO")
+P.jif("IO_PRIV", "TRAP_PRIV")
 mov(T6, F)
 P.label("BLK_IO_LOOP")
 P.jif("BLK_OUT", "BLK_IO_OUT")
@@ -1556,6 +1635,255 @@ mov(F, T6)
 P.jmp("TRAP_DIV")
 
 # ----------------------------------------------------------------------
+# Z280 feature backfill: ED extended address forms, RLD/RRD, IN/OUT r,(C),
+# I/R registers, TSTI, EX H,L
+# ----------------------------------------------------------------------
+P.label("SUB_ED_EA")
+P.jif("IR_BIT3", "ED_EA_B3")
+P.jif("IR_BIT4", "ED_EA_B4")
+P.jif("IR_BIT5N", "ED_EA_0")
+P.jmp("ED_EA_4")
+P.label("ED_EA_B4")
+P.jif("IR_BIT5N", "ED_EA_2")
+P.jmp("ED_EA_6")
+P.label("ED_EA_B3")
+P.jif("IR_BIT4", "ED_EA_B43")
+P.jif("IR_BIT5N", "ED_EA_1")
+P.jmp("ED_EA_5")
+P.label("ED_EA_B43")
+P.jif("IR_BIT5N", "ED_EA_3")
+P.jmp("ED_EA_7")
+
+P.label("ED_EA_0")                      # SP + d16
+mov16(P_T23, SPL)
+alu16(P_T23, OP0, F_ADD, noflags=True)
+P.uret()
+P.label("ED_EA_1")                      # HL + IX
+mov16(P_T23, P_HL)
+alu16(P_T23, P_IX, F_ADD, noflags=True)
+P.uret()
+P.label("ED_EA_2")                      # HL + IY
+mov16(P_T23, P_HL)
+alu16(P_T23, P_IY, F_ADD, noflags=True)
+P.uret()
+P.label("ED_EA_3")                      # IX + IY
+mov16(P_T23, P_IX)
+alu16(P_T23, P_IY, F_ADD, noflags=True)
+P.uret()
+P.label("ED_EA_4")                      # PC + d16
+mov16(P_T23, PC_NEXT_L)
+alu16(P_T23, OP0, F_ADD, noflags=True)
+P.uret()
+P.label("ED_EA_5")                      # IX + d16
+mov16(P_T23, P_IX)
+alu16(P_T23, OP0, F_ADD, noflags=True)
+P.uret()
+P.label("ED_EA_6")                      # IY + d16
+mov16(P_T23, P_IY)
+alu16(P_T23, OP0, F_ADD, noflags=True)
+P.uret()
+P.label("ED_EA_7")                      # HL + d16
+mov16(P_T23, P_HL)
+alu16(P_T23, OP0, F_ADD, noflags=True)
+P.uret()
+
+# lo=2: LDA HL/IX/IY,(src)
+P.label("ED_EXT_LDA")
+P.call("SUB_ED_EA")
+mov16(P_HLIDX, P_T23)
+P.emit("RETIRE")
+
+# lo=3: LD (src),A
+P.label("ED_EXT_ST_A")
+P.call("SUB_ED_EA")
+mar_set16(P_T23)
+mem_wr(A)
+P.emit("RETIRE")
+
+# lo=4: LD HL/IX/IY,(src)
+P.label("ED_EXT_LD_HL")
+P.call("SUB_ED_EA")
+mar_set16(P_T23)
+mem_rd(T0)
+P.emit("MAR_INC")
+mem_rd(T1)
+mov16(P_HLIDX, P_T01)
+P.emit("RETIRE")
+
+# lo=5: LD (src),HL/IX/IY
+P.label("ED_EXT_ST_HL")
+P.call("SUB_ED_EA")
+mov16(P_T01, P_HLIDX)
+mar_set16(P_T23)
+mem_wr(T0)
+P.emit("MAR_INC")
+mem_wr(T1)
+P.emit("RETIRE")
+
+# lo=6: LD rr,(HL) / LD (HL),rr
+P.label("ED_WORD_LD_RR")
+mar_set16(P_HL)
+mem_rd(T0)
+P.emit("MAR_INC")
+mem_rd(T1)
+mov16(V_DYNRR, P_T01)
+P.emit("RETIRE")
+P.label("ED_WORD_ST_RR")
+rd_dyn16(P_T01)
+mar_set16(P_HL)
+mem_wr(T0)
+P.emit("MAR_INC")
+mem_wr(T1)
+P.emit("RETIRE")
+
+# lo=7: EX A,src (register form is dynamic; field 6 is (HL))
+P.label("ED_EX_A")
+P.jif("MUL_MEM", "ED_EX_A_MEM")
+mov(T0, A)
+mov(A, V_EDREG)
+mov(V_EDREG, T0)
+P.emit("RETIRE")
+P.label("ED_EX_A_MEM")
+mar_set16(P_HL)
+mem_rd(T0)
+mem_wr(A)
+mov(A, T0)
+P.emit("RETIRE")
+
+# ED 43/53/63/73: LD (nn),rr
+P.label("ED_EXT_ST_NN_RR")
+mar_set16(OP0)
+rd_dyn16(P_T01)
+mem_wr(T0)
+P.emit("MAR_INC")
+mem_wr(T1)
+P.emit("RETIRE")
+# ED 4B/5B/6B/7B: LD rr,(nn)
+P.label("ED_EXT_LD_RR_NN")
+mar_set16(OP0)
+mem_rd(T0)
+P.emit("MAR_INC")
+mem_rd(T1)
+mov16(V_DYNRR, P_T01)
+P.emit("RETIRE")
+
+# ED 47/4F/57/5F: I/R register transfers
+P.label("ED_LD_I_A")
+P.jif("USER", "TRAP_PRIV")
+mov(V_I, A)
+P.emit("RETIRE")
+P.label("ED_LD_R_A")
+P.jif("USER", "TRAP_PRIV")
+mov(V_R, A)
+P.emit("RETIRE")
+
+def emit_ld_a_ir(src, tag):
+    mov(A, src)
+    mov(T7, F)
+    mov(T1, V_ZERO)
+    mov(T2, A)
+    alu(T2, V_80, F_AND, noflags=True)
+    alu(T1, T2, F_OR, noflags=True)
+    mov(T2, A)
+    alu(T2, V_ZERO, F_OR)
+    P.jif("NZ", "LDAIR_NZ_" + tag)
+    alu(T1, V_40, F_OR, noflags=True)
+    P.label("LDAIR_NZ_" + tag)
+    P.jif("IFF", "LDAIR_PV_" + tag)
+    P.jmp("LDAIR_NOPV_" + tag)
+    P.label("LDAIR_PV_" + tag)
+    alu(T1, V_04, F_OR, noflags=True)
+    P.label("LDAIR_NOPV_" + tag)
+    mov(T2, T7)
+    alu(T2, V_ONE, F_AND, noflags=True)
+    alu(T1, T2, F_OR, noflags=True)
+    mov(F, T1)
+    P.emit("RETIRE")
+
+P.label("ED_LD_A_I")
+emit_ld_a_ir(V_I, "I")
+P.label("ED_LD_A_R")
+emit_ld_a_ir(V_R, "R")
+
+# ED 67/6F: RRD / RLD
+P.label("ED_RLD")
+mar_set16(P_HL)
+mem_rd(T0)
+mov(T2, A)
+alu(T2, V_F0, F_AND, noflags=True)
+mov(T3, T0)
+alu(T3, V_ZERO, F_SRL, noflags=True)
+alu(T3, V_ZERO, F_SRL, noflags=True)
+alu(T3, V_ZERO, F_SRL, noflags=True)
+alu(T3, V_ZERO, F_SRL, noflags=True)
+alu(T2, T3, F_OR, noflags=True)
+alu(T0, V_ZERO, F_SLA, noflags=True)
+alu(T0, V_ZERO, F_SLA, noflags=True)
+alu(T0, V_ZERO, F_SLA, noflags=True)
+alu(T0, V_ZERO, F_SLA, noflags=True)
+mov(T3, A)
+alu(T3, V_0F, F_AND, noflags=True)
+alu(T0, T3, F_OR, noflags=True)
+mem_wr(T0)
+mov(A, T2)
+alu(A, V_ZERO, F_OR)
+P.emit("RETIRE")
+
+P.label("ED_RRD")
+mar_set16(P_HL)
+mem_rd(T0)
+mov(T2, A)
+alu(T2, V_F0, F_AND, noflags=True)
+mov(T3, T0)
+alu(T3, V_0F, F_AND, noflags=True)
+alu(T2, T3, F_OR, noflags=True)
+alu(T0, V_ZERO, F_SRL, noflags=True)
+alu(T0, V_ZERO, F_SRL, noflags=True)
+alu(T0, V_ZERO, F_SRL, noflags=True)
+alu(T0, V_ZERO, F_SRL, noflags=True)
+mov(T3, A)
+alu(T3, V_0F, F_AND, noflags=True)
+alu(T3, V_ZERO, F_SLA, noflags=True)
+alu(T3, V_ZERO, F_SLA, noflags=True)
+alu(T3, V_ZERO, F_SLA, noflags=True)
+alu(T3, V_ZERO, F_SLA, noflags=True)
+alu(T0, T3, F_OR, noflags=True)
+mem_wr(T0)
+mov(A, T2)
+alu(A, V_ZERO, F_OR)
+P.emit("RETIRE")
+
+# ED 70 TSTI(C), ED 40/48/... IN r,(C), ED 41/49/... OUT (C),r
+P.label("ED_TSTI")
+P.jif("IO_PRIV", "TRAP_PRIV")
+P.emit("IO_RD", a=T0, b=C, opt=2)
+P.jmp("ED_IN_FLAGS_TAIL")
+
+P.label("ED_IN_C")
+P.jif("IO_PRIV", "TRAP_PRIV")
+P.emit("IO_RD", a=T0, b=C, opt=2)
+mov(V_EDREG, T0)
+P.label("ED_IN_FLAGS_TAIL")
+mov(T7, F)
+alu(T0, V_ZERO, F_OR)                 # S,Z,PV parity; H/N/C cleared
+mov(T2, T7)
+alu(T2, V_ONE, F_AND, noflags=True)
+alu(F, T2, F_OR, noflags=True)        # preserve old C only
+P.emit("RETIRE")
+
+P.label("ED_OUT_C")
+P.jif("IO_PRIV", "TRAP_PRIV")
+P.emit("IO_WR", a=V_EDREG, b=C, opt=2)
+P.emit("RETIRE")
+
+# ED EF: EX H,L
+P.label("ED_EX_HL")
+mov(T0, H)
+mov(H, L)
+mov(L, T0)
+P.emit("RETIRE")
+
+# ----------------------------------------------------------------------
 # decoder tables
 # ----------------------------------------------------------------------
 base = {}
@@ -1742,6 +2070,35 @@ for op in range(0xC0, 0x100):
             E(op, "ED_MULTW")
         else:
             E(op, "ED_DIVW")
+
+# ED extended address forms, word loads/stores, RLD/RRD, IN/OUT r,(C)
+for op in range(0x00, 0x40):
+    lo = op & 7
+    idx = (op >> 3) & 7
+    if lo in (2, 3, 4, 5):
+        labs = {2: "ED_EXT_LDA", 3: "ED_EXT_ST_A",
+                4: "ED_EXT_LD_HL", 5: "ED_EXT_ST_HL"}
+        E(op, labs[lo], 0 if idx in (1, 2, 3) else 2)
+    elif lo == 6:
+        E(op, "ED_WORD_ST_RR" if (op & 0x08) else "ED_WORD_LD_RR", 0)
+    elif lo == 7:
+        E(op, "ED_EX_A", 0)
+for op in (0x43, 0x53, 0x63, 0x73):
+    E(op, "ED_EXT_ST_NN_RR", 2)
+for op in (0x4B, 0x5B, 0x6B, 0x7B):
+    E(op, "ED_EXT_LD_RR_NN", 2)
+E(0x47, "ED_LD_I_A")
+E(0x4F, "ED_LD_R_A")
+E(0x57, "ED_LD_A_I")
+E(0x5F, "ED_LD_A_R")
+E(0x65, "OP_NOP")                      # PCACHE
+E(0x67, "ED_RRD")
+E(0x6F, "ED_RLD")
+E(0x70, "ED_TSTI")
+E(0xEF, "ED_EX_HL")
+for field in (0, 1, 2, 3, 4, 5, 7):
+    E(0x40 + (field << 3), "ED_IN_C", 0)
+    E(0x41 + (field << 3), "ED_OUT_C", 0)
 
 # CB table: every opcode goes to CB_EXEC
 cb = {op: "CB_EXEC" for op in range(256)}

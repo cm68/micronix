@@ -13,7 +13,7 @@ module tb;
     integer i;
     integer fail = 0;
     integer cycles;
-    integer sc_next, badpc;
+    integer sc_next, badpc, loop_pc;
 
     z280_tiny dut (
         .reset_n(reset_n), .clk_bus(clk), .clk_core(clk), .wait_n(wait_n),
@@ -138,15 +138,22 @@ module tb;
         p8(8'hed); p8(8'h66);              // privileged LDCTL HL,(C)
         // afterpc:
         p8(8'h00);                         // NOP
-        p8(8'h76);                         // HALT
+        loop_pc = at;
+        p8(8'h18); p8(8'hfe);              // JR $ (user mode cannot HALT)
         // handler at 0x0200: skip the 2-byte privileged instruction, RETIL
         mem[16'h0200] = 8'h2a; mem[16'h0201] = 8'hfe; mem[16'h0202] = 8'h6f; // LD HL,(8ffe)
         mem[16'h0203] = 8'h23; mem[16'h0204] = 8'h23; // INC HL; INC HL
         mem[16'h0205] = 8'h22; mem[16'h0206] = 8'hfe; mem[16'h0207] = 8'h6f; // LD (8ffe),HL
         mem[16'h0208] = 8'hed; mem[16'h0209] = 8'h55; // RETIL
         do_reset();
-        run_until_halt(4000);
-        if (halt_n) $display("T1 TIMEOUT pc=%04x fs=%0d es=%0d upc=%0d uop=%0d m=%02x%02x%02x%02x%02x%02x hl=%02x%02x sp=%02x%02x sp2=%02x%02x",
+        cycles = 0;
+        while ((dut.u_front.pc != loop_pc[15:0] || dut.u_front.state != 4'd9) &&
+               cycles < 5000) begin
+            @(negedge clk);
+            cycles = cycles + 1;
+        end
+        if (cycles >= 5000)
+            $display("T1 TIMEOUT pc=%04x fs=%0d es=%0d upc=%0d uop=%0d m=%02x%02x%02x%02x%02x%02x hl=%02x%02x sp=%02x%02x sp2=%02x%02x",
             dut.u_front.pc, dut.u_front.state, dut.u_exec.state,
             dut.u_exec.upc, dut.u_exec.uop,
             mem[16'h6fff], mem[16'h6ffe], mem[16'h6ffd], mem[16'h6ffc],
@@ -154,7 +161,8 @@ module tb;
             dut.u_exec.rf[5], dut.u_exec.rf[4],
             dut.u_exec.rf[21], dut.u_exec.rf[20],
             dut.u_exec.rf[23], dut.u_exec.rf[22]);
-        check("priv trap reached handler/ret", !halt_n);
+        check("priv trap reached handler/ret",
+              cycles < 5000 && dut.u_front.pc == loop_pc[15:0]);
         check("privileged trap returns to user mode", dut.u_exec.msr[14] == 1'b1);
         check("RETIL restores user stack", {dut.u_exec.rf[23], dut.u_exec.rf[22]} == 16'h6000);
         check("system stack preserved", {dut.u_exec.rf[21], dut.u_exec.rf[20]} == 16'h7000);
@@ -272,11 +280,17 @@ module tb;
         // user code at virtual 0x1000 = physical 0x3000
         mem[16'h3000] = 8'h3e; mem[16'h3001] = 8'h77; // LD A,77
         mem[16'h3002] = 8'h32; mem[16'h3003] = 8'h00; mem[16'h3004] = 8'h10; // LD (1000),A
-        mem[16'h3005] = 8'h76;                 // HALT
+        mem[16'h3005] = 8'h18; mem[16'h3006] = 8'hfe; // JR $ (user mode)
         do_reset();
-        run_until_halt(4000);
-        if (halt_n) $display("T5 TIMEOUT pc=%04x", dut.u_front.pc);
-        check("split user code fetched from program page", !halt_n);
+        cycles = 0;
+        while ((dut.u_front.pc != 16'h1005 || dut.u_front.state != 4'd9) &&
+               cycles < 6000) begin
+            @(negedge clk);
+            cycles = cycles + 1;
+        end
+        if (cycles >= 6000) $display("T5 TIMEOUT pc=%04x", dut.u_front.pc);
+        check("split user code fetched from program page",
+              cycles < 6000 && dut.u_front.pc == 16'h1005);
         check("split user store lands in data page",
               mem[16'h5000] == 8'h77 && mem[16'h3000] == 8'h3e);
         check("split user mode/stack", dut.u_exec.msr[14] == 1'b1 &&

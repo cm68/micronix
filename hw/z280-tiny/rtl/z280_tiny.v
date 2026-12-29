@@ -70,6 +70,7 @@ module z280_tiny (
     wire [6:0]  x_tag;
     wire [2:0]  mmu_epoch;
     wire        front_flush;
+    wire        wake;
     wire        msr_user;
 
     wire        retire_pulse;
@@ -102,7 +103,8 @@ module z280_tiny (
         .valid(b_valid), .entry(b_entry), .pfx(b_pfx), .ir(b_ir),
         .op0(b_op0), .op1(b_op1), .op2(b_op2), .op3(b_op3),
         .bundle_pc(b_pc), .next_pc(b_nextpc),
-        .bundle_user(b_user), .bundle_seq(b_seq), .bundle_epoch(b_epoch)
+        .bundle_user(b_user), .bundle_seq(b_seq), .bundle_epoch(b_epoch),
+        .wake(wake)
     );
 
     z280_exec u_exec (
@@ -114,7 +116,7 @@ module z280_tiny (
         .f_vaddr(f_addr), .f_user(f_user),
         .fetch_pa(fetch_pa), .fetch_fault(fetch_fault),
         .retire_pulse(retire_pulse), .retire_pc_we(retire_pc_we),
-        .retire_pc(retire_pc), .halted(halted),
+        .retire_pc(retire_pc), .halted(halted), .wake(wake),
         .irq_en(irq_en), .msr_ss(msr_ss), .msr_ssp(msr_ssp),
         .msr_user(msr_user), .mmu_epoch(mmu_epoch), .front_flush(front_flush),
         .x_req(x_req), .x_we(x_we), .x_io(x_io), .x_inta(x_inta),
@@ -342,7 +344,8 @@ module z280_front (
     output reg  [15:0] next_pc,
     output reg         bundle_user,
     output reg  [2:0]  bundle_seq,
-    output reg  [2:0]  bundle_epoch
+    output reg  [2:0]  bundle_epoch,
+    output reg         wake
 );
 
     `include "z280_defs.vh"
@@ -379,6 +382,7 @@ module z280_front (
     // and MMU epoch; prefixes/operands share the tag
     reg [2:0]  instr_seq, instr_epoch;
     reg        instr_user;
+    reg [15:0] halt_pc;
     wire [2:0] next_seq = instr_seq + 3'd1;
     assign f_user = instr_user;
     assign f_tag = {instr_epoch, instr_seq, instr_user};
@@ -411,6 +415,8 @@ module z280_front (
             instr_user <= 1'b0;
             instr_seq <= 3'd0;
             instr_epoch <= 3'd0;
+            halt_pc <= 16'h0000;
+            wake <= 1'b0;
             lookup_addr <= 10'd0;
             ir_q <= 8'h00;
             extra <= 3'd0;
@@ -419,6 +425,7 @@ module z280_front (
             nmi_prev <= nmi_n;
             if (nmi_prev && !nmi_n)
                 nmi_pending <= 1'b1;
+            wake <= 1'b0;
             if (flush) begin
                 // Expected state/MMU change: drop any prefetched bundle
                 // and restart from its tag PC at the instruction boundary.
@@ -692,9 +699,10 @@ module z280_front (
                     idx_pfx <= 2'd0;
                     ed_mode <= 1'b0;
                     pfx <= 2'd0;
-                    if (halted)
+                    if (halted) begin
+                        halt_pc <= bundle_pc;
                         state <= S_HALTED;
-                    else
+                    end else
                         state <= S_BOUNDARY;
                 end
             end
@@ -704,6 +712,16 @@ module z280_front (
                     first_byte <= 1'b1;
                     idx_pfx <= 2'd0;
                     ed_mode <= 1'b0;
+                end else if (nmi_pending || (!int_n && irq_en)) begin
+                    // Wake from HALT on NMI or enabled interrupt.  Trap
+                    // PC is the HALT instruction (reference behavior).
+                    wake <= 1'b1;
+                    pc <= halt_pc;
+                    state <= S_BOUNDARY;
+                    first_byte <= 1'b1;
+                    idx_pfx <= 2'd0;
+                    ed_mode <= 1'b0;
+                    pfx <= 2'd0;
                 end
             end
             default: state <= S_REQ_OP;
@@ -776,6 +794,7 @@ module z280_exec (
     output wire        retire_pc_we,
     output reg  [15:0] retire_pc,
     output reg         halted,
+    input  wire        wake,
     output wire        irq_en,
     output wire        msr_ss,
     output wire        msr_ssp,
@@ -815,17 +834,17 @@ module z280_exec (
         T4_ = 5'd28, T5_ = 5'd29, T6_ = 5'd30, T7_ = 5'd31;
 
     localparam [5:0]
-        V_OP0 = 6'd32, V_OP1 = 6'd33, V_OP2 = 6'd34, V_OP3 = 6'd35,
+        V_OP0 = 6'd32, V_OP1 = 6'd33, V_I = 6'd34, V_R = 6'd35,
         V_D0 = 6'd36, V_40 = 6'd37,
-        V_PC_NEXT_L = 6'd38, V_PC_NEXT_H = 6'd39,
+        V_PC_NEXT_L = 6'd38, V_66 = 6'd39,
         V_ZERO = 6'd40, V_ONE = 6'd41, V_04 = 6'd42,
-        V_MAR_L = 6'd43, V_MAR_H = 6'd44,
+        V_EDREG = 6'd43, V_10 = 6'd44,
         V_IDXL = 6'd45, V_IDXH = 6'd46,
         V_IRSRC = 6'd47, V_CBREG = 6'd48, V_E9 = 6'd49,
-        V_CUR_PC_L = 6'd50, V_CUR_PC_H = 6'd51,
+        V_CUR_PC_L = 6'd50, V_DYNRR = 6'd51,
         V_TWO = 6'd52, V_THREE = 6'd53, V_7F = 6'd54,
         V_80 = 6'd55, V_BF = 6'd56, V_FE = 6'd57, V_70 = 6'd58,
-        V_FD = 6'd59, V_11 = 6'd60, V_C4 = 6'd61, V_0F = 6'd62,
+        V_FD = 6'd59, V_11 = 6'd60, V_C7 = 6'd61, V_0F = 6'd62,
         V_F0 = 6'd63;
 
     localparam [4:0]
@@ -856,6 +875,7 @@ module z280_exec (
     reg [15:0] rp_arch [0:15];
     reg [7:0]  f_reg;                 // working active flags (RF index 6)
     reg [7:0]  f_arch;                // committed flags
+    reg [7:0]  i_reg, r_reg;          // Z280 interrupt/refresh registers
     wire [7:0] rf [0:31];
     genvar rg;
     generate
@@ -967,17 +987,30 @@ module z280_exec (
             end else case (IDX) \
             V_OP0: begin OUT8 = b_op0; OUT16 = {b_op1, b_op0}; end \
             V_OP1: begin OUT8 = b_op1; OUT16 = 16'h0000; end \
-            V_OP2: begin OUT8 = b_op2; OUT16 = {b_op3, b_op2}; end \
-            V_OP3: begin OUT8 = b_op3; OUT16 = 16'h0000; end \
+            V_I: begin OUT8 = i_reg; OUT16 = {8'h00, i_reg}; end \
+            V_R: begin OUT8 = r_reg; OUT16 = {8'h00, r_reg}; end \
             V_D0: begin OUT8 = 8'hd0; OUT16 = 16'h00d0; end \
             V_40: begin OUT8 = 8'h40; OUT16 = 16'h0040; end \
             V_PC_NEXT_L: begin OUT8 = tag_nextpc[7:0]; OUT16 = tag_nextpc; end \
-            V_PC_NEXT_H: begin OUT8 = tag_nextpc[15:8]; OUT16 = tag_nextpc; end \
+            V_66: begin OUT8 = 8'h66; OUT16 = 16'h0066; end \
             V_ZERO: begin OUT8 = 8'h00; OUT16 = 16'h0000; end \
             V_ONE:  begin OUT8 = 8'h01; OUT16 = 16'h0001; end \
             V_04:   begin OUT8 = 8'h04; OUT16 = 16'h0004; end \
-            V_MAR_L: begin OUT8 = mar[7:0]; OUT16 = mar[15:0]; end \
-            V_MAR_H: begin OUT8 = mar[15:8]; OUT16 = mar[15:0]; end \
+            V_EDREG: begin \
+                case (b_ir[5:3]) \
+                3'd0: OUT8 = rf[1]; \
+                3'd1: OUT8 = rf[0]; \
+                3'd2: OUT8 = rf[3]; \
+                3'd3: OUT8 = rf[2]; \
+                3'd4: OUT8 = (b_pfx == 2'd1) ? rf[17] : \
+                              (b_pfx == 2'd2) ? rf[19] : rf[5]; \
+                3'd5: OUT8 = (b_pfx == 2'd1) ? rf[16] : \
+                              (b_pfx == 2'd2) ? rf[18] : rf[4]; \
+                3'd7: OUT8 = rf[7]; \
+                default: OUT8 = 8'h00; \
+                endcase \
+                OUT16 = {8'h00, OUT8}; end \
+            V_10: begin OUT8 = 8'h10; OUT16 = 16'h0010; end \
             V_IDXL: begin \
                 TW = (b_pfx == 2'd1) ? rp[8] : \
                      (b_pfx == 2'd2) ? rp[9] : rp[2]; \
@@ -1010,7 +1043,7 @@ module z280_exec (
                 endcase \
             V_E9:   begin OUT8 = 8'he9; OUT16 = 16'h00e9; end \
             V_CUR_PC_L: begin OUT8 = tag_pc[7:0]; OUT16 = tag_pc; end \
-            V_CUR_PC_H: begin OUT8 = tag_pc[15:8]; OUT16 = tag_pc; end \
+            V_DYNRR: begin OUT8 = 8'h00; OUT16 = 16'h0000; end \
             V_TWO:  begin OUT8 = 8'h02; OUT16 = 16'h0002; end \
             V_THREE: begin OUT8 = 8'h03; OUT16 = 16'h0003; end \
             V_7F:   begin OUT8 = 8'h7f; OUT16 = 16'h007f; end \
@@ -1020,7 +1053,7 @@ module z280_exec (
             V_70:   begin OUT8 = 8'h70; OUT16 = 16'h0070; end \
             V_FD:   begin OUT8 = 8'hfd; OUT16 = 16'h00fd; end \
             V_11:   begin OUT8 = 8'h11; OUT16 = 16'h0011; end \
-            V_C4:   begin OUT8 = 8'hc4; OUT16 = 16'h00c4; end \
+            V_C7:   begin OUT8 = 8'hc7; OUT16 = 16'h00c7; end \
             V_0F:   begin OUT8 = 8'h0f; OUT16 = 16'h000f; end \
             V_F0:   begin OUT8 = 8'hf0; OUT16 = 16'h00f0; end \
             default: begin OUT8 = 8'h00; OUT16 = 16'h0000; end \
@@ -1074,6 +1107,19 @@ module z280_exec (
                 3'd7: resolve_idx = 5'd7;
                 default: resolve_idx = 5'd0;
                 endcase
+            end else if (idx == V_EDREG) begin
+                case (ir_i[5:3])
+                3'd0: resolve_idx = 5'd1;
+                3'd1: resolve_idx = 5'd0;
+                3'd2: resolve_idx = 5'd3;
+                3'd3: resolve_idx = 5'd2;
+                3'd4: resolve_idx = (pfx_i == 2'd1) ? 5'd17 :
+                                    (pfx_i == 2'd2) ? 5'd19 : 5'd5;
+                3'd5: resolve_idx = (pfx_i == 2'd1) ? 5'd16 :
+                                    (pfx_i == 2'd2) ? 5'd18 : 5'd4;
+                3'd7: resolve_idx = 5'd7;
+                default: resolve_idx = 5'd0;
+                endcase
             end else
                 resolve_idx = 5'd0;
         end
@@ -1084,12 +1130,21 @@ module z280_exec (
         input       user;
         input       fsys;
         input [1:0] pfx_i;
+        input [7:0] ir_i;
         reg [3:0] b;
         begin
             if (idx == V_IDXL)
                 resolve_pair = (pfx_i == 2'd1) ? 4'd8 :
                                (pfx_i == 2'd2) ? 4'd9 : 4'd2;
-            else if (idx < 6'd32) begin
+            else if (idx == V_DYNRR) begin
+                case (ir_i[5:4])
+                2'd0: resolve_pair = 4'd0;
+                2'd1: resolve_pair = 4'd1;
+                2'd2: resolve_pair = (pfx_i == 2'd1) ? 4'd8 :
+                                     (pfx_i == 2'd2) ? 4'd9 : 4'd2;
+                default: resolve_pair = (user && !fsys) ? 4'd11 : 4'd10;
+                endcase
+            end else if (idx < 6'd32) begin
                 b = idx[4:1];
                 if (b == 4'd10)
                     b = (user && !fsys) ? 4'd11 : 4'd10;
@@ -1264,15 +1319,15 @@ module z280_exec (
         5'd3: cond_true = ~rf_f[6];
         5'd4: cond_true = rf_f[0];
         5'd5: cond_true = ~rf_f[0];
-        5'd6: cond_true = rf_f[2];
-        5'd7: cond_true = ~rf_f[2];
+        5'd6: cond_true = (im == 2'd0);
+        5'd7: cond_true = (im == 2'd1);
         5'd8: cond_true = ~rf_f[7];
         5'd9: cond_true = rf_f[7];
         5'd10: cond_true = tag_user;
         5'd11: cond_true = ~tag_user;
         5'd12: cond_true = fault;
-        5'd13: cond_true = ~fault;
-        5'd14: cond_true = (b_pfx != 2'd0);
+        5'd13: cond_true = tag_user && tcr[2];
+        5'd14: cond_true = (im == 2'd2);
         5'd15: cond_true = (b_pfx == 2'd0);
         5'd16: cond_true = cc_true;
         5'd17: cond_true = ~cc_true;
@@ -1283,7 +1338,7 @@ module z280_exec (
         5'd22: cond_true = (b_ir[2:0] == 3'd6);
         5'd23: cond_true = isr[13];
         5'd24: cond_true = (im == 2'd3);
-        5'd25: cond_true = trap_clear_ssp;
+        5'd25: cond_true = |msr[6:0];
         5'd26: cond_true = ~trap_clear_ssp;
         5'd27: cond_true = b_ir[3];
         5'd28: cond_true = b_ir[4];
@@ -1453,6 +1508,8 @@ module z280_exec (
     reg [4:0]  widx_c;
     reg [3:0]  wpair_c;
     reg [15:0] wval16_c;
+    reg        i_we_c, r_we_c;
+    reg [7:0]  i_wd_c, r_wd_c;
 
     `define RF_WRITE(IDX, VAL) \
         begin \
@@ -1470,7 +1527,7 @@ module z280_exec (
 
     `define RF_WRITE16(IDX, VAL) \
         begin \
-            wpair_c = resolve_pair((IDX), tag_user, force_sys, b_pfx); \
+            wpair_c = resolve_pair((IDX), tag_user, force_sys, b_pfx, b_ir); \
             wval16_c = (VAL); \
             if (wpair_c == 4'd3) begin \
                 f_we_c = 1'b1; f_wd_c = wval16_c[7:0]; \
@@ -1492,11 +1549,19 @@ module z280_exec (
         widx_c = 5'd0;
         wpair_c = 4'd0;
         wval16_c = 16'h0000;
+        i_we_c = 1'b0;
+        r_we_c = 1'b0;
+        i_wd_c = 8'h00;
+        r_wd_c = 8'h00;
         if (state == CPU_RUN) begin
             if (uop == OP_MOV) begin
                 if (uopt[6])
                     `RF_WRITE16(ua, src_pair_b)
-                else
+                else if (ua == V_I) begin
+                    i_we_c = 1'b1; i_wd_c = src_b;
+                end else if (ua == V_R) begin
+                    r_we_c = 1'b1; r_wd_c = src_b;
+                end else
                     `RF_WRITE(ua, src_b)
             end else if (uop == OP_RD_DYN) begin
                 if (uopt[6])
@@ -1602,6 +1667,8 @@ module z280_exec (
             tag_seq <= 3'd0;
             tag_epoch <= 3'd0;
             mmu_epoch_r <= 3'd0;
+            i_reg <= 8'h00;
+            r_reg <= 8'h00;
             mar <= 24'd0;
             msr <= 16'h0000;
             slr <= 16'h0000;
@@ -1646,6 +1713,8 @@ module z280_exec (
         end else begin
             retire_pulse <= 1'b0;
             front_flush <= 1'b0;
+            if (wake)
+                halted <= 1'b0;
 
             if (state == CPU_IDLE) begin
                 if (b_valid) begin
@@ -1928,6 +1997,10 @@ module z280_exec (
                 end
 
                 // single register-file pair / flags write port
+                if (i_we_c)
+                    i_reg <= i_wd_c;
+                if (r_we_c)
+                    r_reg <= r_wd_c;
                 if (f_we_c)
                     f_reg <= f_wd_c;
                 if (rf_we_c) begin

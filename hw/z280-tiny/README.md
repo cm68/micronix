@@ -30,6 +30,8 @@ without designing random-logic FSMs.
 | `sim/tb_async.v` | asynchronous core/bus clock CDC test |
 | `sim/tb_precise.v` | precise-trap writeback inhibit, tagged PC, and divide-reason preservation |
 | `sim/tb_alu16.v` | 16-bit pair register file, pair flags, EX AF/EXX, POP AF |
+| `sim/tb_edext.v` | LDA/ED extended addressing, word loads/stores, RLD/RRD, IN/OUT r,(C), TSTI, I/R |
+| `sim/tb_irq2.v` | interrupt modes 0/1/2, HALT/NMI wake, privilege checks, breakpoint/single-step SSP |
 
 Build and run the simulations from this directory:
 
@@ -124,7 +126,7 @@ bus cycle starts.
 - Control store: 40-bit microinstructions in M9K block ROM:
   `op[4:0]`, `a[5:0]`, `b[5:0]`, `opt[6:0]`, `cond[4:0]`,
   `target[10:0]`.
-- `z280_ucode_lo/hi.hex` currently have **1224 valid microcode words**
+- `z280_ucode_lo/hi.hex` currently have **1503 valid microcode words**
   (padded to 2048); the 20-bit halves let Quartus infer the control store
   as M9K block ROMs rather than logic.
 - Register file: 16 x 16-bit flip-flop pairs with two pair-read muxes
@@ -170,18 +172,27 @@ modified-bit setting and PFI capture.
 
 Traps implemented in microcode: system call (`SC`), privileged
 instruction, access violation (data and fetch), single-step (MSR
-SS/SSP), divide-by-zero/overflow (vector `0x44`), and maskable external
-interrupts in mode 3 (including the vectored line A ISR bit).  Trap
-entry saves PC/MSR/reason on the system stack, reads the physical
-ITV table, supports a separate PC vector offset for vectored line A,
-and applies the source-specific status rules (such as single-step
-SSP clearing).  `RETIL` restores MSR and PC and switches stacks.
+SS/SSP), breakpoint-on-HALT (vector `0x40`), divide-by-zero/overflow
+(vector `0x44`), and maskable external interrupts in modes 0/1/2/3
+(including mode 3's vectored line A ISR bit).  Trap entry saves
+PC/MSR/reason on the system stack (except interrupt modes 0/1/2, which
+save only PC and enter system mode with interrupts disabled), reads the
+physical ITV table for mode 3, supports a separate PC vector offset for
+vectored line A, and applies source-specific status rules such as
+single-step SSP clearing.  Mode 0 decodes an RST/NOP-style INTA byte,
+mode 1 uses `0x0038`, and mode 2 reads the vector from `(I<<8)|reason`.
+`RETIL` restores MSR and PC and switches stacks.
 
 The front end accepts interrupts/NMI and single-step traps only at
-instruction boundaries, runs the INTA bus cycle with `M1`/`IORQ`/`RD`
-asserted for the 8-bit vector byte, and uses the same trap microcode
-as synchronous traps.  HALT/interrupt mode 0/1/2 and full on-chip
-peripheral emulation remain future work.
+instruction boundaries or wakes from HALT, runs the INTA bus cycle with
+`M1`/`IORQ`/`RD` asserted for the 8-bit vector byte, and uses the same
+trap microcode as synchronous traps.  HALT traps to `TV_BREAK` when
+MSR BH is set, traps to `TV_PRIV` in user mode, and otherwise halts
+until an enabled interrupt or NMI wakes it.  Privileged checks cover
+HALT, RETN/RETI, IM, LD I/R, DI/EI, LDCTL, LDUD/LDUP and (when TCR I is
+set in user mode) all I/O instructions and block I/O.  Full Z280
+super-extended DD/FD address modes and on-chip peripheral emulation
+remain future work.
 
 ## Implemented instructions (initial cut)
 
@@ -209,10 +220,18 @@ peripheral emulation remain future work.
   `LDUD`/`LDUP`, `SC`/`RETIL`, `RETN`/`RETI` pop, `NEG A`, `IM 0-3`,
   `DI/EI` mask forms, mode-3 interrupts and single-step traps
 
-Not yet implemented (next phases): `LDA` and the ED extended address forms,
-`RLD/RRD`, remaining `IN/OUT r,(C)`/`OUT (C),r` forms, interrupt modes
-0/1/2, NMI/interrupt wake from HALT, privilege checks on HALT/RETN/IO,
-and verification against the full `usersim/z280_test.c` image.
+Also implemented in the backfill: `LDA` and ED extended addressing
+(memory/PC/SP/index-relative source forms for `LDA`, `LD (src),A`,
+`LD (src),HL`, `LD HL/IX/IY,(src)`), `LD rr,(HL)`/`LD (HL),rr`,
+`LD (nn),rr`/`LD rr,(nn)`, `RLD/RRD`, `IN/OUT r,(C)`,
+`OUT (C),r`, `TSTI (C)`, `PCACHE`, `LD I/R,A`, `LD A,I/R`,
+`EX H,L`, `EX A,r/(HL)`, interrupt modes 0/1/2, HALT wake on
+interrupt/NMI, MSR BH HALT breakpoint trap, and the privileged/I/O
+checks above.
+
+Not yet implemented (next phases): full DD/FD super-extended X/BX/SR/RA
+addressing forms, indexed LDUD/LDUP and prefixed ED word/multiply
+forms, and on-chip peripheral emulation.
 
 ## Measured area (initial fit)
 
@@ -221,9 +240,9 @@ Quartus Prime 22.1std.2 Lite, EP4CE10F17C8, no pin/time constraints
 
 | resource | used |
 |---|---:|
-| logic elements | 6,385 / 10,320 (62%) |
-| combinational functions | 5,837 / 10,320 (57%) |
-| dedicated registers | 1,730 / 10,320 (17%) |
+| logic elements | 6,359 / 10,320 (62%) |
+| combinational functions | 5,801 / 10,320 (56%) |
+| dedicated registers | 1,731 / 10,320 (17%) |
 | M9K blocks | 12 / 46 (26%) |
 | block memory bits | 96,256 / 423,936 (23%) |
 | user I/O pins | 71 / 180 (39%, unconstrained) |
@@ -231,13 +250,15 @@ Quartus Prime 22.1std.2 Lite, EP4CE10F17C8, no pin/time constraints
 For comparison, the current T80 + `mpz80_seq` pair in `v11_top` uses
 6,150 LEs and 3,236 registers.  The replacement ceiling after removing
 that pair is 7,413 LEs and 8,935 register slots, so the tiny core
-leaves about 1,028 LEs of the CPU budget unused (and about 1,506 fewer
+leaves about 1,054 LEs of the CPU budget unused (and about 1,505 fewer
 registers) before any further shrinking.  The 16-bit RF/ALU refactor
-cost about 1,235 LEs over the earlier 8-bit datapath while keeping the
-same 1,730 registers and 12 M9Ks, and cut the control store from 1,549
-to 1,224 words (21%).  A 100-iteration 16-bit arithmetic loop dropped
-from 18,405 to 14,599 core clocks under the current byte-serialized
-front-end fetch; the ALU/sequencing itself is substantially shorter.  The fit is purely a resource
+cost about 1,209 LEs over the earlier 8-bit datapath while keeping the
+same 1,731 registers and 12 M9Ks, and cut the control store from 1,549
+to 1,224 words; the feature backfill added the ED extended addressing,
+RLD/RRD, I/R, IN/OUT and interrupt-mode feature set, bringing it to
+1,503 words.  A 100-iteration 16-bit arithmetic loop dropped from 18,405
+to 14,599 core clocks under the current byte-serialized front-end fetch;
+the ALU/sequencing itself is substantially shorter.  The fit is purely a resource
 probe; pin assignments and timing constraints belong to board
 integration.
 
