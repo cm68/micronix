@@ -18,9 +18,9 @@ without designing random-logic FSMs.
 | `rtl/z280_tiny.v` | front end (`z280_front`), bus interface, microsequencer/datapath (`z280_exec`), and combinational MMU translator (`z280_mmu_xlate`) |
 | `rtl/z280_alu.v` | shared 8/16-bit ALU with Z80 S/Z/H/PV/N/C flag generation |
 | `gen/gen_core.py` | microcode assembler + decoder-table generator |
-| `rtl/z280_ucode.hex` | generated 2048 x 40-bit control-store image (inspection) |
-| `rtl/z280_ucode_lo.hex`, `rtl/z280_ucode_hi.hex` | two 20-bit block-ROM halves used by the fitter |
-| `rtl/z280_decode.hex` | generated 1024 x 16-bit prefix/opcode decoder table |
+| `rtl/z280_ucode.hex` | generated 4096 x 42-bit control-store image (inspection) |
+| `rtl/z280_ucode_lo.hex`, `rtl/z280_ucode_hi.hex` | two 21-bit block-ROM halves used by the fitter |
+| `rtl/z280_decode.hex` | generated 2048 x 16-bit prefix/opcode decoder table |
 | `rtl/z280_defs.vh` | generated trap microcode entry addresses |
 | `sim/tb_basic.v` | base load/store/ALU/CALL/RET/PUSH/POP smoke test |
 | `sim/tb_isa.v` | indexed IX/IY, CB bit/rotate, DJNZ, conditional CALL test |
@@ -123,12 +123,14 @@ bus cycle starts.
 
 ### Microcode engine (`z280_exec`)
 
-- Control store: 40-bit microinstructions in M9K block ROM:
-  `op[4:0]`, `a[5:0]`, `b[5:0]`, `opt[6:0]`, `cond[4:0]`,
-  `target[10:0]`.
-- `z280_ucode_lo/hi.hex` currently have **1503 valid microcode words**
-  (padded to 2048); the 20-bit halves let Quartus infer the control store
-  as M9K block ROMs rather than logic.
+- Control store: 42-bit microinstructions in M9K block ROM:
+  `op[4:0]`, `a[5:0]`, `b[5:0]`, `opt[6:0]`, `cond[5:0]`,
+  `target[11:0]`.
+- `z280_ucode_lo/hi.hex` currently have **2770 valid microcode words**
+  (padded to 4096); the 21-bit halves let Quartus infer the control store
+  as M9K block ROMs rather than logic.  The decoder ROM has separate
+  base, DD, FD, ED, DD+ED, FD+ED and CB tables for Z280's
+  super-extended prefixed addressing forms.
 - Register file: 16 x 16-bit flip-flop pairs with two pair-read muxes
   and one pair-write port with byte-lane enables, plus the separate
   active-flags register (the AF pair splits A and F across the pair and

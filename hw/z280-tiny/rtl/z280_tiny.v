@@ -58,7 +58,7 @@ module z280_tiny (
     wire        fetch_fault;
 
     wire        b_valid;
-    wire [10:0] b_entry;
+    wire [11:0] b_entry;
     wire [1:0]  b_pfx;
     wire [7:0]  b_ir, b_op0, b_op1, b_op2, b_op3;
     wire [15:0] b_pc, b_nextpc;
@@ -333,7 +333,7 @@ module z280_front (
     input  wire        retire_pc_we,
     input  wire [15:0] retire_pc,
     output reg         valid,
-    output reg  [10:0] entry,
+    output reg  [11:0] entry,
     output reg  [1:0]  pfx,
     output reg  [7:0]  ir,
     output reg  [7:0]  op0,
@@ -349,10 +349,10 @@ module z280_front (
 );
 
     `include "z280_defs.vh"
-    reg [15:0] dec_rom [0:1023];
+    reg [15:0] dec_rom [0:2047];
     initial $readmemh("rtl/z280_decode.hex", dec_rom);
 
-    reg [9:0]  lookup_addr;
+    reg [10:0] lookup_addr;
     reg [15:0] dec_q;
 
     always @(posedge clk) begin
@@ -401,7 +401,7 @@ module z280_front (
             f_req <= 1'b0;
             f_addr <= 16'h0000;
             valid <= 1'b0;
-            entry <= 11'd0;
+            entry <= 12'd0;
             pfx <= 2'd0;
             ir <= 8'h00;
             op0 <= 8'h00; op1 <= 8'h00; op2 <= 8'h00; op3 <= 8'h00;
@@ -417,7 +417,7 @@ module z280_front (
             instr_epoch <= 3'd0;
             halt_pc <= 16'h0000;
             wake <= 1'b0;
-            lookup_addr <= 10'd0;
+            lookup_addr <= 11'd0;
             ir_q <= 8'h00;
             extra <= 3'd0;
             oper_idx <= 2'd0;
@@ -523,7 +523,9 @@ module z280_front (
                         ir_q <= f_rdata;
                         pfx <= idx_pfx;
                         idx_pfx <= 2'd0;
-                        lookup_addr <= {2'd2, f_rdata};
+                        lookup_addr <= {(idx_pfx == 2'd1) ? 3'd4 :
+                                        (idx_pfx == 2'd2) ? 3'd5 : 3'd3,
+                                        f_rdata};
                         state <= S_LOOKUP;
                     end else if (f_rdata == 8'hdd) begin
                         idx_pfx <= 2'd1;
@@ -542,11 +544,14 @@ module z280_front (
                     end else begin
                         ir_q <= f_rdata;
                         pfx <= idx_pfx;
-                        if (idx_pfx != 2'd0) begin
-                            lookup_addr <= {2'd1, f_rdata};
+                        if (idx_pfx == 2'd1) begin
+                            lookup_addr <= {3'd1, f_rdata};
+                            idx_pfx <= 2'd0;
+                        end else if (idx_pfx == 2'd2) begin
+                            lookup_addr <= {3'd2, f_rdata};
                             idx_pfx <= 2'd0;
                         end else begin
-                            lookup_addr <= {2'd0, f_rdata};
+                            lookup_addr <= {3'd0, f_rdata};
                         end
                         state <= S_LOOKUP;
                     end
@@ -598,7 +603,7 @@ module z280_front (
                     ir_q <= f_rdata;
                     pfx <= 2'd0;
                     pc <= pc + 16'd1;
-                    lookup_addr <= {2'd3, f_rdata};
+                    lookup_addr <= {3'd6, f_rdata};
                     state <= S_LOOKUP;
                 end
             end
@@ -625,7 +630,7 @@ module z280_front (
                     pfx <= idx_pfx;
                     idx_pfx <= 2'd0;
                     pc <= pc + 16'd1;
-                    lookup_addr <= {2'd3, f_rdata};
+                    lookup_addr <= {3'd6, f_rdata};
                     state <= S_LOOKUP;
                 end
             end
@@ -633,10 +638,10 @@ module z280_front (
                 state <= S_EXTRACT;
             end
             S_EXTRACT: begin
-                entry <= dec_q[10:0];
-                extra <= dec_q[13:11];
+                entry <= dec_q[11:0];
+                extra <= dec_q[14:12];
                 oper_idx <= 2'd0;
-                if (dec_q[13:11] == 3'd0) begin
+                if (dec_q[14:12] == 3'd0) begin
                     ir <= ir_q;
                     op0 <= op_tmp[0]; op1 <= op_tmp[1];
                     op2 <= op_tmp[2]; op3 <= op_tmp[3];
@@ -779,7 +784,7 @@ module z280_exec (
     input  wire        clk,
     input  wire        reset_n,
     input  wire        b_valid,
-    input  wire [10:0] b_entry,
+    input  wire [11:0] b_entry,
     input  wire [1:0]  b_pfx,
     input  wire [7:0]  b_ir,
     input  wire [7:0]  b_op0, b_op1, b_op2, b_op3,
@@ -844,7 +849,7 @@ module z280_exec (
         V_CUR_PC_L = 6'd50, V_DYNRR = 6'd51,
         V_TWO = 6'd52, V_THREE = 6'd53, V_7F = 6'd54,
         V_80 = 6'd55, V_BF = 6'd56, V_FE = 6'd57, V_70 = 6'd58,
-        V_FD = 6'd59, V_11 = 6'd60, V_C7 = 6'd61, V_0F = 6'd62,
+        V_FD = 6'd59, V_11 = 6'd60, V_OP2 = 6'd61, V_0F = 6'd62,
         V_F0 = 6'd63;
 
     localparam [4:0]
@@ -860,8 +865,8 @@ module z280_exec (
 
     // microcode ROM: two 20-bit halves so each fits an altsyncram
     // block-ROM inference cleanly (depth 1024)
-    reg [19:0] urom_lo [0:2047];
-    reg [19:0] urom_hi [0:2047];
+    reg [20:0] urom_lo [0:4095];
+    reg [20:0] urom_hi [0:4095];
     initial begin
         $readmemh("rtl/z280_ucode_lo.hex", urom_lo);
         $readmemh("rtl/z280_ucode_hi.hex", urom_hi);
@@ -906,11 +911,11 @@ module z280_exec (
 
     // sequencer state
     reg [1:0]  state;
-    reg [10:0] upc;
-    reg [10:0] rom_addr;
-    reg [19:0] uir_lo, uir_hi;
-    wire [39:0] uir = {uir_hi, uir_lo};
-    reg [10:0] ret_stk [0:3];
+    reg [11:0] upc;
+    reg [11:0] rom_addr;
+    reg [20:0] uir_lo, uir_hi;
+    wire [41:0] uir = {uir_hi, uir_lo};
+    reg [11:0] ret_stk [0:3];
     reg [2:0]  ret_sp;
     reg        fault;
     reg        force_sys;
@@ -929,8 +934,8 @@ module z280_exec (
     wire [5:0] ua    = uir[10:5];
     wire [5:0] ub    = uir[16:11];
     wire [6:0] uopt  = uir[23:17];
-    wire [4:0] ucond = uir[28:24];
-    wire [10:0] utgt = uir[39:29];
+    wire [5:0] ucond = uir[29:24];
+    wire [11:0] utgt = uir[41:30];
 
     // --------------------------------------------------------------
     // flattened PDR view for the combinational translation blocks
@@ -987,6 +992,7 @@ module z280_exec (
             end else case (IDX) \
             V_OP0: begin OUT8 = b_op0; OUT16 = {b_op1, b_op0}; end \
             V_OP1: begin OUT8 = b_op1; OUT16 = 16'h0000; end \
+            V_OP2: begin OUT8 = b_op2; OUT16 = {b_op3, b_op2}; end \
             V_I: begin OUT8 = i_reg; OUT16 = {8'h00, i_reg}; end \
             V_R: begin OUT8 = r_reg; OUT16 = {8'h00, r_reg}; end \
             V_D0: begin OUT8 = 8'hd0; OUT16 = 16'h00d0; end \
@@ -1053,7 +1059,6 @@ module z280_exec (
             V_70:   begin OUT8 = 8'h70; OUT16 = 16'h0070; end \
             V_FD:   begin OUT8 = 8'hfd; OUT16 = 16'h00fd; end \
             V_11:   begin OUT8 = 8'h11; OUT16 = 16'h0011; end \
-            V_C7:   begin OUT8 = 8'hc7; OUT16 = 16'h00c7; end \
             V_0F:   begin OUT8 = 8'h0f; OUT16 = 16'h000f; end \
             V_F0:   begin OUT8 = 8'hf0; OUT16 = 16'h00f0; end \
             default: begin OUT8 = 8'h00; OUT16 = 16'h0000; end \
@@ -1371,16 +1376,16 @@ module z280_exec (
     // --------------------------------------------------------------
     // next microcode address
     // --------------------------------------------------------------
-    reg [10:0] next_upc;
+    reg [11:0] next_upc;
     always @* begin
         if (ucond != 5'd0 && cond_true)
             next_upc = utgt;
         else
-            next_upc = upc + 11'd1;
+            next_upc = upc + 12'd1;
         if (uop == OP_UCALL)
             next_upc = utgt;
         else if (uop == OP_URET)
-            next_upc = (ret_sp != 3'd0) ? ret_stk[ret_sp - 3'd1] : 11'd0;
+            next_upc = (ret_sp != 3'd0) ? ret_stk[ret_sp - 3'd1] : 12'd0;
     end
 
     // determine whether this micro-op advances this cycle
@@ -1628,8 +1633,8 @@ module z280_exec (
 
     // registered-address block ROM read (single synchronous port)
     always @(posedge clk) begin
-        uir_lo <= urom_lo[rom_addr[10:0]];
-        uir_hi <= urom_hi[rom_addr[10:0]];
+        uir_lo <= urom_lo[rom_addr[11:0]];
+        uir_hi <= urom_hi[rom_addr[11:0]];
     end
 
     // --------------------------------------------------------------
@@ -1638,11 +1643,11 @@ module z280_exec (
     always @(posedge clk) begin
         if (!reset_n) begin
             state <= CPU_IDLE;
-            upc <= 11'd0;
-            rom_addr <= 11'd0;
+            upc <= 12'd0;
+            rom_addr <= 12'd0;
             ret_sp <= 3'd0;
             for (i = 0; i < 4; i = i + 1)
-                ret_stk[i] <= 11'd0;
+                ret_stk[i] <= 12'd0;
             for (i = 0; i < 16; i = i + 1) begin
                 rp[i] <= 16'hffff;
                 rp_arch[i] <= 16'hffff;
@@ -1874,7 +1879,8 @@ module z280_exec (
                     OP_MAR_DEC:
                         mar <= mar - 24'd1;
                     OP_MAR_ADD8:
-                        mar <= mar + {{16{src_a[7]}}, src_a};
+                        mar <= mar + (uopt[6] ? {8'h00, src_pair_a} :
+                                                   {{16{src_a[7]}}, src_a});
                     OP_MAR_TRAP: begin
                         trapbase = {itv[15:8], itv[7:0] & 8'hf0, 8'h00};
                         mar <= trapbase + {16'b0, 1'b0, trap_vec};
@@ -1948,7 +1954,7 @@ module z280_exec (
                     OP_SWAP_SP: ;
                     OP_UCALL: begin
                         if (ret_sp < 3'd4) begin
-                            ret_stk[ret_sp[1:0]] <= upc + 11'd1;
+                            ret_stk[ret_sp[1:0]] <= upc + 12'd1;
                             ret_sp <= ret_sp + 3'd1;
                         end
                     end

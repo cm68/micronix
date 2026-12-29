@@ -78,7 +78,7 @@ IRSRC, CBREG, V_E9 = 47, 48, 49
 CUR_PC_L, V_DYNRR = 50, 51
 V_TWO, V_THREE, V_7F, V_80, V_BF = 52, 53, 54, 55, 56
 V_FE, V_70, V_FD = 57, 58, 59
-V_11, V_C7, V_0F, V_F0 = 60, 61, 62, 63
+V_11, OP2, V_0F, V_F0 = 60, 61, 62, 63
 # 16-bit pair register bases (same low-byte code selects the pair)
 P_BC, P_DE, P_HL, P_AF = C, E, L, F
 P_BCp, P_DEp, P_HLp, P_AFp = Cp, Ep, Lp, Fp
@@ -116,7 +116,7 @@ class Asm:
         if isinstance(tgt, str):
             self.fix.append((idx, tgt))
             tgt = 0
-        self.code.append([op, a & 63, b & 63, opt & 127, cond & 31, tgt & 2047])
+        self.code.append([op, a & 63, b & 63, opt & 127, cond & 63, tgt & 4095])
         return idx
 
     def jmp(self, label):
@@ -136,7 +136,7 @@ class Asm:
             if label not in self.labels:
                 raise RuntimeError("undefined label " + label)
             self.code[idx][5] = self.labels[label]
-        if len(self.code) > 2048:
+        if len(self.code) > 4096:
             raise RuntimeError("microcode too big: %d" % len(self.code))
         return self.code
 
@@ -167,6 +167,9 @@ def alu16(dst, src, func, noflags=False):
 
 def mar_set16(src):
     P.emit("MAR_SET", a=src, opt=W16)
+
+def mar_add16(src):
+    P.emit("MAR_ADD8", a=src, opt=W16)
 
 def rd_dyn16(dst):
     P.emit("RD_DYN", a=dst, opt=W16 | 1)
@@ -342,10 +345,13 @@ pc_set16(P_T23)
 P.emit("RETIRE")
 P.label("TRAP_INT_IM0")
 P.emit("INTA", a=T0)
+mov(T2, V_70)
+alu(T2, V_ZERO, F_SRL, noflags=True)   # 0x38
+mov(T3, T2)
+alu(T3, V_ZERO, F_CPL, noflags=True)   # 0xC7
 mov(T1, T0)
-alu(T1, V_C7, F_AND)
-mov(T2, V_C7)
-alu(T1, T2, F_CP)
+alu(T1, T3, F_AND)
+alu(T1, T3, F_CP)
 P.jif("Z", "TRAP_INT_IM0_RST")
 mov16(P_T23, V_66)
 pc_set16(P_T23)
@@ -1095,17 +1101,20 @@ P.emit("RETIRE")
 
 P.label("ED_ADDW")
 rd_dyn16(P_T01)
-alu16(P_HLIDX, P_T01, F_ADD)
+P.label("ED_ADDW_VAL")
+alu16(P_HL, P_T01, F_ADD)
 P.emit("RETIRE")
 
 P.label("ED_SUBW")
 rd_dyn16(P_T01)
-alu16(P_HLIDX, P_T01, F_SUB)
+P.label("ED_SUBW_VAL")
+alu16(P_HL, P_T01, F_SUB)
 P.emit("RETIRE")
 
 P.label("ED_CPW")
 rd_dyn16(P_T01)
-alu16(P_HLIDX, P_T01, F_CP)
+P.label("ED_CPW_VAL")
+alu16(P_HL, P_T01, F_CP)
 P.emit("RETIRE")
 
 # ----------------------------------------------------------------------
@@ -1406,7 +1415,8 @@ P.uret()
 P.label("ED_MULTW")
 mov(T7, F)
 rd_dyn16(P_T01)
-mov16(P_T23, P_HLIDX)
+P.label("ED_MULTW_VAL")
+mov16(P_T23, P_HL)
 P.jif("BLK_OUT", "MULTW_UNS")
 # signed: abs operands, track sign in T6 bit 7
 mov(T6, V_ZERO)
@@ -1525,6 +1535,7 @@ P.uret()
 P.label("ED_DIVW")
 mov(T7, F)
 rd_dyn16(P_T01)                    # divisor pair
+P.label("ED_DIVW_VAL")
 mov(T3, T0)
 alu(T3, T1, F_OR)
 P.jif("Z", "DIVW_ZERO")
@@ -1854,21 +1865,25 @@ alu(A, V_ZERO, F_OR)
 P.emit("RETIRE")
 
 # ED 70 TSTI(C), ED 40/48/... IN r,(C), ED 41/49/... OUT (C),r
-P.label("ED_TSTI")
-P.jif("IO_PRIV", "TRAP_PRIV")
-P.emit("IO_RD", a=T0, b=C, opt=2)
-P.jmp("ED_IN_FLAGS_TAIL")
-
-P.label("ED_IN_C")
-P.jif("IO_PRIV", "TRAP_PRIV")
-P.emit("IO_RD", a=T0, b=C, opt=2)
-mov(V_EDREG, T0)
-P.label("ED_IN_FLAGS_TAIL")
+P.label("SUB_IN_FLAGS")
 mov(T7, F)
 alu(T0, V_ZERO, F_OR)                 # S,Z,PV parity; H/N/C cleared
 mov(T2, T7)
 alu(T2, V_ONE, F_AND, noflags=True)
 alu(F, T2, F_OR, noflags=True)        # preserve old C only
+P.uret()
+
+P.label("ED_TSTI")
+P.jif("IO_PRIV", "TRAP_PRIV")
+P.emit("IO_RD", a=T0, b=C, opt=2)
+P.call("SUB_IN_FLAGS")
+P.emit("RETIRE")
+
+P.label("ED_IN_C")
+P.jif("IO_PRIV", "TRAP_PRIV")
+P.emit("IO_RD", a=T0, b=C, opt=2)
+mov(V_EDREG, T0)
+P.call("SUB_IN_FLAGS")
 P.emit("RETIRE")
 
 P.label("ED_OUT_C")
@@ -1882,6 +1897,403 @@ mov(T0, H)
 mov(H, L)
 mov(L, T0)
 P.emit("RETIRE")
+
+# ----------------------------------------------------------------------
+# Z280 super-extended DD/FD operand helpers and base-prefixed routines
+# ----------------------------------------------------------------------
+def op8_disp_extra(pf, fld, fd7_imm=0):
+    if fld in (4, 5):
+        return 0
+    if fld == 6:
+        return 1
+    if fld == 7:
+        return 1 if (fd7_imm and pf == 2) else 2
+    if pf == 1:
+        return 2 if fld == 0 else 0
+    return 2
+
+def pb_reg(pf, fld):
+    if fld == 4:
+        return IXH if pf == 1 else IYH
+    if fld == 5:
+        return IXL if pf == 1 else IYL
+    return None
+
+def emit_op8_ea(pf, fld):
+    if pf == 1:
+        if fld == 0:
+            mar_set16(SPL); mar_add16(OP0)
+        elif fld == 1:
+            mar_set16(P_HL); mar_add16(P_IX)
+        elif fld == 2:
+            mar_set16(P_HL); mar_add16(P_IY)
+        elif fld == 3:
+            mar_set16(P_IX); mar_add16(P_IY)
+        elif fld == 6:
+            mar_set16(P_IX); P.emit("MAR_ADD8", a=OP0)
+        else:  # fld == 7
+            mar_set16(OP0)
+    else:
+        if fld == 0:
+            mar_set16(PC_NEXT_L); mar_add16(OP0)
+        elif fld == 1:
+            mar_set16(P_IX); mar_add16(OP0)
+        elif fld == 2:
+            mar_set16(P_IY); mar_add16(OP0)
+        elif fld == 3:
+            mar_set16(P_HL); mar_add16(OP0)
+        elif fld == 6:
+            mar_set16(P_IY); P.emit("MAR_ADD8", a=OP0)
+        else:  # fld == 7
+            mar_set16(OP0)
+
+for pf in (1, 2):
+    for fld in range(8):
+        reg = pb_reg(pf, fld)
+        P.label("SUB_PRD_%d_%d" % (pf, fld))
+        if reg is not None:
+            mov(T0, reg)
+        else:
+            emit_op8_ea(pf, fld)
+            mem_rd(T0)
+        P.uret()
+        P.label("SUB_PWR_%d_%d" % (pf, fld))
+        if reg is not None:
+            mov(reg, T0)
+        else:
+            emit_op8_ea(pf, fld)
+            mem_wr(T0)
+        P.uret()
+
+# direct immediate operand helper (FD ED mul/div field 7)
+P.label("SUB_PRD_IMM7")
+mov(T0, OP0)
+P.uret()
+
+# prefixed byte INC/DEC, LD operand,n, LD A,operand, ALU A,operand
+for pf in (1, 2):
+    for fld in range(8):
+        for inc in (True, False):
+            P.label("PB_%s_%d_%d" % ("INC" if inc else "DEC", pf, fld))
+            P.call("SUB_PRD_%d_%d" % (pf, fld))
+            alu(T0, V_ZERO, F_INC if inc else F_DEC)
+            P.call("SUB_PWR_%d_%d" % (pf, fld))
+            P.emit("RETIRE")
+        P.label("PB_LDN_%d_%d" % (pf, fld))
+        disp = op8_disp_extra(pf, fld)
+        mov(T0, [OP0, OP1, OP2][disp])
+        P.call("SUB_PWR_%d_%d" % (pf, fld))
+        P.emit("RETIRE")
+        P.label("PB_LDA_%d_%d" % (pf, fld))
+        P.call("SUB_PRD_%d_%d" % (pf, fld))
+        mov(A, T0)
+        P.emit("RETIRE")
+        P.label("PB_ALU_%d_%d" % (pf, fld))
+        P.call("SUB_PRD_%d_%d" % (pf, fld))
+        P.emit("ALU_IR", a=A, b=T0)
+        P.emit("RETIRE")
+
+# prefixed word memory INCW/DECW forms
+def emit_pb_word_incdec(lab, pf, addr_mode, inc):
+    P.label(lab)
+    if addr_mode == "hl":
+        mov16(P_T23, P_HL)
+    elif addr_mode == "abs":
+        mov16(P_T23, OP0)
+    elif addr_mode == "pc":
+        mov16(P_T23, PC_NEXT_L)
+        alu16(P_T23, OP0, F_ADD, noflags=True)
+    elif addr_mode == "ix":
+        mov16(P_T23, P_IX)
+        alu16(P_T23, OP0, F_ADD, noflags=True)
+    else:
+        mov16(P_T23, P_IY)
+        alu16(P_T23, OP0, F_ADD, noflags=True)
+    mar_set16(P_T23)
+    mem_rd(T0)
+    P.emit("MAR_INC")
+    mem_rd(T1)
+    alu16(P_T01, P_T01, F_INC if inc else F_DEC, noflags=True)
+    mar_set16(P_T23)
+    mem_wr(T0)
+    P.emit("MAR_INC")
+    mem_wr(T1)
+    P.emit("RETIRE")
+
+emit_pb_word_incdec("PB_DD_ID03", 1, "hl", True)
+emit_pb_word_incdec("PB_DD_ID0B", 1, "hl", False)
+emit_pb_word_incdec("PB_DD_ID13", 1, "abs", True)
+emit_pb_word_incdec("PB_DD_ID1B", 1, "abs", False)
+emit_pb_word_incdec("PB_DD_ID33", 1, "pc", True)
+emit_pb_word_incdec("PB_DD_ID3B", 1, "pc", False)
+emit_pb_word_incdec("PB_FD_ID03", 2, "ix", True)
+emit_pb_word_incdec("PB_FD_ID0B", 2, "ix", False)
+emit_pb_word_incdec("PB_FD_ID13", 2, "iy", True)
+emit_pb_word_incdec("PB_FD_ID1B", 2, "iy", False)
+
+# prefixed control stack/return/etc
+P.label("PB_POP_HL_MEM")
+P.call("SUB_POP16")
+mar_set16(P_HL)
+mem_wr(T6)
+P.emit("MAR_INC")
+mem_wr(T7)
+P.emit("RETIRE")
+
+P.label("PB_PUSH_HL_MEM")
+mar_set16(P_HL)
+mem_rd(T6)
+P.emit("MAR_INC")
+mem_rd(T7)
+P.call("SUB_PUSH16")
+P.emit("RETIRE")
+
+P.label("PB_DD_D1")
+P.call("SUB_POP16")
+mar_set16(OP0)
+mem_wr(T6)
+P.emit("MAR_INC")
+mem_wr(T7)
+P.emit("RETIRE")
+
+P.label("PB_DD_D5")
+mar_set16(OP0)
+mem_rd(T6)
+P.emit("MAR_INC")
+mem_rd(T7)
+P.call("SUB_PUSH16")
+P.emit("RETIRE")
+
+P.label("PB_DD_F1")
+mov16(P_T23, PC_NEXT_L)
+alu16(P_T23, OP0, F_ADD, noflags=True)
+P.call("SUB_POP16")
+mar_set16(P_T23)
+mem_wr(T6)
+P.emit("MAR_INC")
+mem_wr(T7)
+P.emit("RETIRE")
+
+P.label("PB_DD_F5")
+mov16(P_T23, PC_NEXT_L)
+alu16(P_T23, OP0, F_ADD, noflags=True)
+mar_set16(P_T23)
+mem_rd(T6)
+P.emit("MAR_INC")
+mem_rd(T7)
+P.call("SUB_PUSH16")
+P.emit("RETIRE")
+
+P.label("PB_FD_F5")
+mov16(P_T67, OP0)
+P.call("SUB_PUSH16")
+P.emit("RETIRE")
+
+P.label("PB_EX_IDX_HL")
+mov16(P_T67, P_HL)
+mov16(P_HL, P_HLIDX)
+mov16(P_HLIDX, P_T67)
+P.emit("RETIRE")
+
+P.label("PB_DD_JP_HL")
+pc_set16(P_HL)
+P.emit("RETIRE")
+
+P.label("PB_FD_JP_REL")
+mov16(P_T23, PC_NEXT_L)
+alu16(P_T23, OP0, F_ADD, noflags=True)
+pc_set16(P_T23)
+P.emit("RETIRE")
+
+P.label("PB_DD_JPCC")
+P.emit("EVAL_CC", opt=0)
+P.jif("CCF", "PB_DD_JPCC_SKIP")
+pc_set16(P_HL)
+P.emit("RETIRE")
+P.label("PB_DD_JPCC_SKIP")
+P.emit("RETIRE")
+
+P.label("PB_FD_JPCC")
+P.emit("EVAL_CC", opt=0)
+P.jif("CCF", "PB_FD_JPCC_SKIP")
+mov16(P_T23, PC_NEXT_L)
+alu16(P_T23, OP0, F_ADD, noflags=True)
+pc_set16(P_T23)
+P.emit("RETIRE")
+P.label("PB_FD_JPCC_SKIP")
+P.emit("RETIRE")
+
+P.label("PB_DD_CALL_HL")
+mov16(P_T67, PC_NEXT_L)
+P.call("SUB_PUSH16")
+pc_set16(P_HL)
+P.emit("RETIRE")
+
+P.label("PB_FD_CALL_REL")
+mov16(P_T23, PC_NEXT_L)
+alu16(P_T23, OP0, F_ADD, noflags=True)
+mov16(P_T67, PC_NEXT_L)
+P.call("SUB_PUSH16")
+pc_set16(P_T23)
+P.emit("RETIRE")
+
+P.label("PB_DD_CALLCC")
+P.emit("EVAL_CC", opt=0)
+P.jif("CCF", "PB_DD_CALLCC_SKIP")
+mov16(P_T67, PC_NEXT_L)
+P.call("SUB_PUSH16")
+pc_set16(P_HL)
+P.emit("RETIRE")
+P.label("PB_DD_CALLCC_SKIP")
+P.emit("RETIRE")
+
+P.label("PB_FD_CALLCC")
+P.emit("EVAL_CC", opt=0)
+P.jif("CCF", "PB_FD_CALLCC_SKIP")
+mov16(P_T23, PC_NEXT_L)
+alu16(P_T23, OP0, F_ADD, noflags=True)
+mov16(P_T67, PC_NEXT_L)
+P.call("SUB_PUSH16")
+pc_set16(P_T23)
+P.emit("RETIRE")
+P.label("PB_FD_CALLCC_SKIP")
+P.emit("RETIRE")
+
+# ----------------------------------------------------------------------
+# Z280 prefixed ED routines
+# ----------------------------------------------------------------------
+# prefixed ED word rr,(IX/Y+d8) / (IX/Y+d8),rr
+P.label("EDX_WORD_LD_RR")
+mar_set16(P_HLIDX)
+P.emit("MAR_ADD8", a=OP0)
+mem_rd(T0)
+P.emit("MAR_INC")
+mem_rd(T1)
+mov16(V_DYNRR, P_T01)
+P.emit("RETIRE")
+P.label("EDX_WORD_ST_RR")
+rd_dyn16(P_T01)
+mar_set16(P_HLIDX)
+P.emit("MAR_ADD8", a=OP0)
+mem_wr(T0)
+P.emit("MAR_INC")
+mem_wr(T1)
+P.emit("RETIRE")
+
+# prefixed ED EX A,src
+for pf in (1, 2):
+    for fld in range(8):
+        P.label("EDX_EXA_%d_%d" % (pf, fld))
+        mov(T1, A)
+        P.call("SUB_PRD_%d_%d" % (pf, fld))
+        mov(T2, T0)
+        mov(T0, T1)
+        P.call("SUB_PWR_%d_%d" % (pf, fld))
+        mov(A, T2)
+        P.emit("RETIRE")
+
+# prefixed ED IN/OUT r,(C)
+for pf in (1, 2):
+    for fld in range(8):
+        P.label("EDX_IN_%d_%d" % (pf, fld))
+        P.jif("IO_PRIV", "TRAP_PRIV")
+        P.emit("IO_RD", a=T0, b=C, opt=2)
+        P.call("SUB_IN_FLAGS")
+        P.call("SUB_PWR_%d_%d" % (pf, fld))
+        P.emit("RETIRE")
+        P.label("EDX_OUT_%d_%d" % (pf, fld))
+        P.jif("IO_PRIV", "TRAP_PRIV")
+        P.call("SUB_PRD_%d_%d" % (pf, fld))
+        P.emit("IO_WR", a=T0, b=C, opt=2)
+        P.emit("RETIRE")
+
+# prefixed ED LDUD/LDUP A,(IX/Y+d8) and stores
+P.label("EDX_LDUD")
+P.jif("USER", "TRAP_PRIV")
+P.jif("BLK_REP", "EDX_LDUP_PATH")
+P.emit("FORCE_USER")
+P.jmp("EDX_LDUD_GO")
+P.label("EDX_LDUP_PATH")
+P.emit("FORCE_UPROG")
+P.label("EDX_LDUD_GO")
+P.jif("BLK_DEC", "EDX_LDUD_STORE")
+mar_set16(P_HLIDX)
+P.emit("MAR_ADD8", a=OP0)
+mem_rd(A)
+P.jmp("EDX_LDUD_FIN")
+P.label("EDX_LDUD_STORE")
+mar_set16(P_HLIDX)
+P.emit("MAR_ADD8", a=OP0)
+mem_wr(A)
+P.label("EDX_LDUD_FIN")
+mov(T0, F)
+alu(T0, V_FE, F_AND, noflags=True)
+mov(F, T0)
+P.emit("RETIRE")
+
+# prefixed ED byte multiply/divide operand wrappers
+for pf in (1, 2):
+    for fld in range(8):
+        for kind, target in (("MUL", "MUL8_LOADED"), ("DIV", "DIV8_LOADED")):
+            P.label("EDX_%s_%d_%d" % (kind, pf, fld))
+            mov(T7, F)
+            if pf == 2 and fld == 7:
+                P.call("SUB_PRD_IMM7")
+            else:
+                P.call("SUB_PRD_%d_%d" % (pf, fld))
+            P.jmp(target)
+
+# prefixed ED word source load subroutines
+for pf in (1, 2):
+    for mode in range(4):
+        P.label("SUB_EDX_SRC_%d_%d" % (pf, mode))
+        if pf == 1:
+            if mode == 0:
+                mar_set16(P_HL)
+            elif mode == 1:
+                mar_set16(OP0)
+            elif mode == 2:
+                mov16(P_T01, P_IX)
+            else:
+                mov16(P_T23, PC_NEXT_L)
+                alu16(P_T23, OP0, F_ADD, noflags=True)
+                mar_set16(P_T23)
+        else:
+            if mode == 0:
+                mov16(P_T23, P_IX)
+                alu16(P_T23, OP0, F_ADD, noflags=True)
+                mar_set16(P_T23)
+            elif mode == 1:
+                mov16(P_T23, P_IY)
+                alu16(P_T23, OP0, F_ADD, noflags=True)
+                mar_set16(P_T23)
+            elif mode == 2:
+                mov16(P_T01, P_IY)
+            else:
+                mov16(P_T01, OP0)
+        if not ((pf == 1 and mode == 2) or (pf == 2 and mode == 2) or
+                (pf == 2 and mode == 3)):
+            mem_rd(T0)
+            P.emit("MAR_INC")
+            mem_rd(T1)
+        P.uret()
+
+# prefixed ED word multiply/divide/addw/subw/cpw wrappers
+for pf in (1, 2):
+    for mode in range(4):
+        for variant, target in (
+            ("MULWS", "ED_MULTW_VAL"), ("MULWU", "ED_MULTW_VAL"),
+            ("DIVWS", "ED_DIVW_VAL"), ("DIVWU", "ED_DIVW_VAL"),
+            ("ADDW", "ED_ADDW_VAL"), ("SUBW", "ED_SUBW_VAL"),
+            ("CPW", "ED_CPW_VAL"), ("NOP", None)):
+            P.label("EDX_W_%d_%d_%s" % (pf, mode, variant))
+            if variant in ("MULWS", "MULWU", "DIVWS", "DIVWU"):
+                mov(T7, F)
+            P.call("SUB_EDX_SRC_%d_%d" % (pf, mode))
+            if target is not None:
+                P.jmp(target)
+            else:
+                P.emit("RETIRE")
 
 # ----------------------------------------------------------------------
 # decoder tables
@@ -2111,21 +2523,21 @@ code = P.resolve()
 # ----------------------------------------------------------------------
 def pack(op, a, b, opt, cond, tgt):
     return (op | (a << 5) | (b << 11) | (opt << 17) |
-            (cond << 24) | (tgt << 29))
+            (cond << 24) | (tgt << 30))
 
 # full 40-bit image for inspection, plus 20-bit halves used by the
 # two M9K-friendly ROM arrays in z280_tiny.v
 nop = pack(OP["NOP"], 0, 0, 0, 0, 0)
-words = [pack(*row) for row in code] + [nop] * (2048 - len(code))
+words = [pack(*row) for row in code] + [nop] * (4096 - len(code))
 with open(os.path.join(RTL, "z280_ucode.hex"), "w") as f:
     for v in words:
-        f.write("%010x\n" % v)
+        f.write("%011x\n" % v)
 with open(os.path.join(RTL, "z280_ucode_lo.hex"), "w") as f:
     for v in words:
-        f.write("%05x\n" % (v & 0xfffff))
+        f.write("%06x\n" % (v & 0x1fffff))
 with open(os.path.join(RTL, "z280_ucode_hi.hex"), "w") as f:
     for v in words:
-        f.write("%05x\n" % ((v >> 20) & 0xfffff))
+        f.write("%06x\n" % ((v >> 21) & 0x1fffff))
 
 # ----------------------------------------------------------------------
 # emit decoder hex 1024 x 16-bit: {2'b0, extra[2:0], entry[10:0]}
@@ -2133,37 +2545,221 @@ with open(os.path.join(RTL, "z280_ucode_hi.hex"), "w") as f:
 def resolve_map(m, labels):
     return {k: labels[v] if isinstance(v, str) else v for k, v in m.items()}
 
+# decoder tables: 0=base, 1=DD, 2=FD, 3=ED, 4=DD+ED, 5=FD+ED, 6=CB
+# Pad to 2048 entries for the 11-bit ROM address.
+def build_pf_base_table(pf):
+    m = {}
+    ex = {}
+    def S(op, lab, n=0):
+        m[op] = lab
+        ex[op] = n
+    for op in range(256):
+        S(op, "OP_NOP", 0)
+    S(0x00, "OP_NOP", 0)
+    S(0x01, "LD_BC_NN", 2); S(0x11, "LD_DE_NN", 2)
+    S(0x31, "LD_SP_NN", 2); S(0x21, "LD_HL_NN", 2)
+    S(0x02, "LD_BC_A", 0); S(0x12, "LD_DE_A", 0)
+    S(0x0A, "LD_A_BC", 0); S(0x1A, "LD_A_DE", 0)
+    S(0x22, "LD_NN_HL", 2); S(0x2A, "LD_HL_NN_MEM", 2)
+    S(0x32, "LD_NN_A", 2); S(0x3A, "LD_A_NN", 2)
+    for op, lab in ((0x07, "OP_RLCA"), (0x0F, "OP_RRCA"),
+                    (0x17, "OP_RLA"), (0x1F, "OP_RRA"),
+                    (0x27, "OP_DAA"), (0x2F, "OP_CPL"),
+                    (0x37, "OP_SCF"), (0x3F, "OP_CCF"),
+                    (0x08, "EX_AF")):
+        S(op, lab, 0)
+    S(0x10, "DJNZ", 1); S(0x18, "JR_E", 1)
+    for op in (0x20, 0x28, 0x30, 0x38):
+        S(op, "JR_CC", 1)
+    for fld in range(8):
+        S((fld << 3) | 4, "PB_INC_%d_%d" % (pf, fld),
+          op8_disp_extra(pf, fld))
+        S((fld << 3) | 5, "PB_DEC_%d_%d" % (pf, fld),
+          op8_disp_extra(pf, fld))
+        S((fld << 3) | 6, "PB_LDN_%d_%d" % (pf, fld),
+          op8_disp_extra(pf, fld) + 1)
+    if pf == 1:
+        S(0x03, "PB_DD_ID03", 0); S(0x0B, "PB_DD_ID0B", 0)
+        S(0x13, "PB_DD_ID13", 2); S(0x1B, "PB_DD_ID1B", 2)
+        S(0x33, "PB_DD_ID33", 2); S(0x3B, "PB_DD_ID3B", 2)
+    else:
+        S(0x03, "PB_FD_ID03", 2); S(0x0B, "PB_FD_ID0B", 2)
+        S(0x13, "PB_FD_ID13", 2); S(0x1B, "PB_FD_ID1B", 2)
+        S(0x33, "OP_NOP", 0); S(0x3B, "OP_NOP", 0)
+    S(0x23, "INC_HLIDX", 0); S(0x2B, "DEC_HLIDX", 0)
+    S(0x09, "ADD16_BC", 0); S(0x19, "ADD16_DE", 0)
+    S(0x29, "ADD16_HL", 0); S(0x39, "ADD16_SP", 0)
+    # LD r,r' / (IX/Y+d) forms 0x40..0x77
+    for op in range(0x40, 0x70):
+        dst = (op >> 3) & 7
+        src = op & 7
+        if src == 6:
+            S(op, "LD_R%d_MEM" % dst, 1)
+        elif dst == 6:
+            S(op, "LD_MEM_R%d" % src, 1)
+        else:
+            S(op, "LD_%02X" % op, 0)
+    for op in range(0x70, 0x78):
+        if op == 0x76:
+            S(op, "OP_HALT", 0)
+        else:
+            S(op, "LD_MEM_R%d" % (op & 7), 1)
+    # LD A, extended src and ALU A, extended src
+    for fld in range(8):
+        S(0x78 + fld, "PB_LDA_%d_%d" % (pf, fld),
+          op8_disp_extra(pf, fld))
+    for op in range(0x80, 0xC0):
+        fld = op & 7
+        S(op, "PB_ALU_%d_%d" % (pf, fld), op8_disp_extra(pf, fld))
+    # opcodes whose prefixed semantics match the base instruction
+    route_base = [
+        0x02, 0x12, 0x0a, 0x1a, 0x32, 0x3a,
+        0x07, 0x0f, 0x17, 0x1f, 0x27, 0x2f, 0x37, 0x3f, 0x08,
+        0x10, 0x18, 0x20, 0x28, 0x30, 0x38, 0x01, 0x11, 0x31,
+        0xc0, 0xc8, 0xd0, 0xd8, 0xe0, 0xe8, 0xf0, 0xf8, 0xc9,
+        0xc6, 0xce, 0xd6, 0xde, 0xe6, 0xee, 0xf6, 0xfe,
+        0xc7, 0xcf, 0xd7, 0xdf, 0xe7, 0xef, 0xf7, 0xff,
+        0xd3, 0xdb, 0xd9, 0xf3, 0xfb]
+    for op in route_base:
+        S(op, base[op], extra.get((0, op), 0))
+    # prefixed control/stack/index instructions
+    S(0xE1, "POP_HLIDX", 0); S(0xE5, "PUSH_HLIDX", 0)
+    S(0xE3, "EX_SP_HL", 0); S(0xE9, "JP_HL", 0); S(0xF9, "LD_SP_HL", 0)
+    S(0xEB, "PB_EX_IDX_HL", 0)
+    S(0xC1, "PB_POP_HL_MEM", 0); S(0xC5, "PB_PUSH_HL_MEM", 0)
+    if pf == 1:
+        S(0xD1, "PB_DD_D1", 2); S(0xD5, "PB_DD_D5", 2)
+        S(0xF1, "PB_DD_F1", 2); S(0xF5, "PB_DD_F5", 2)
+        S(0xC3, "PB_DD_JP_HL", 0)
+        for op in (0xC2, 0xCA, 0xD2, 0xDA, 0xE2, 0xEA, 0xF2, 0xFA):
+            S(op, "PB_DD_JPCC", 0)
+        S(0xCD, "PB_DD_CALL_HL", 0)
+        for op in (0xC4, 0xCC, 0xD4, 0xDC, 0xE4, 0xEC, 0xF4, 0xFC):
+            S(op, "PB_DD_CALLCC", 0)
+    else:
+        S(0xD1, "POP_DE", 0); S(0xD5, "PUSH_DE", 0)
+        S(0xF1, "POP_AF", 0); S(0xF5, "PB_FD_F5", 2)
+        S(0xC3, "PB_FD_JP_REL", 2)
+        for op in (0xC2, 0xCA, 0xD2, 0xDA, 0xE2, 0xEA, 0xF2, 0xFA):
+            S(op, "PB_FD_JPCC", 2)
+        S(0xCD, "PB_FD_CALL_REL", 2)
+        for op in (0xC4, 0xCC, 0xD4, 0xDC, 0xE4, 0xEC, 0xF4, 0xFC):
+            S(op, "PB_FD_CALLCC", 2)
+    return m, ex
+
+def build_pf_ed_table(pf):
+    m = {}
+    ex = {}
+    def S(op, lab, n=0):
+        m[op] = lab
+        ex[op] = n
+    for op in range(256):
+        S(op, "OP_NOP", 0)
+    for op in range(0x40):
+        lo = op & 7
+        fld = (op >> 3) & 7
+        if lo in (2, 3, 4, 5):
+            lab = {2: "ED_EXT_LDA", 3: "ED_EXT_ST_A",
+                   4: "ED_EXT_LD_HL", 5: "ED_EXT_ST_HL"}[lo]
+            S(op, lab, 0 if fld in (1, 2, 3) else 2)
+        elif lo == 6:
+            S(op, "EDX_WORD_ST_RR" if (op & 8) else "EDX_WORD_LD_RR", 1)
+        elif lo == 7:
+            S(op, "EDX_EXA_%d_%d" % (pf, fld), op8_disp_extra(pf, fld))
+    for op in range(0x40, 0x80):
+        if op == 0x6D:
+            S(op, "ED_ADD_HL_A", 0)
+        elif op == 0x66:
+            S(op, "ED_LDCTL_RD", 0)
+        elif op == 0x6E:
+            S(op, "ED_LDCTL_WR", 0)
+        elif (op & 0x0F) == 0x0A and 0x4A <= op <= 0x7A:
+            rr = (op >> 4) & 3
+            S(op, ("ADC16_BC", "ADC16_DE", "ADC16_HL", "ADC16_SP")[rr], 0)
+        elif (op & 0x0F) == 0x02 and 0x42 <= op <= 0x72:
+            rr = (op >> 4) & 3
+            S(op, ("SBC16_BC", "SBC16_DE", "SBC16_HL", "SBC16_SP")[rr], 0)
+        elif (op & 7) == 0:
+            fld = (op >> 3) & 7
+            S(op, "EDX_IN_%d_%d" % (pf, fld), op8_disp_extra(pf, fld))
+        elif (op & 7) == 1:
+            fld = (op >> 3) & 7
+            S(op, "EDX_OUT_%d_%d" % (pf, fld), op8_disp_extra(pf, fld))
+    for op in range(0x80, 0xC0):
+        if op == 0x87:
+            S(op, "ED_LDCTL_RD_USP", 0)
+        elif op == 0x8F:
+            S(op, "ED_LDCTL_WR_USP", 0)
+        elif op in (0x86, 0x8E, 0x96, 0x9E):
+            S(op, "EDX_LDUD", 1)
+    S(0xEF, "ED_EX_HL", 0)
+    for op in range(0xC0, 0x100):
+        if op == 0xEF:
+            continue
+        lo = op & 7
+        odd = (op & 8) != 0
+        fld = (op >> 3) & 7
+        mode = (op >> 4) & 3
+        if lo in (0, 1, 4, 5):
+            kind = "MUL" if lo in (0, 1) else "DIV"
+            S(op, "EDX_%s_%d_%d" % (kind, pf, fld),
+              op8_disp_extra(pf, fld, 1))
+        elif lo in (2, 3, 6, 7):
+            if lo == 2:
+                variant = "DIVWS" if odd else "MULWS"
+            elif lo == 3:
+                variant = "DIVWU" if odd else "MULWU"
+            elif lo == 6:
+                variant = "SUBW" if odd else "ADDW"
+            else:
+                variant = "NOP" if odd else "CPW"
+            if pf == 1:
+                n = 0 if mode in (0, 2) else 2
+            else:
+                n = 0 if mode == 2 else 2
+            S(op, "EDX_W_%d_%d_%s" % (pf, mode, variant), n)
+    return m, ex
+
+dd_map, dd_extra_map = build_pf_base_table(1)
+fd_map, fd_extra_map = build_pf_base_table(2)
+dded_map, dded_extra_map = build_pf_ed_table(1)
+fded_map, fded_extra_map = build_pf_ed_table(2)
 tables = [
     (resolve_map(base, P.labels), extra),
-    (resolve_map(indexed, P.labels), {(1, k): v for k, v in idx_extra.items()}),
-    (resolve_map(ed, P.labels), {(2, k): v for k, v in ed_extra.items()}),
-    (resolve_map(cb, P.labels), {(3, k): v for k, v in cb_extra.items()}),
+    (resolve_map(dd_map, P.labels), {(1, k): v for k, v in dd_extra_map.items()}),
+    (resolve_map(fd_map, P.labels), {(2, k): v for k, v in fd_extra_map.items()}),
+    (resolve_map(ed, P.labels), {(3, k): v for k, v in ed_extra.items()}),
+    (resolve_map(dded_map, P.labels), {(4, k): v for k, v in dded_extra_map.items()}),
+    (resolve_map(fded_map, P.labels), {(5, k): v for k, v in fded_extra_map.items()}),
+    (resolve_map(cb, P.labels), {(6, k): v for k, v in cb_extra.items()}),
 ]
 
 with open(os.path.join(RTL, "z280_decode.hex"), "w") as f:
-    for t in range(4):
+    for t in range(7):
         m, ex = tables[t]
         for op in range(256):
             lab = m.get(op, P.labels["UNIMPL"])
             n = ex.get((t, op), 0)
-            f.write("%04x\n" % ((lab & 0x7ff) | ((n & 7) << 11)))
+            f.write("%04x\n" % ((lab & 0xfff) | ((n & 7) << 12)))
+    for _ in range(2048 - 7 * 256):
+        f.write("0000\n")
 
 # ----------------------------------------------------------------------
 # emit small Verilog include with trap entry addresses
 # ----------------------------------------------------------------------
 with open(os.path.join(RTL, "z280_defs.vh"), "w") as f:
     f.write("// generated by gen/gen_core.py\n")
-    f.write("localparam [10:0] UADDR_TRAP_PRIV = %d;\n" %
+    f.write("localparam [11:0] UADDR_TRAP_PRIV = %d;\n" %
             P.labels["TRAP_PRIV"])
-    f.write("localparam [10:0] UADDR_TRAP_ACCESS = %d;\n" %
+    f.write("localparam [11:0] UADDR_TRAP_ACCESS = %d;\n" %
             P.labels["TRAP_ACCESS_CUR"])
-    f.write("localparam [10:0] UADDR_TRAP_SINGLE = %d;\n" %
+    f.write("localparam [11:0] UADDR_TRAP_SINGLE = %d;\n" %
             P.labels["TRAP_SINGLE"])
-    f.write("localparam [10:0] UADDR_TRAP_INT = %d;\n" %
+    f.write("localparam [11:0] UADDR_TRAP_INT = %d;\n" %
             P.labels["TRAP_INT"])
-    f.write("localparam [10:0] UADDR_TRAP_NMI = %d;\n" %
+    f.write("localparam [11:0] UADDR_TRAP_NMI = %d;\n" %
             P.labels["TRAP_NMI"])
-    f.write("localparam [10:0] UADDR_UNIMPL = %d;\n" %
+    f.write("localparam [11:0] UADDR_UNIMPL = %d;\n" %
             P.labels["UNIMPL"])
 
 print("microcode words:", len(code), "max address:", len(code) - 1)
