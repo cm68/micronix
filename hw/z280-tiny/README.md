@@ -1,0 +1,178 @@
+# z280-tiny
+
+A deliberately small, microcoded Zilog Z280-compatible CPU core for the
+Micronix FPGA work.  It targets the 8-bit Z80 bus configuration
+(`OPT = 0`), uses a decoupled fetch/decode front end and a compact
+microsequencer, and optimises area rather than speed.
+
+This is an initial bring-up implementation, not a complete Z280.  It
+already executes a useful Z80 base subset plus the Z280 system/MMU/trap
+mechanism needed by the monitor and kernel port.  The microarchitecture
+and microcode toolchain are built so missing instructions can be added
+without designing random-logic FSMs.
+
+## Structure
+
+| path | contents |
+|---|---|
+| `rtl/z280_tiny.v` | front end (`z280_front`), bus interface, microsequencer/datapath (`z280_exec`), and combinational MMU translator (`z280_mmu_xlate`) |
+| `rtl/z280_alu.v` | shared 8-bit ALU with Z80 S/Z/H/PV/N/C flag generation |
+| `gen/gen_core.py` | microcode assembler + decoder-table generator |
+| `rtl/z280_ucode.hex` | generated 1024 x 40-bit control-store image (inspection) |
+| `rtl/z280_ucode_lo.hex`, `rtl/z280_ucode_hi.hex` | two 20-bit block-ROM halves used by the fitter |
+| `rtl/z280_decode.hex` | generated 1024 x 16-bit prefix/opcode decoder table |
+| `rtl/z280_defs.vh` | generated trap microcode entry addresses |
+| `sim/tb_basic.v` | base load/store/ALU/CALL/RET/PUSH/POP smoke test |
+| `sim/tb_isa.v` | indexed IX/IY, CB bit/rotate, DJNZ, conditional CALL test |
+| `sim/tb_z280.v` | control registers, user/system stacks, privileged trap, SC, RETIL, flat/split MMU, access violation/PFI |
+
+Build and run the simulations from this directory:
+
+    make            # generate ROMs and run all three testbenches
+    make gen        # only regenerate microcode/decoder ROMs
+    make clean
+
+The `$readmemh` paths are relative (`rtl/...`), so run the simulator from
+this directory.
+
+## Architecture
+
+### Decoupled front end (`z280_front`)
+
+The front end owns the architectural program counter and fetches the
+instruction stream.  It handles `DD`/`FD`/`CB`/`ED` prefixes, looks up
+`{prefix_table, opcode}` in the decoder ROM, fetches up to three operand
+bytes into a bundle, and hands the execution engine:
+
+    entry (11-bit microcode address), pfx (0/1/2), ir, op0..op3,
+    bundle_pc (instruction address), next_pc (address after operands)
+
+Instruction fetch goes through the same combinational MMU translator as
+data accesses, with `program=1` and the current user/system mode.  A
+fetch page fault enters the access-violation trap bundle directly.
+
+The decoder and execution engine are separate clocked state machines
+with a valid/retire handshake.  They currently overlap only at the
+fetch/retire boundary; a prefetch queue can be added later without
+changing the microcode interface.
+
+### Microcode engine (`z280_exec`)
+
+- Control store: 40-bit microinstructions in M9K block ROM:
+  `op[4:0]`, `a[5:0]`, `b[5:0]`, `opt[6:0]`, `cond[4:0]`,
+  `target[10:0]`.
+- `z280_ucode_lo/hi.hex` currently have **645 valid microcode words**
+  (padded to 1024); the 20-bit halves let Quartus infer the control store
+  as M9K block ROMs rather than logic.
+- Register file: 32 bytes of flip-flops with a direct read mux and one
+  write port, plus the small separate active-flags register.  Pairs
+  (`BC`, `DE`, `HL`, `AF`, alternates, `IX`, `IY`, stack pointers,
+  eight temporaries) are little-endian adjacent bytes.  Virtual source
+  indices expose operand bytes, `IR`, prefix, `PC next`, `MAR`, selected
+  `HL/IX/IY` bytes, and partial-bus register indices without extra
+  register-file muxes.
+- User and system stack pointers are fixed physical registers (`SSP` at
+  RF bytes 20/21, `USP` at 22/23); the currently active logical `SP`
+  is selected dynamically from the MSR user bit (and a trap-entry
+  `FORCE_SYS` flag).  Mode changes and `RETIL` therefore switch stacks
+  without copying registers.
+- One shared 8-bit ALU performs all arithmetic, logic, rotates/shifts
+  and DAA; 16-bit and memory operations are built from short microcode
+  sequences in `gen/gen_core.py`.  `MAR` is a 24-bit byte register.
+- Microcode subroutines use a 4-entry hardware return stack
+  (`UCALL`/`URET`), keeping push/pop, effective-address and memory
+  helpers shared across instructions.
+- External bus cycles are multi-cycle and stalled by `wait_n`.  The
+  shared bus controller arbitrates execution data/I/O cycles over
+  front-end fetch cycles.
+
+### Z280 state and MMU
+
+Implemented control registers: MSR (user/system mode, interrupt-enable
+bits, breakpoint/single-step fields), ITV, SLR, IOP, TCR, ISR, IM,
+CCR, BTC, BTI, plus the 16 user and 16 system page-descriptor
+registers.  Descriptor valid (V) and modified (M) bits live in compact
+32-bit side masks so invalidation and dirty-marking are cheap.
+`LDCTL` accesses the control file; `FFxxF0`-`FFxxF5` MMU ports
+implement master control, PDR pointer, invalidation, block-move and
+descriptor-select I/O.  `z280_mmu_xlate` supports both 4K flat and 8K
+split program/data translation, valid/write-protect checks,
+modified-bit setting and PFI capture.
+
+Traps implemented in microcode: system call (`SC`), privileged
+instruction, access violation (data and fetch), with system-stack
+saving, raw MSR/PC vector fetch from the physical ITV table and user/
+system stack switching.  `RETIL` restores MSR and PC and switches
+stacks.
+
+## Implemented instructions (initial cut)
+
+- `NOP`, `LD r,r'`, `LD r,n`, `LD (HL)/(IX+d),r` and reverse,
+  `LD (IX+d),n`, `LD BC/DE/HL/IX/IY/SP,nn`, `LD (nn),A`, `LD A,(nn)`,
+  `LD (nn),HL`, `LD HL,(nn)`, `LD (BC/DE),A`, `LD A,(BC/DE)`
+- `INC`/`DEC` 8-bit registers and `(HL)/(IX+d)`, 16-bit pairs
+- `ADD/ADC/SUB/SBC/AND/XOR/OR/CP A,r/(HL)/(IX+d)/n`
+- `RLCA/RRCA/RLA/RRA`, `CPL`, `SCF`, `CCF`, `DAA`
+- `JP nn`, `JP cc,nn`, `JP (HL/IX/IY)`, `JR e`, `JR cc,e`,
+  `DJNZ`, `CALL nn`, `CALL cc,nn`, `RET`, `RET cc`, `RST`,
+  `PUSH`/`POP` BC/DE/HL/IX/IY/AF, `EX AF,AF'`, `EXX`, `EX DE,HL`,
+  `LD SP,HL/IX/IY`, `DI`, `EI`, `HALT`
+- CB prefix: rotations/shifts, `BIT`, `RES`, `SET`, Z280 `TSET`
+- `IN A,(n)`, `OUT (n),A`, `ED INW HL,(C)`/`OUTW (C),HL`,
+  `OTIRW`, `ED LDCTL HL,(C)`/`(C),HL`, `LDCTL USP,HL`/HL,USP,
+  `SC`/`RETIL`, `RETN`/`RETI` pop, `NEG A`, `IM 0-3`
+
+Not yet implemented (next phases): 16-bit ALU (`ADD HL,rr`, `ADC/SBC
+HL`), 16-bit Z280 `ADDW/SUBW/CPW`, multiply/divide, `LDA`/`LDUD`/`LDUP`,
+block memory/I/O repeats other than `OTIRW`, `RLD/RRD`, `EX (SP),HL`,
+full `IN/OUT r,(C)` and ED-prefixed indexed forms, interrupts/NMI,
+privilege checks on HALT/RETN/IO, and verification against the full
+`usersim/z280_test.c` image.
+
+## Measured area (initial fit)
+
+Quartus Prime 22.1std.2 Lite, EP4CE10F17C8, no pin/time constraints
+(fit probe only, 2026-12-29):
+
+| resource | used |
+|---|---:|
+| logic elements | 4,236 / 10,320 (41%) |
+| combinational functions | 3,835 / 10,320 (37%) |
+| dedicated registers | 1,309 / 10,320 (13%) |
+| M9K blocks | 7 / 46 (15%) |
+| block memory bits | 53,248 / 423,936 (13%) |
+| user I/O pins | 70 / 180 (39%, unconstrained) |
+
+For comparison, the current T80 + `mpz80_seq` pair in `v11_top` uses
+6,150 LEs and 3,236 registers.  The replacement ceiling after removing
+that pair is 7,413 LEs and 8,935 register slots, so the tiny core
+leaves about 3,177 LEs of the CPU budget unused (and about 1,920 fewer
+registers) before any further shrinking.  The fit is purely a resource
+probe; pin assignments and timing constraints belong to board
+integration.
+
+## Design notes for area
+
+- The control store (two 20-bit halves) and decoder table live in M9K
+  block memory.  The 20-bit split was necessary for Quartus to infer
+  the 1024-word control store as block ROM instead of logic cells.
+- Why microcode + a decoupled decoder: the Z280 has many irregular
+  encodings and a large system/MMU state machine.  A microcoded engine
+  shares one 8-bit ALU, one 8-bit register-file read mux per operand
+  path and one register write port across all instructions, while the
+  front end/decoder table absorbs prefix and operand-length
+  irregularity.  Multi-cycle execution is intentional; at 4 MHz even
+  several microcycles per instruction leaves ample throughput for the
+  monitor and kernel.
+- The register file is currently 32 bytes of flip-flops rather than an
+  M9K RAM because it needs two combinational reads per cycle for
+  `MAR_SET`/`PC_SET` and direct ALU operand access.  If more space is
+  needed, descriptors or the register file can move to a small M9K or
+  MLAB arrangement, or the register file can be banked, at the cost of
+  another microcycle for accesses.  The same applies to the PDR array
+  (512 flip-flops), which is currently kept combinational for the two
+  MMU translators.
+- Multi-write operations (internal word `INW`, ALU result+flags,
+  `POP AF`) are handled either by the dedicated flags register or a
+  one-cycle pending write, so the register file only needs one write
+  port.

@@ -1,0 +1,16 @@
+IVERILOG = iverilog -g2005 -I rtl
+BUILD = build
+TESTS = tb_basic tb_isa tb_z280
+
+all: gen $(addprefix $(BUILD)/,$(TESTS))
+	@for t in $(TESTS); do echo "== $$t =="; ./$(BUILD)/$$t || exit 1; done
+
+gen:
+	python3 gen/gen_core.py
+
+$(BUILD)/%: sim/%.v rtl/z280_tiny.v rtl/z280_alu.v rtl/z280_ucode_lo.hex rtl/z280_ucode_hi.hex rtl/z280_decode.hex
+	@mkdir -p $(BUILD)
+	$(IVERILOG) -o $@ rtl/z280_alu.v rtl/z280_tiny.v sim/$*.v
+
+clean:
+	rm -rf $(BUILD)
