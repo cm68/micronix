@@ -1,8 +1,9 @@
 # The FPGA Board V1.1a as a single-board SS1 Micronix machine
 
 The S100Computers **FPGA Board V1.1a** (the 4-layer general FPGA board,
-not the FPGA Z80 SBC) plus an Adafruit CP2102N Friend, the 1 MB memory and
-the VI ribbon is a complete Micronix machine on one board.  The FPGA
+not the FPGA Z80 SBC), with the onboard 1 MB RAM sockets, 24-pin RTC
+socket, USB-C CP2102N serial module and boot DIP/buffer, is a complete
+Micronix machine on one board.  The FPGA
 runs the MPZ80, the CompuPro SS1 support devices (two 8259s, the 8253,
 the MSM5832 and the 2651), the HD-DMA controller on the microSD, and the
 mon5.0 level 0 monitor and its level 1 boot selector from block ROM.
@@ -18,9 +19,9 @@ pin once; section 7 lists the duplicates and the allocation.
 This is the V2 study's machine (`fpga-sbc-v2.md`) built on the older
 board.  The reason to prefer it: no shield to fabricate.  The V1.1 has
 the same WaveShare module, the same bidirectional S-100 buffers and the
-same six level-shifted groups; they are brought out as 8-pin headers
-plus the P5/P6 headers and a large prototyping area, instead of shield
-sockets.
+same six level-shifted groups; the V1.1a carries the RAM, RTC, USB-C
+serial and boot-DIP resources directly on its PCB alongside the 8-pin
+headers and P5/P6 headers, instead of shield sockets.
 
 The connection unit is the **WaveShare CoreEP4CE10 module**: its pins
 come out on the 2 mm module headers (P5, P6, P11), the board's 0.1"
@@ -40,11 +41,11 @@ Netlist-verified from the V1.1a KiCad files:
 | S-100 control/status | U20 (DIR `/DIRECTION`), U14 (DIR `/DIRECTION`) |
 | direction strap | P21 (`/DIRECTION`, `/F_DIRECTION_SET`) |
 | level-shifted groups | P16/P15 out (U34/U33), P19/P65 in/out (U15/U13), P12/P17 in (U32/U22) |
-| VI | P3: VI0–VI7 + `/V_IN_0*`/`/V_IN_1*` + RR9 pull-ups, P63 jumpers |
+| VI | P3/P13 VI0–VI7 routed on the PCB to P12/U32 (balls E10,F9,F8,E7,C6,A9,A8,E6); `/V_IN_0*`/`/V_IN_1*` + RR9 pull-ups, P63 jumpers still present |
 | SD | P20 adaptor; the four SD signals on the P6 header |
 | FPGA I/O breakout | P5/P6 (16×2 each) expose the module pins; P11 6×2 (the P11 pins) |
-| prototyping | P22–P62 (large grid) |
-| not present | ATmega328, USB-serial, onboard SRAM, RTC module |
+| onboard resources | RAM0/RAM1 1 MB SRAM sockets, CLOCK0 nwX287 RTC socket, MOD1 USB-C CP2102N Friend, SW3 boot DIP + BUF0 |
+| not present | ATmega328, VGA display |
 
 The V1.1's group pins differ from the V2's and overlap: P17 and P65
 share L7/M8/K8/L9, P19 and P65 share T3–T6.  The P5/P6 headers expose
@@ -54,7 +55,8 @@ control can be wired there and the overlaps do not bind.
 ## 2. The memory, the VI and the resource budget
 
 The 1 MB is the same two ISSI IS61C5128AS-25TLI 512K×8 parts (25 ns,
-5 V) on DIP-to-SMT adapters, socketed in the P22–P62 proto area.
+5 V) on DIP-to-SMT adapters, plugged into the onboard RAM0/RAM1 DIP-32
+sockets.
 
 Using each duplicated module pin once (section 7), the V1.1's routed
 pins for the whole machine are:
@@ -66,13 +68,13 @@ pins for the whole machine are:
 | D0–D7 | **P19** pins 1–8 (0.1") | DIP alternate U15 18–11 |
 | A16–A18 | **P65** pins 1–3 (0.1") | DIP alternate U13 18–16 |
 | /OE | **P65-4** (0.1") | DIP alternate U13-15 |
-| /WE, /CE0, /CE1 | **P56** (0.1") or U22 9/6/7 | P5 16/27/29 is 2 mm last |
-| direction readback | **P56** or U22-8 (A7) | P5-31 is 2 mm last; see the DMA bodges |
+| /WE, /CE0, /CE1 | P5 16/27/29 = U22 9/6/7 | routed on board to RAM0/RAM1 |
+| direction readback | U22-8 (A7) / P5-31 | see the DMA bodges |
 | VI0–VI7 | **P12** pins 1–8 | the U32 input group; 16-pin ribbon from P3 |
-| UART TX/RX | **P6** pins 12/10 | the Adafruit CP2102N Friend at the top edge |
+| UART TX/RX | **P6** pins 12/10 | onboard MOD1 (CP2102N Friend, USB-C at top edge) |
 | microSD | **P6-7/1/9** and **P11-10** | adaptor nets P6-2/4/6/8 jumped off the LED bar; P11-10 is /CS |
 | nwX287 RTC | 8 AD on the SRAM data nets + 4 controls on **P11-2/4/6/8** (R12–R16) | 5 V module; the SRAM /CE and the module /CS are the data mux |
-| switch register | **0x402**, supervisor; six bits (7–2) | the CPU board's DIP is a build-time strap (`BOOT_DIP`), default no boot (monitor) |
+| switch register | **0x402**, supervisor; six bits (7–2) | onboard SW3 8-position boot DIP via BUF0/P19; ON reads 0, OFF reads 1; default no boot (monitor) |
 | diagnostic selector | the on-board **SW2** (P5-19/21/23/25) | binary code, ON = 1; from the first task register write it selects the LED bar's source |
 | debug LED bar | **F_BAR0–7** (P6 18/20/22/24/26/28/30/32) | D1–D8, active low; moved off the SD |
 | buzzer | **P5-2** (ball D11) | SP1/Q1 through JP15; a constant 200 ms tone on task register writes, pitched by the task nibble |
@@ -98,19 +100,19 @@ as in `fpga-sbc-v2.md` sections 3 and 8).
 
 ## 3. The Adafruit CP2102N Friend and the SS1 2651
 
-The adaptor is an **Adafruit CP2102N Friend** (PID 5335, ~30.8 × 18 mm)
-at the **top edge of the proto area**, its USB-C connector over the
-board edge so it can be plugged in, and its labeled 6-pin header facing
-the proto area.  It is **USB-powered**: the 5V and 3V pins are outputs
-(USB VBUS and the onboard regulator), not rails — leave them
-unconnected.  Connect only GND, TXD and RXD:
+The adaptor is an **Adafruit CP2102N Friend** (PID 5335, ~30.8 × 18 mm),
+now the onboard footprint **MOD1** at the top edge, USB-C overhanging
+the board edge, with its 6-pin header routed to the board.  It is
+**USB-powered**: the 5V and 3V pins are outputs (USB VBUS and the
+onboard regulator), not rails — leave them unconnected.  Connect only
+GND, TXD and RXD:
 
-| Friend pin | proto wiring | use |
+| Friend pin | board connection | use |
 |---|---|---|
-| GND | P33-1 | common ground |
-| TXD | P6 pin 12 | module receive |
-| RXD | P6 pin 10 | module transmit |
-| 5V, 3V | — | outputs; do not tie to the proto rails |
+| GND | GND | common ground |
+| TXD | P6 pin 12 / FPGA_R8 | module receive |
+| RXD | P6 pin 10 / FPGA_R9 | module transmit |
+| 5V, 3V | — | outputs; do not tie to board rails |
 | CTS, RTS | — | not used |
 
 P6-10/12 are the 2mm header pins.  The Friend's logic is 3.3 V (5 V
@@ -163,24 +165,25 @@ made there.
   shares the SRAM data nets on the 5 V side of U15: the SRAM's /CE is
   high during the access and the module's /CS selects it, so the chip
   selects are the data mux.  /AS, /DS, R/W and /CS are on the P11
-  even row pins 2/4/6/8 (R12–R16).  The module is 5 V; MOT is
-  grounded for Intel mode, /RST is tied high, and INT/SQW are unused.
+  even row pins 2/4/6/8 (R12–R16), routed to the onboard CLOCK0 socket.
+  The module is 5 V; MOT is grounded for Intel mode, /RST is pulled up
+  to 5 V through R4, and INT/SQW are unused.
   The bridge holds the CPU and gates the SRAM off while it owns P19.
 - **The HD-DMA** at 0x54–0x55, command-block and DMA based, backed by
   the microSD on the onboard P20 adaptor.  The adaptor's four nets are on
   P6-2/4/6/8; they are jumped to P6-7 (CLK, T11), P6-1 (DO/MISO, N12),
   P6-9 (DI/MOSI, T10) and P11-10 (CS, P16) so the LED bar is free for
   debug.  Do not fit the P63 F_V0/F_V1 straps.
-  mon5.0 boots the HD-DMA with its 0x10 boot bit (`BOOT_DIP` bit 4).
+  mon5.0 boots the HD-DMA with the 0x10 boot bit (SW3 position 5 OFF; ON reads 0, OFF reads 1).
 - **The monitor** mon5.0: the 2 KB level 0 monitor in `rom2k_v11`
   (a MIF from `mon500.bin`) and the 4 KB level 1 boot selector in
   `rom4k_sel` (a MIF from `l1boot.bin`), decoded at the 0xFF0000 bank.
 
 ## 5. The complete machine
 
-The board plus the proto memory, the VI ribbon, the CP2102N Friend, the
-microSD, the nwX287 RTC, the 0x402 switch-register strap and the SW2
-diagnostic selector is the whole machine:
+The board with its onboard RAM0/RAM1 memory, MOD1 CP2102N USB-C serial,
+CLOCK0 nwX287 RTC, SW3 boot DIP/BUF0, microSD adaptor and SW2 diagnostic
+selector is the whole machine:
 
 - MPZ80 CPU, MMU, trap and task engine (`mpz80_seq.v`);
 - 1 MB main memory (the two SRAMs);
@@ -200,23 +203,21 @@ board profile that maps the SD image and the USB-UART stream, as
 
 ## 6. Build plan
 
-1. Wire the two SRAM sockets in the proto area: A0–A15 at P15/P16,
-   A16–A18 and /OE at P65, data at P19, /WE and the chip selects at
-   P56 (or the U22 DIP; the 2 mm headers are last); add the decoupling
-   and the 5 V rail.  The complete
-   point-to-point build list is `fpga-board-v11/proto-netlist.md`, and
-   the placement drawing is `fpga-board-v11/proto-layout.png`.
-2. Wire the VI ribbon from P3's even pins to P12 pins 1–8, with RPVI
-   (10 kΩ) pulling the eight lines up to 3.3 V.
-3. Fit the Adafruit CP2102N Friend at the top edge (USB-C over the
-   board edge); GND from P33-1, TXD/RXD to P6-12/10; it is USB-powered.
-   Implement the 2651 and the UART engine; prove the monitor's console.
+1. The onboard resources are already placed and routed in
+   `s100-fpga-v1/FPGA Board.kicad_pcb`: RAM0/RAM1 sockets, CLOCK0 RTC
+   socket, MOD1 CP2102N Friend, SW3 boot DIP + BUF0, RN1/R4/R5 and the
+   decoupling.  The old point-to-point proto instructions remain in
+   `fpga-board-v11/proto-netlist.md` as historical reference only.
+2. VI0–VI7 are now routed directly on the PCB to P12/U32, so the old
+   P3→P12 ribbon is not required.  If the open-collector lines need
+   board-side pull-ups, rely on the backplane pull-ups or add RPVI.
+3. Fit the CP2102N Friend in MOD1; it is USB-powered.  Implement the
+   2651 and the UART engine; prove the monitor's console.
 4. Implement the HD-DMA and the SD block engine on the SD pins (they
    are already wired to the P20 adaptor); boot the mon5.0 selector and
    the HD-DMA from the SD.
-5. Fit the nwX287 in its 24-pin socket (AD0-7 on the SRAM data nets,
-   controls on P11-2/4/6/8, 5 V); prove the MSM5832 mirror with
-   `ss1_rtcinit`/`ss1_rtcwrite` and the year digits.
+5. Fit the nwX287 in CLOCK0 (controls on P11-2/4/6/8, 5 V); prove the
+   MSM5832 mirror with `ss1_rtcinit`/`ss1_rtcwrite` and the year digits.
 6. Implement the SS1 PIC pair, the 8253 and the eight VI inputs; run
    the kernel's attach/tickle test on all eight lines.
 7. Full boot from the SD, then the S-100 controller DMA tests (the
@@ -224,6 +225,13 @@ board profile that maps the SD image and the USB-UART stream, as
    section 10).
 
 ## 7. Duplicate module-pin routings (investigation)
+
+**Status: fixed in the working KiCad board/schematic and `v11.qsf`.**  The
+board was split so each module-ball net has a single connector pin and the
+groups no longer overlap: P19 D3–D7 moved to P5 balls B14/E11/A14/A13/A12,
+P65 A1–A4 moved to P5 balls B11/D9/D8/E9 (P65 A5–A8 grounded), P17 stays on
+P6 balls L9/K8/M8/L7 plus B9/B8/A7/C8, and P11 odd pins now expose freed
+balls T6/T5/T7/T4/T3/C9.  The original investigation follows for history.
 
 The module-pin names here (T3, L7, ...) are the WaveShare module's
 pins; they are not access points.  The build uses their header

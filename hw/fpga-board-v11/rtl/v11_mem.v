@@ -1,13 +1,19 @@
 // v11_mem.v - the V1.1's 1 MB local main memory.
 //
-// Two 512Kx8 SRAMs on the prototype area, wired to the group headers:
-//   A0-A15   P15/P16          (U33/U34, DIR strapped out)
-//   A16-A18  P11-2/4/6        (R12/R13/R14, raw balls)
-//   /OE      P11-8            (R16)
-//   /WE      P5-16            (C8)
-//   /CE0     P5-27            (B9)   U1, A19 = 0
-//   /CE1     P5-29            (B8)   U2, A19 = 1
-//   D0-D7    P19-1..8         (N9,D14,C16,T7,T6,T5,T4,T3, through U15)
+// Two 512Kx8 SRAMs in the onboard RAM0/RAM1 sockets (JEDEC DIP-32):
+//   A0-A7    P15-1..8         (U33 B -> U33 A balls D16,F13,F11,J11,J12,L11,L14,M12)
+//   A8-A15   P16-1..8         (U34 B -> U34 A balls R7,R6,J16,G15,F15,M10,N13,N14)
+//   A16-A18  P65-1..3         (U13 B; U13 A1-A3 = B11,D9,D8)
+//   /OE      P65-4            (U13 B4; U13 A4 = E9)
+//   /WE      P5-16 / U22-9    (C8)  -> RAM0-29 and RAM1-29
+//   /CE0     P5-27 / U22-6    (B9)  -> RAM0-22, A19 = 0
+//   /CE1     P5-29 / U22-7    (B8)  -> RAM1-22, A19 = 1
+//   D0-D7    P19-1..8         (N9,D14,C16,B14,E11,A14,A13,A12, through U15);
+//             shared with the onboard CLOCK0 nwX287 AD0-AD7 and BUF0
+//             boot-DIP buffer B1-B8.
+//
+// U13 is enabled A->B (P65_OE_n = 0, P65_DIR = 1).  U22 is left
+// unpopulated; its A pins carry the same /WE, /CE0, /CE1 nets.
 //
 // The data bus goes through U15 because the SRAMs are 5 V and the raw
 // FPGA balls are not 5 V tolerant.  U15's DIR is /FPGA_P19_DIR: 1 drives

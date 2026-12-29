@@ -1,10 +1,12 @@
 // v11_top.v - the S100Computers FPGA Board V1.1a as a Micronix MPZ80.
 //
-// One board: the T80 + MPZ80 sequencer, 1 MB of local SRAM in the
-// prototype area, the mon5.0 level 0 monitor and level 1 selector, the
-// CompuPro SS1 device set (the cascaded 8259 pair, the 8253, the
-// MSM5832 backed by the nwX287, and the 2651 console), the HD-DMA
-// backed by the microSD, and the S-100 bus master.
+// One board: the T80 + MPZ80 sequencer, 1 MB of local SRAM on the
+// onboard RAM0/RAM1 sockets, the mon5.0 level 0 monitor and level 1
+// selector, the CompuPro SS1 device set (the cascaded 8259 pair, the
+// 8253, the MSM5832 backed by the onboard 24-pin CLOCK0 nwX287, and
+// the 2651 console on the onboard USB-C CP2102N Friend), the HD-DMA
+// backed by the microSD, and the S-100 bus master.  The onboard SW3
+// boot DIP drives P19 through BUF0; SW2 is the diagnostic selector.
 //
 // Pin names are the V1.1a board nets; the ball for each is in v11.qsf.
 // Clocks: PLL c0 = 4 MHz CPU (the S-100 PHI via F_FPGA_PHI), c1 = 2 MHz
@@ -56,11 +58,13 @@ module v11_top (
 
     output wire [7:0]  P15,
     output wire [7:0]  P16,
-    output wire [2:0]  P11_HA,
-    output wire        P11_OE_n,
-    output wire        P5_WE_n,
-    output wire        P5_CE0_n,
-    output wire        P5_CE1_n,
+    // RAM address high bits and /OE enter U13 (A1-A4) and emerge
+    // buffered on the P65 header (pins 1-4) to RAM0/RAM1.
+    output wire [2:0]  P65_A,
+    output wire        P65_A_OE_n,
+    output wire        RAM_WE_n,
+    output wire        RAM_CE0_n,
+    output wire        RAM_CE1_n,
     output wire        P15_OE_n,
     output wire        P16_OE_n,
     output wire        P17_OE_n,
@@ -69,6 +73,8 @@ module v11_top (
     output wire        P65_DIR,        // U13 direction; high = A->B
     output wire        P19_OE_n,
     output wire        P19_DIR,
+    // Shared 5 V-side data bus: U15 B-side to RAM0/RAM1, CLOCK0 and
+    // BUF0 (boot DIP).
     inout  wire [7:0]  P19_D,
 
     input  wire        UART_RX,
@@ -81,7 +87,7 @@ module v11_top (
 
     output wire [7:0]  F_BAR,          // D1-D8, visible debug bar
     output wire        BUZZER,         // P5-2 / JP15, active low
-    output wire        DIP_OE_n,       // K15/D9: DIP buffer /OE, active low
+    output wire        DIP_OE_n,       // K15/F_BOARD_ACTIVE*: BUF0 /OE, active low
     output wire [3:0]  MOD_LED,        // the CoreEP4CE10's own LEDs
 
     output wire        RTC_AS_n,
@@ -265,33 +271,27 @@ module v11_top (
     rom4k_sel u_selrom (
         .address(phys_addr[11:0]), .clock(clk4), .q(ext_q));
 
-    // register = ~switches; the MPZ80 sense is inverted, so a switch
-    // that is on reads as a clear bit.  The four boot DIP positions:
-    //   SW1 -> bit 2 (004h) multiuser after the idle timeout
-    //   SW2 -> bit 3 (008h) floppy
-    //   SW3 -> bit 4 (010h) hdcdma/disk3
-    //   SW4 -> bit 7 (080h) hdca/disk2
-    // IDE (020h) and SCSI (040h) are tied off.  A boot class is
-    // enabled with its DIP position OFF; all four on selects the
-    // monitor.  See mon500.s's switch equates.
-    // The MPZ80 switch register: 0x402 in supervisor mode, six defined
-    // bits (7..2) standing for the CPU board's DIP switch.  The FPGA
-    // board's SW2 is the 0-F diagnostic selector, so the emulated DIP
-    // is a build-time strap:
-    //   bit 7  0x80  hdca/disk2
-    //   bit 6  0x40  scsi
-    //   bit 5  0x20  ide
-    //   bit 4  0x10  hdcdma/disk3
-    //   bit 3  0x08  floppy
-    //   bit 2  0x04  multiuser
-    // Default 6'b000000: no boot, the monitor.  Set 6'b010000 (bit 4,
-    // 0x10) for the HD-DMA boot, 6'b001000 (0x08) floppy, or 6'b000100
-    // (0x04) multiuser.
-    // The physical 8-position boot DIP sits on the P19 data bus through
-    // a 74LS245 (BUF0).  The FPGA drives BUF0's /OE on K15, waits for the
-    // RTC bridge to be idle, and samples the bus through U15 before the
-    // CPU is released.  The sampled byte is the MPZ80 switch register
-    // (a switch on reads clear).  The two low bits are unused.
+    // Onboard MPZ80 boot DIP SW3 (8 positions) drives BUF0 A1-A8
+    // through the RPDIP pull-ups; BUF0 B1-B8 drives the P19 D0-D7 nets
+    // and the P19 bus goes through U15 to P19_D.  BUF0 /OE is DIP_OE_n
+    // on K15 (board net F_BOARD_ACTIVE*, also the D9 indicator).
+    // Switch ON reads 0 through BUF0/U15 and OFF reads 1, so the
+    // MPZ80-negated switch register seen at 0x402, and the boot bits
+    // used by the monitor, are:
+    //   SW3 position 1 -> bit 0 (unused)
+    //   SW3 position 2 -> bit 1 (unused)
+    //   SW3 position 3 -> bit 2  0x04 multiuser after idle timeout
+    //   SW3 position 4 -> bit 3  0x08 floppy
+    //   SW3 position 5 -> bit 4  0x10 hdcdma/disk3
+    //   SW3 position 6 -> bit 5  0x20 ide
+    //   SW3 position 7 -> bit 6  0x40 scsi
+    //   SW3 position 8 -> bit 7  0x80 hdca/disk2
+    // ON = 0 (disabled), OFF = 1 (enabled): all switches ON reads 0 and
+    // leaves the monitor running; turn the desired boot position OFF,
+    // for example SW3 position 5 OFF for the HD-DMA boot (0x10).
+    // The FPGA holds the CPU, drives DIP_OE_n low, waits for the RTC
+    // bridge to be idle, and samples P19_D before releasing the CPU.
+    // SW2 (4-position) on P5-19/21/23/25 is the diagnostic selector.
     reg [3:0]  dip_cnt;
     reg [7:0]  dip_val;
     reg        dip_done;
@@ -330,19 +330,19 @@ module v11_top (
         .dma_sel(mem_dma_sel), .dma_addr(mem_dma_addr),
         .dma_read(mem_dma_rd), .dma_write(mem_dma_wr),
         .dma_din(mem_dma_din), .dma_dout(sram_dma_q),
-        .sram_a({P11_HA, P16, P15}),
-        .sram_oe_n(P11_OE_n), .sram_we_n(P5_WE_n),
-        .sram_ce0_n(P5_CE0_n), .sram_ce1_n(P5_CE1_n),
+        .sram_a({P65_A, P16, P15}),
+        .sram_oe_n(P65_A_OE_n), .sram_we_n(RAM_WE_n),
+        .sram_ce0_n(RAM_CE0_n), .sram_ce1_n(RAM_CE1_n),
         .p19_dir(sram_p19_dir), .sram_d(P19_D));
 
     assign P19_DIR = rtc_busy ? rtc_d_dir : sram_p19_dir;
 
     assign P15_OE_n = 1'b0;
     assign P16_OE_n = 1'b0;
-    assign P17_OE_n = 1'b1;     // U22 shares the /WE and /CE balls
+    assign P17_OE_n = 1'b1;     // U22 is unpopulated; its A pins share /WE, /CE
     assign P12_OE_n = 1'b0;     // VI inputs through U32
-    assign P65_OE_n = 1'b0;     // U13 buffered A16-A18 + /OE onto P65
-    assign P65_DIR  = 1'b1;     // A (module) -> B (P65 header)
+    assign P65_OE_n = 1'b0;     // U13 enabled: A16-A18 + /OE to P65-1..4
+    assign P65_DIR  = 1'b1;     // U13 A (module) -> B (P65 header / RAMs)
     assign P19_OE_n = 1'b0;
 
     // ---------------------------------------------------------------
@@ -593,7 +593,8 @@ module v11_top (
         .clk_b(CLK_50), .addr_b(sd_buf_addr), .din_b(sd_buf_din),
         .we_b(sd_buf_we), .dout_b(sd_buf_dout));
 
-    // The 2651 is the console: the CP2102N Friend backend is wired straight to
+    // The 2651 is the console: the onboard CP2102N Friend (USB-C at the
+    // top edge, TXD -> P6-12/R8, RXD -> P6-10/R9) is wired straight to
     // it, with no second front end to arbitrate.
     uart #(.CLOCK_DIVIDE(108)) u_usb (
         .clk(CLK_50), .rst(~reset_n),

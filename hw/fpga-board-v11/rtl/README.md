@@ -1,9 +1,11 @@
 # FPGA Board V1.1a - the FPGA design
 
 The Quartus Prime project that makes the V1.1a a Micronix MPZ80: the
-T80 CPU with the MPZ80 sequencer, 1 MB of local SRAM in the prototype
-area, the 2 KB monitor ROM, the interrupt controllers and console, the
-HD-DMA on the microSD, and the S-100 bus master.
+T80 CPU with the MPZ80 sequencer, 1 MB of local SRAM on the onboard
+RAM0/RAM1 sockets, the 2 KB monitor ROM, the interrupt controllers and
+console, the HD-DMA on the microSD, and the S-100 bus master.  The
+24-pin CLOCK0 RTC socket, USB-C CP2102N serial module and SW3 boot DIP
+with BUF0 are also onboard and routed to the FPGA nets.
 
     make                # quartus_sh --flow compile v11 -> output_files/v11.sof
     make program        # USB Blaster
@@ -26,17 +28,18 @@ cycle.  See `stand/roms/mon500.s` and `l1boot.s`.
 
 The selector's boot policy uses the software-defined switch bits:
 0x04 multiuser, 0x08 floppy, 0x10 hdcdma/disk3, 0x20 ide, 0x40 scsi,
-0x80 hdca/disk2.  They are the six bits of the 0x402 switch register,
-which the FPGA straps with `BOOT_DIP`; the default is no boot (the
-monitor).  The HD-DMA boot (0x10) is the one this machine uses.
+0x80 hdca/disk2.  They are bits 2-7 of the 0x402 switch register read
+from the onboard SW3 boot DIP through BUF0; with no boot bit set the
+monitor runs.  The HD-DMA boot (0x10) is the one this machine uses.
 
 The machine is the **System Support 1**: a properly CAS-cascaded pair
 of 8259s at 0x70-0x73 (master IR0-6 = VI0-6 and IR7 = the slave;
 slave IR0 = VI7, IR1 = the 8253, IR6/IR7 = the 2651), the 8253 at
 0x74-0x77, the MSM5832 RTC at 0x7a-0x7b (backed by an nwX287
 DS1287/BQ3285 module on the shared SRAM data bus), and the 2651 console
-at 0x7c-0x7f.  The 2651 is wired straight to the CP2102N Friend; there is no
-second front end.  The MultIO/Wunderbus set is not emulated: no 8250,
+at 0x7c-0x7f.  The 2651 is wired straight to the onboard USB-C
+CP2102N Friend; there is no second front end.  The MultIO/Wunderbus
+set is not emulated: no 8250,
 no group select, no uPD1990.  The HD-DMA at 0x54-0x55 is the one disk
 controller.
 
@@ -54,7 +57,7 @@ through JP4 and is not driven by the FPGA.
 | file | contents |
 |---|---|
 | `rtl/v11_top.v` | top level: clocks, CPU, sequencer, buses, device wiring |
-| `rtl/v11_mem.v` | the 1 MB SRAM interface (P15/P16/P19/P11/P5/P8) |
+| `rtl/v11_mem.v` | the 1 MB SRAM interface (RAM0/RAM1 on P15/P16/P65/P19/P5 nets) |
 | `rtl/hddma.v` | HD-DMA controller at 0x54-0x55, command block and DMA |
 | `rtl/sd_spi.v` | microSD SPI block engine (CMD0/8/55/41/58, 17/24) |
 | `rtl/spi_share.v` | SD SPI byte engine and clock divider (RTC side idle) |
@@ -95,25 +98,31 @@ headers, not the package.  The S-100 interface uses the board's own `74LVC245` b
   lets the FPGA flip the board to slave.  See `../proto-netlist.md`
   section 10 for the three bodges.  P5-2 is the buzzer.
 
-The prototype-area memory ties at the 0.1" headers first — P15/P16
-(A0–A15), P19 (D0–D7), P65 (A16–A18//OE), P56 (the controls) — then
-the buffer DIPs (U33/U34/U15/U13/U22), then the 2 mm headers
-(P5/P6/P11).  The RTC controls and console are on the 2 mm headers
-(P11/P6); see `../README.md` for the wiring.
-
-- SD: `SD_CLK`/`SD_MISO`/`SD_MOSI`/`SD_CS_n` no longer use the LED
-  bar.  The adaptor's nets are on P6 pins 2/4/6/8; jumper P6-2 → P6-7
-  (T11), P6-4 → P6-1 (N12), P6-6 → P6-9 (T10) and P6-8 → P11-10
-  (P16).  Do not fit the P63 F_V0/F_V1 straps.  pHLDA is the T15
-  (P7-10) output through the lifted U11-3 pad and U17's spare channel
-  to JP2-1; R1 is out and JP2 is not fitted.
-- Console: the CP2102N Friend's TXD/RXD to P6-12 (R8) / P6-10 (R9); the 2651 is
-  the only front end.
-- nwX287 RTC: the 24-pin module's AD0-AD7 share the SRAM data nets
-  (the 5 V side of U15); /AS, /DS, R/W, /CS are on the **P11 even row**
-  pins 2/4/6/8 (R12–R16).  U22 stays disabled; U13 is enabled for
-  A16–A18//OE on P65-1..4 (DIP alternate U13 18–15).  The module is 5 V; the FPGA reaches it
-  through U15 and holds the CPU while the bridge owns the bus.
+The onboard memory and support parts are routed directly to the
+level-shifter/header nets:
+- RAM0/RAM1 DIP-32 sockets: A0-A7 on P15-1..8 (U33, balls D16/F13/F11/
+  J11/J12/L11/L14/M12), A8-A15 on P16-1..8 (U34, R7/R6/J16/G15/F15/
+  M10/N13/N14), A16-A18 and /OE on P65-1..4 through U13 (U13 A-side
+  balls B11/D9/D8/E9), /WE on P5-16/U22-9 (C8), /CE0 on P5-27/U22-6
+  (B9), /CE1 on P5-29/U22-7 (B8), and D0-D7 on the shared P19 bus
+  through U15 (N9/D14/C16/B14/E11/A14/A13/A12).  U13 is enabled A->B
+  (`P65_OE_n = 0`, `P65_DIR = 1`); U22 is left empty and its A pins
+  carry the same control nets.
+- CLOCK0 nwX287 (DIP-24): AD0-AD7 share the P19 D0-D7 nets on the 5 V
+  side of U15; /AS, /DS, R/W, /CS come from the P11 even-row nets
+  P11-2/4/6/8 (balls R12/R13/R14/R16); /RST is pulled up to 5 V.
+- SW3 boot DIP + BUF0 74LS245: BUF0 A1-A8 are the switch/pull-up
+  lines, B1-B8 drive P19 D0-D7; BUF0 /OE is `DIP_OE_n` on K15
+  (P7-18 / board net F_BOARD_ACTIVE*, also D9); DIR is tied high.
+- CP2102N Friend: onboard USB-C module; TXD -> P6-12 / net FPGA_R8
+  (FPGA `UART_RX`), RXD -> P6-10 / net FPGA_R9 (FPGA `UART_TX`).
+- SD: `SD_CLK`/`SD_MISO`/`SD_MOSI`/`SD_CS_n` use P6 pins 2/4/6/8;
+  jumper P6-2 -> P6-7 (T11), P6-4 -> P6-1 (N12), P6-6 -> P6-9 (T10),
+  P6-8 -> P11-10 (P16).  Do not fit the P63 F_V0/F_V1 straps.  pHLDA
+  is the T15 (P7-10) output through the lifted U11-3 pad and U17's
+  spare channel to JP2-1; R1 is out and JP2 is not fitted.
+- VI0-VI7: P12 pins 1-8 (the U32 group).  The SS1 pair uses all eight;
+  the HD-DMA interrupt is ORed onto VI0 internally.
 - VI0-VI7: P12 pins 1-8 (the U32 group).  The SS1 pair uses all eight;
   the HD-DMA interrupt is ORed onto VI0 internally.
 
@@ -133,15 +142,20 @@ mode**, six defined bits (7-2):
 
 The eight-position boot DIP (**SW3**) is on the P19 data bus through
 a 74LS245 (**BUF0**).  SW3's common is GND; positions 1-8 drive BUF0
-A1-A8, pulled to 5 V by **RPDIP** (10k x8).  BUF0: DIR (1) tied 5 V,
+A1-A8, pulled to 5 V by **RN1** (10k x8).  BUF0: DIR (1) tied 5 V,
 /OE (19) is **DIP_OE_n on P7-18 (K15)**, B1-B8 (18-11) drive P19
-D0-D7.  **ROE** (10k) pulls /OE to 3.3 V so the buffer stays off while
-the FPGA configures.  Position 1 = bit 0 ... position 8 = bit 7; a
+D0-D7.  **R5** (10k) pulls /OE to 3.3 V so the buffer stays off while
+the FPGA configures.  CLOCK0 /RST is pulled up to 5 V by **R4**.
+Position 1 = bit 0 ... position 8 = bit 7; a
 switch ON reads 0 and OFF reads 1, so bits 2-7 are the monitor's
-0x04/0x08/0x10/0x20/0x40/0x80.  The FPGA holds the CPU, enables BUF0,
-waits for the RTC bridge to be idle, samples P19 through U15, and
-latches the byte as the MPZ80 switch register.  The DIP is read at
-reset; change it and reset to reboot with a different class.
+0x04/0x08/0x10/0x20/0x40/0x80.  A boot class is enabled when its
+position is OFF; all positions ON reads 0 and leaves the monitor
+running.  For HD-DMA boot (bit 4, 0x10) set SW3 position 5 OFF and
+the other boot positions ON.  The FPGA holds the CPU, drives
+`DIP_OE_n` low to enable BUF0, waits for the RTC bridge to be idle,
+samples P19 through U15, and latches the byte as the MPZ80 switch
+register.  The DIP is read at reset; change it and reset to reboot
+with a different class.
 
 The FPGA board's four-position **SW2** (P5-19/21/23/25) is not the
 boot switch; it is the binary-encoded diagnostic selector for the LED
@@ -194,30 +208,33 @@ write a prepared image to the card.
    reset polarity and the console wiring.
 3. The board's reset must be released (`F_BOARD_RESET_n`).
 4. The selector's HD-DMA boot needs the SD jumpers, a card that
-   initialises, the 0x10 boot strap, and JP15 removed if the
-   task-switch clicks are not wanted; the SD engine starts at 390 kHz
-   and switches to 2 MHz.
+   initialises, SW3 position 5 OFF (bit 4 = 0x10) with the other boot
+   positions ON, and JP15 removed if the task-switch clicks are not
+   wanted; the SD engine starts at 390 kHz and switches to 2 MHz.
 5. LED bar: 0xA5 at reset (the FPGA is configured).  The monitor then
    walks the status codes 01-09 as it runs; all four SW2 positions on
    leaves it on F, the console mirror, so the signon appears.  From
    the first task register write the SW2 positions select the display
-   source (see above); D9 is the board-active heartbeat.  The buzzer
+   source (see above); D9 shares BUF0 /OE (lights while the boot DIP
+   buffer is enabled).  The buzzer
    plays a 200 ms task-pitched tone on task register writes while JP15
    is fitted.
 
 ## Resource use and known limits
 
-The design fits the EP4CE10 at **8,750 / 10,320 logic elements (85%)**,
-4,432 registers, 142 pins and 65,536 of 423,936 memory bits (15%).
-The T80 and the MPZ80 sequencer are most of it.  The exact-MPZ80 bank
-mode (`EXT_PTE_BANK = 0`), the block-ROM selector, the SS1-only device
-set and the nwX287 calendar are the current build; it leaves 1,570
-logic elements free.
+The current HD-DMA build fits the EP4CE10 at **9,057 / 10,320 logic
+elements (88%)**, 4,621 registers, 147 / 180 pins (82%) and 65,536 of
+423,936 memory bits (15%, 8 of 46 M9Ks).  It uses 641 of 645 LABs
+(99%), 1 PLL of 2 and 0 of 46 multipliers.  The T80 (2,143 LEs) and
+the MPZ80 sequencer (4,007 LEs) are most of it.  Timing closes with
++8.607 ns setup slack on `clk50` and +189.744 ns on the 4 MHz PLL
+clock.  That leaves **1,263 logic elements free** (see `../RESOURCES.md`
+for the spare-pin inventory and the Z280-core budget).  The exact-MPZ80
+bank mode (`EXT_PTE_BANK = 0`), the block-ROM selector, the SS1-only
+device set and the nwX287 calendar are the current build.
 
-- The previous HDCA build fitted at 8,750 / 10,320 LEs (85%), leaving
-  1,570 LEs.  The HD-DMA controller reuses the SD engine and 1 KB
-  buffer and replaces the HDCA register/pointer logic, so the fit
-  should stay inside that headroom; run a fit to confirm.
+- The earlier HDCA build was documented at 8,750 LEs (85%); the current
+  HD-DMA build uses 9,057 LEs.  Re-run the fit after any logic change.
 - S-100 DMA-in is implemented but not hardware-verified: the FPGA
   tri-states the master drivers on BUSAK, drives pHLDA (active high)
   from **T15 (P7-10)** through the lifted U11-3 pad and **U17's spare
@@ -234,3 +251,6 @@ logic elements free.
   advance.  The module's coin cell keeps the time across power-off.
 - `sMEMR`/status lines are driven only during real S-100 cycles; local
   memory cycles do not touch the bus.
+- Replacing the T80/MPZ80 core with a Z280 core in 8-bit bus mode is
+  examined in `../Z280-CORE.md`; it is a new core project, not a drop-in
+  part, with a 7,413-LE ceiling after removing the current CPU logic.
