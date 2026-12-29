@@ -15,7 +15,8 @@
 
 module z280_tiny (
     input  wire        reset_n,
-    input  wire        clk,
+    input  wire        clk_bus,
+    input  wire        clk_core,
     input  wire        wait_n,
     input  wire        int_n,
     input  wire        nmi_n,
@@ -34,8 +35,21 @@ module z280_tiny (
     output wire [7:0]  do_o
 );
 
+    // Reset release is synchronized independently into each clock domain.
+    reg [1:0] rst_bus_s, rst_core_s;
+    always @(posedge clk_bus or negedge reset_n) begin
+        if (!reset_n) rst_bus_s <= 2'b00;
+        else rst_bus_s <= {rst_bus_s[0], 1'b1};
+    end
+    always @(posedge clk_core or negedge reset_n) begin
+        if (!reset_n) rst_core_s <= 2'b00;
+        else rst_core_s <= {rst_core_s[0], 1'b1};
+    end
+    wire reset_bus_n = rst_bus_s[1];
+    wire reset_core_n = rst_core_s[1];
+
     // --------------------------------------------------------------
-    // front-end signals
+    // front-end / execution signals (core clock domain)
     // --------------------------------------------------------------
     wire        f_req;
     wire [15:0] f_addr;
@@ -49,6 +63,15 @@ module z280_tiny (
     wire [1:0]  b_pfx;
     wire [7:0]  b_ir, b_op0, b_op1, b_op2, b_op3;
     wire [15:0] b_pc, b_nextpc;
+    wire        b_user;
+    wire [2:0]  b_seq, b_epoch;
+
+    wire        f_user;
+    wire [6:0]  f_tag;
+    wire [6:0]  x_tag;
+    wire [2:0]  mmu_epoch;
+    wire        front_flush;
+    wire        msr_user;
 
     wire        retire_pulse;
     wire        retire_pc_we;
@@ -69,48 +92,161 @@ module z280_tiny (
     reg  [7:0]  x_rdata;
 
     z280_front u_front (
-        .clk(clk), .reset_n(reset_n), .halted(halted),
+        .clk(clk_core), .reset_n(reset_core_n), .halted(halted),
         .int_n(int_n), .nmi_n(nmi_n),
         .irq_en(irq_en), .msr_ss(msr_ss), .msr_ssp(msr_ssp),
+        .msr_user(msr_user), .mmu_epoch(mmu_epoch), .flush(front_flush),
         .f_req(f_req), .f_addr(f_addr), .f_xlate_fault(fetch_fault),
-        .f_done(f_done), .f_rdata(f_rdata),
+        .f_done(f_done), .f_rdata(f_rdata), .f_user(f_user), .f_tag(f_tag),
         .retire_pulse(retire_pulse), .retire_pc_we(retire_pc_we),
         .retire_pc(retire_pc),
         .valid(b_valid), .entry(b_entry), .pfx(b_pfx), .ir(b_ir),
         .op0(b_op0), .op1(b_op1), .op2(b_op2), .op3(b_op3),
-        .bundle_pc(b_pc), .next_pc(b_nextpc)
+        .bundle_pc(b_pc), .next_pc(b_nextpc),
+        .bundle_user(b_user), .bundle_seq(b_seq), .bundle_epoch(b_epoch)
     );
 
     z280_exec u_exec (
-        .clk(clk), .reset_n(reset_n),
+        .clk(clk_core), .reset_n(reset_core_n),
         .b_valid(b_valid), .b_entry(b_entry), .b_pfx(b_pfx), .b_ir(b_ir),
         .b_op0(b_op0), .b_op1(b_op1), .b_op2(b_op2), .b_op3(b_op3),
         .b_pc(b_pc), .b_nextpc(b_nextpc),
-        .f_vaddr(f_addr), .fetch_pa(fetch_pa), .fetch_fault(fetch_fault),
+        .b_user(b_user), .b_seq(b_seq), .b_epoch(b_epoch),
+        .f_vaddr(f_addr), .f_user(f_user),
+        .fetch_pa(fetch_pa), .fetch_fault(fetch_fault),
         .retire_pulse(retire_pulse), .retire_pc_we(retire_pc_we),
         .retire_pc(retire_pc), .halted(halted),
         .irq_en(irq_en), .msr_ss(msr_ss), .msr_ssp(msr_ssp),
+        .msr_user(msr_user), .mmu_epoch(mmu_epoch), .front_flush(front_flush),
         .x_req(x_req), .x_we(x_we), .x_io(x_io), .x_inta(x_inta),
-        .x_pa(x_pa), .x_wdata(x_wdata), .x_done(x_done), .x_rdata(x_rdata)
+        .x_pa(x_pa), .x_wdata(x_wdata), .x_tag(x_tag),
+        .x_done(x_done), .x_rdata(x_rdata)
     );
 
     // --------------------------------------------------------------
-    // shared external bus controller
+    // asynchronous core <-> bus bridge
+    //   core domain: arbitrate fetch and data/IO requests, hold the
+    //   request payload stable and toggle a request bit; the bus
+    //   domain synchronizes it, runs the external cycle at clk_bus,
+    //   and returns a synchronized acknowledge with read data.
     // --------------------------------------------------------------
-    localparam [1:0] B_IDLE = 2'd0, B_ACT = 2'd1, B_DROP = 2'd2;
-    reg [1:0] bstate;
-    reg       b_owner;       // 0 none, 1 exec, 2 front
-    reg       b_we;
-    reg        m1_r, mreq_r, iorq_r, rd_r, wr_r;
-    reg [23:0] pa_r;
-    reg [7:0]  do_r;
+    localparam [1:0] C_IDLE = 2'd0, C_ISSUE = 2'd1,
+                     C_WAIT = 2'd2, C_DROP = 2'd3;
+    reg [1:0]  cstate;
+    reg        c_owner;        // 1 exec, 0 front fetch
+    reg        cdc_req_tog;
+    reg        cdc_we, cdc_io, cdc_m1n;
+    reg [23:0] cdc_pa;
+    reg [7:0]  cdc_wdata;
+    reg [6:0]  cdc_tag;
+
+    reg        ack_s1, ack_s2, ack_seen;
+    reg        cdc_ack_tog;
+    reg [7:0]  cdc_rdata_bus;
+    reg [6:0]  cdc_ack_tag;
 
     wire f_ok = f_req && !fetch_fault;
 
-    always @(posedge clk) begin
-        if (!reset_n) begin
+    always @(posedge clk_core) begin
+        if (!reset_core_n) begin
+            cstate <= C_IDLE;
+            c_owner <= 1'b0;
+            cdc_req_tog <= 1'b0;
+            cdc_we <= 1'b0;
+            cdc_io <= 1'b0;
+            cdc_m1n <= 1'b1;
+            cdc_pa <= 24'd0;
+            cdc_wdata <= 8'h00;
+            cdc_tag <= 7'd0;
+            ack_s1 <= 1'b0;
+            ack_s2 <= 1'b0;
+            ack_seen <= 1'b0;
+            x_done <= 1'b0;
+            x_rdata <= 8'h00;
+            f_done <= 1'b0;
+            f_rdata <= 8'h00;
+        end else begin
+            ack_s1 <= cdc_ack_tog;
+            ack_s2 <= ack_s1;
+            x_done <= 1'b0;
+            f_done <= 1'b0;
+            case (cstate)
+            C_IDLE: begin
+                if (x_req) begin
+                    c_owner <= 1'b1;
+                    cdc_pa <= x_pa;
+                    cdc_wdata <= x_wdata;
+                    cdc_we <= x_we;
+                    cdc_io <= x_io;
+                    cdc_m1n <= x_inta ? 1'b0 : 1'b1;
+                    cdc_tag <= x_tag;
+                    cstate <= C_ISSUE;
+                end else if (f_ok) begin
+                    c_owner <= 1'b0;
+                    cdc_pa <= fetch_pa;
+                    cdc_wdata <= 8'h00;
+                    cdc_we <= 1'b0;
+                    cdc_io <= 1'b0;
+                    cdc_m1n <= 1'b0;
+                    cdc_tag <= f_tag;
+                    cstate <= C_ISSUE;
+                end
+            end
+            C_ISSUE: begin
+                cdc_req_tog <= ~cdc_req_tog;
+                cstate <= C_WAIT;
+            end
+            C_WAIT: begin
+                if (ack_s2 != ack_seen) begin
+                    ack_seen <= ack_s2;
+                    // Only accept a response carrying the tag of the
+                    // outstanding request; stale/reordered responses drop.
+                    if (cdc_ack_tag == cdc_tag) begin
+                        if (c_owner) begin
+                            x_done <= 1'b1;
+                            x_rdata <= cdc_rdata_bus;
+                        end else begin
+                            f_done <= 1'b1;
+                            f_rdata <= cdc_rdata_bus;
+                        end
+                        cstate <= C_DROP;
+                    end
+                end
+            end
+            C_DROP: begin
+                if (c_owner) begin
+                    if (!x_req) cstate <= C_IDLE;
+                end else begin
+                    if (!f_req) cstate <= C_IDLE;
+                end
+            end
+            default: cstate <= C_IDLE;
+            endcase
+        end
+    end
+
+    // --------------------------------------------------------------
+    // bus clock domain: external bus cycle generator
+    // --------------------------------------------------------------
+    localparam [1:0] B_IDLE = 2'd0, B_ACT = 2'd1;
+    reg [1:0]  bstate;
+    reg        req_s1, req_s2, req_prev;
+    reg        b_we;
+    reg        m1_r, mreq_r, iorq_r, rd_r, wr_r;
+    reg [23:0] pa_r;
+    reg [7:0]  do_r;
+    reg [6:0]  b_tag;
+
+    always @(posedge clk_bus) begin
+        if (!reset_bus_n) begin
             bstate <= B_IDLE;
-            b_owner <= 1'b0;
+            req_s1 <= 1'b0;
+            req_s2 <= 1'b0;
+            req_prev <= 1'b0;
+            cdc_ack_tog <= 1'b0;
+            cdc_rdata_bus <= 8'h00;
+            cdc_ack_tag <= 7'd0;
+            b_tag <= 7'd0;
             b_we <= 1'b0;
             m1_r <= 1'b1;
             mreq_r <= 1'b1;
@@ -119,66 +255,36 @@ module z280_tiny (
             wr_r <= 1'b1;
             pa_r <= 24'd0;
             do_r <= 8'h00;
-            x_done <= 1'b0;
-            x_rdata <= 8'h00;
-            f_done <= 1'b0;
-            f_rdata <= 8'h00;
         end else begin
-            x_done <= 1'b0;
-            f_done <= 1'b0;
+            req_s1 <= cdc_req_tog;
+            req_s2 <= req_s1;
             case (bstate)
             B_IDLE: begin
-                if (x_req) begin
-                    b_owner <= 1'b1;
-                    b_we <= x_we;
-                    pa_r <= x_pa;
-                    do_r <= x_wdata;
-                    mreq_r <= x_io;
-                    iorq_r <= ~x_io;
-                    rd_r <= x_we;
-                    wr_r <= ~x_we;
-                    m1_r <= x_inta ? 1'b0 : 1'b1;
-                    bstate <= B_ACT;
-                end else if (f_ok) begin
-                    b_owner <= 1'b0;       // front fetch
-                    b_we <= 1'b0;
-                    pa_r <= fetch_pa;
-                    do_r <= 8'h00;
-                    mreq_r <= 1'b0;
-                    iorq_r <= 1'b1;
-                    rd_r <= 1'b0;
-                    wr_r <= 1'b1;
-                    m1_r <= 1'b0;
+                if (req_s2 != req_prev) begin
+                    req_prev <= req_s2;
+                    b_we <= cdc_we;
+                    pa_r <= cdc_pa;
+                    do_r <= cdc_wdata;
+                    b_tag <= cdc_tag;
+                    mreq_r <= cdc_io ? 1'b1 : 1'b0;
+                    iorq_r <= cdc_io ? 1'b0 : 1'b1;
+                    rd_r <= cdc_we ? 1'b1 : 1'b0;
+                    wr_r <= cdc_we ? 1'b0 : 1'b1;
+                    m1_r <= cdc_m1n;
                     bstate <= B_ACT;
                 end
             end
             B_ACT: begin
                 if (wait_n) begin
-                    if (b_owner) begin
-                        x_done <= 1'b1;
-                        x_rdata <= b_we ? 8'hff : di;
-                    end else begin
-                        f_done <= 1'b1;
-                        f_rdata <= di;
-                    end
+                    cdc_rdata_bus <= b_we ? 8'hff : di;
+                    cdc_ack_tag <= b_tag;
+                    cdc_ack_tog <= ~cdc_ack_tog;
                     mreq_r <= 1'b1;
                     iorq_r <= 1'b1;
                     rd_r <= 1'b1;
                     wr_r <= 1'b1;
                     m1_r <= 1'b1;
-                    bstate <= B_DROP;
-                end
-            end
-            B_DROP: begin
-                if (b_owner) begin
-                    if (!x_req) begin
-                        bstate <= B_IDLE;
-                        b_owner <= 1'b0;
-                    end
-                end else begin
-                    if (!f_req) begin
-                        bstate <= B_IDLE;
-                    end
+                    bstate <= B_IDLE;
                 end
             end
             default: bstate <= B_IDLE;
@@ -212,11 +318,16 @@ module z280_front (
     input  wire        irq_en,
     input  wire        msr_ss,
     input  wire        msr_ssp,
+    input  wire        msr_user,
+    input  wire [2:0]  mmu_epoch,
+    input  wire        flush,
     output reg         f_req,
     output reg  [15:0] f_addr,
     input  wire        f_xlate_fault,
     input  wire        f_done,
     input  wire [7:0]  f_rdata,
+    output wire        f_user,
+    output wire [6:0]  f_tag,
     input  wire        retire_pulse,
     input  wire        retire_pc_we,
     input  wire [15:0] retire_pc,
@@ -229,7 +340,10 @@ module z280_front (
     output reg  [7:0]  op2,
     output reg  [7:0]  op3,
     output reg  [15:0] bundle_pc,
-    output reg  [15:0] next_pc
+    output reg  [15:0] next_pc,
+    output reg         bundle_user,
+    output reg  [2:0]  bundle_seq,
+    output reg  [2:0]  bundle_epoch
 );
 
     `include "z280_defs.vh"
@@ -262,6 +376,13 @@ module z280_front (
     reg [7:0]  op_tmp [0:3];
     reg        nmi_prev, nmi_pending;
     reg        ss_step_armed;
+    // instruction tag: unique sequence per bundle, fetch-time privilege
+    // and MMU epoch; prefixes/operands share the tag
+    reg [2:0]  instr_seq, instr_epoch;
+    reg        instr_user;
+    wire [2:0] next_seq = instr_seq + 3'd1;
+    assign f_user = instr_user;
+    assign f_tag = {instr_epoch, instr_seq, instr_user};
 
     always @(posedge clk) begin
         if (!reset_n) begin
@@ -285,6 +406,12 @@ module z280_front (
             op_tmp[2] <= 8'h00; op_tmp[3] <= 8'h00;
             bundle_pc <= 16'h0000;
             next_pc <= 16'h0000;
+            bundle_user <= 1'b0;
+            bundle_seq <= 3'd0;
+            bundle_epoch <= 3'd0;
+            instr_user <= 1'b0;
+            instr_seq <= 3'd0;
+            instr_epoch <= 3'd0;
             lookup_addr <= 10'd0;
             ir_q <= 8'h00;
             extra <= 3'd0;
@@ -293,8 +420,25 @@ module z280_front (
             nmi_prev <= nmi_n;
             if (nmi_prev && !nmi_n)
                 nmi_pending <= 1'b1;
-            case (state)
+            if (flush) begin
+                // Expected state/MMU change: drop any prefetched bundle
+                // and restart from its tag PC at the instruction boundary.
+                f_req <= 1'b0;
+                valid <= 1'b0;
+                state <= S_BOUNDARY;
+                first_byte <= 1'b1;
+                idx_pfx <= 2'd0;
+                ed_mode <= 1'b0;
+                pfx <= 2'd0;
+                if (valid)
+                    pc <= bundle_pc;
+                else if (!first_byte)
+                    pc <= instr_pc;
+            end else case (state)
             S_BOUNDARY: begin
+                instr_seq <= next_seq;
+                instr_user <= msr_user;
+                instr_epoch <= mmu_epoch;
                 if (ss_step_armed || msr_ssp) begin
                     ss_step_armed <= 1'b0;
                     valid <= 1'b1;
@@ -304,6 +448,9 @@ module z280_front (
                     op0 <= 8'h00; op1 <= 8'h00; op2 <= 8'h00; op3 <= 8'h00;
                     bundle_pc <= pc;
                     next_pc <= pc;
+                    bundle_user <= msr_user;
+                    bundle_seq <= next_seq;
+                    bundle_epoch <= mmu_epoch;
                     state <= S_WAIT_RETIRE;
                 end else if (nmi_pending) begin
                     nmi_pending <= 1'b0;
@@ -314,6 +461,9 @@ module z280_front (
                     op0 <= 8'h00; op1 <= 8'h00; op2 <= 8'h00; op3 <= 8'h00;
                     bundle_pc <= pc;
                     next_pc <= pc;
+                    bundle_user <= msr_user;
+                    bundle_seq <= next_seq;
+                    bundle_epoch <= mmu_epoch;
                     state <= S_WAIT_RETIRE;
                 end else if (!int_n && irq_en) begin
                     valid <= 1'b1;
@@ -323,6 +473,9 @@ module z280_front (
                     op0 <= 8'h00; op1 <= 8'h00; op2 <= 8'h00; op3 <= 8'h00;
                     bundle_pc <= pc;
                     next_pc <= pc;
+                    bundle_user <= msr_user;
+                    bundle_seq <= next_seq;
+                    bundle_epoch <= mmu_epoch;
                     state <= S_WAIT_RETIRE;
                 end else begin
                     if (msr_ss)
@@ -345,6 +498,9 @@ module z280_front (
                     bundle_pc <= first_byte ? pc : instr_pc;
                     next_pc <= first_byte ? pc : instr_pc;
                     state <= S_WAIT_RETIRE;
+                    bundle_user <= instr_user;
+                    bundle_seq <= instr_seq;
+                    bundle_epoch <= instr_epoch;
                 end else if (f_done) begin
                     f_req <= 1'b0;
                     if (first_byte) begin
@@ -404,6 +560,9 @@ module z280_front (
                     bundle_pc <= instr_pc;
                     next_pc <= pc;
                     state <= S_WAIT_RETIRE;
+                    bundle_user <= instr_user;
+                    bundle_seq <= instr_seq;
+                    bundle_epoch <= instr_epoch;
                 end else if (f_done) begin
                     f_req <= 1'b0;
                     op0 <= f_rdata;
@@ -425,6 +584,9 @@ module z280_front (
                     bundle_pc <= instr_pc;
                     next_pc <= pc;
                     state <= S_WAIT_RETIRE;
+                    bundle_user <= instr_user;
+                    bundle_seq <= instr_seq;
+                    bundle_epoch <= instr_epoch;
                 end else if (f_done) begin
                     f_req <= 1'b0;
                     ir_q <= f_rdata;
@@ -448,6 +610,9 @@ module z280_front (
                     bundle_pc <= instr_pc;
                     next_pc <= pc;
                     state <= S_WAIT_RETIRE;
+                    bundle_user <= instr_user;
+                    bundle_seq <= instr_seq;
+                    bundle_epoch <= instr_epoch;
                 end else if (f_done) begin
                     f_req <= 1'b0;
                     ir_q <= f_rdata;
@@ -473,6 +638,9 @@ module z280_front (
                     next_pc <= pc;
                     valid <= 1'b1;
                     state <= S_WAIT_RETIRE;
+                    bundle_user <= instr_user;
+                    bundle_seq <= instr_seq;
+                    bundle_epoch <= instr_epoch;
                 end else begin
                     state <= S_REQ_OPERAND;
                 end
@@ -491,6 +659,9 @@ module z280_front (
                     bundle_pc <= instr_pc;
                     next_pc <= pc;
                     state <= S_WAIT_RETIRE;
+                    bundle_user <= instr_user;
+                    bundle_seq <= instr_seq;
+                    bundle_epoch <= instr_epoch;
                 end else if (f_done) begin
                     f_req <= 1'b0;
                     op_tmp[oper_idx] <= f_rdata;
@@ -505,6 +676,9 @@ module z280_front (
                         next_pc <= pc + 16'd1;
                         valid <= 1'b1;
                         state <= S_WAIT_RETIRE;
+                    bundle_user <= instr_user;
+                    bundle_seq <= instr_seq;
+                    bundle_epoch <= instr_epoch;
                     end else begin
                         oper_idx <= oper_idx + 2'd1;
                     end
@@ -593,7 +767,10 @@ module z280_exec (
     input  wire [7:0]  b_ir,
     input  wire [7:0]  b_op0, b_op1, b_op2, b_op3,
     input  wire [15:0] b_pc, b_nextpc,
+    input  wire        b_user,
+    input  wire [2:0]  b_seq, b_epoch,
     input  wire [15:0] f_vaddr,
+    input  wire        f_user,
     output wire [23:0] fetch_pa,
     output wire        fetch_fault,
     output reg         retire_pulse,
@@ -603,12 +780,16 @@ module z280_exec (
     output wire        irq_en,
     output wire        msr_ss,
     output wire        msr_ssp,
+    output wire        msr_user,
+    output wire [2:0]  mmu_epoch,
+    output reg         front_flush,
     output reg         x_req,
     output reg         x_we,
     output reg         x_io,
     output reg         x_inta,
     output reg  [23:0] x_pa,
     output reg  [7:0]  x_wdata,
+    output reg  [6:0]  x_tag,
     input  wire        x_done,
     input  wire [7:0]  x_rdata
 );
@@ -624,7 +805,7 @@ module z280_exec (
         OP_URET = 5'd21, OP_RETIRE = 5'd22, OP_HALT = 5'd23,
         OP_FORCE_SYS = 5'd24, OP_INTA = 5'd25, OP_SET_TRAP_PC = 5'd26,
         OP_MAR_TRAP_PC = 5'd27, OP_FORCE_USER = 5'd28,
-        OP_FORCE_UPROG = 5'd29, OP_RD_DYN = 5'd30;
+        OP_FORCE_UPROG = 5'd29, OP_RD_DYN = 5'd30, OP_WB_ABORT = 5'd31;
 
     localparam [4:0]
         C_ = 5'd0, B_ = 5'd1, E_ = 5'd2, D_ = 5'd3,
@@ -667,9 +848,16 @@ module z280_exec (
         $readmemh("rtl/z280_ucode_hi.hex", urom_hi);
     end
 
-    // architectural state
+    // architectural state is committed in rf_arch/f_arch; rf/f_reg are
+    // the working bank for the current instruction and its tag
     reg [7:0]  rf [0:31];
-    reg [7:0]  f_reg;                 // active flags (RF index 6)
+    reg [7:0]  rf_arch [0:31];
+    reg [7:0]  f_reg;                 // working active flags (RF index 6)
+    reg [7:0]  f_arch;                // committed flags
+    reg [15:0] tag_pc, tag_nextpc;
+    reg        tag_user;
+    reg [2:0]  tag_seq, tag_epoch;
+    reg [2:0]  mmu_epoch_r;
     reg [23:0] mar;
     reg [15:0] msr, itv, slr, isr;
     reg [7:0]  iop, tcr, ccr, lar, btc, bti;
@@ -729,7 +917,7 @@ module z280_exec (
     wire [4:0] fx_pi;
     wire [23:0] fx_pa;
     z280_mmu_xlate u_fx (
-        .la(f_vaddr), .prog(1'b1), .wr(1'b0), .user(msr[14]),
+        .la(f_vaddr), .prog(1'b1), .wr(1'b0), .user(f_user),
         .mmu_ctl(mmu_ctl), .pdr_flat(pdr_flat),
         .fault(fx_fault), .pi(fx_pi), .pa(fx_pa)
     );
@@ -742,7 +930,7 @@ module z280_exec (
     wire [23:0] dx_pa;
     z280_mmu_xlate u_dx (
         .la(mar[15:0]), .prog(force_prog), .wr(uop == OP_MEM_WR),
-        .user(force_user ? 1'b1 : (msr[14] && !force_sys)),
+        .user(force_user ? 1'b1 : (tag_user && !force_sys)),
         .mmu_ctl(mmu_ctl), .pdr_flat(pdr_flat),
         .fault(dx_fault), .pi(dx_pi), .pa(dx_pa)
     );
@@ -755,10 +943,10 @@ module z280_exec (
     // sensitivity follows register-file writes)
     // --------------------------------------------------------------
     `define READ_SRC(IDX, OUT) \
-        if ((IDX) == 6'd20) OUT = (msr[14] && !force_sys) ? rf[22] : rf[20]; \
-        else if ((IDX) == 6'd21) OUT = (msr[14] && !force_sys) ? rf[23] : rf[21]; \
-        else if ((IDX) == 6'd22) OUT = (msr[14] && !force_sys) ? rf[20] : rf[22]; \
-        else if ((IDX) == 6'd23) OUT = (msr[14] && !force_sys) ? rf[21] : rf[23]; \
+        if ((IDX) == 6'd20) OUT = (tag_user && !force_sys) ? rf[22] : rf[20]; \
+        else if ((IDX) == 6'd21) OUT = (tag_user && !force_sys) ? rf[23] : rf[21]; \
+        else if ((IDX) == 6'd22) OUT = (tag_user && !force_sys) ? rf[20] : rf[22]; \
+        else if ((IDX) == 6'd23) OUT = (tag_user && !force_sys) ? rf[21] : rf[23]; \
         else if ((IDX) == 6'd6) OUT = f_reg; \
         else if ((IDX) < 6'd32) OUT = rf[IDX[4:0]]; \
         else case (IDX) \
@@ -768,8 +956,8 @@ module z280_exec (
         V_OP3: OUT = b_op3; \
         V_D0: OUT = 8'hd0; \
         V_40: OUT = 8'h40; \
-        V_PC_NEXT_L: OUT = b_nextpc[7:0]; \
-        V_PC_NEXT_H: OUT = b_nextpc[15:8]; \
+        V_PC_NEXT_L: OUT = tag_nextpc[7:0]; \
+        V_PC_NEXT_H: OUT = tag_nextpc[15:8]; \
         V_ZERO: OUT = 8'h00; \
         V_ONE:  OUT = 8'h01; \
         V_04:   OUT = 8'h04; \
@@ -802,8 +990,8 @@ module z280_exec (
             default: OUT = 8'h00; \
             endcase \
         V_E9:   OUT = 8'he9; \
-        V_CUR_PC_L: OUT = b_pc[7:0]; \
-        V_CUR_PC_H: OUT = b_pc[15:8]; \
+        V_CUR_PC_L: OUT = tag_pc[7:0]; \
+        V_CUR_PC_H: OUT = tag_pc[15:8]; \
         V_TWO:  OUT = 8'h02; \
         V_THREE: OUT = 8'h03; \
         V_7F:   OUT = 8'h7f; \
@@ -1027,8 +1215,8 @@ module z280_exec (
         5'd7: cond_true = ~rf_f[2];
         5'd8: cond_true = ~rf_f[7];
         5'd9: cond_true = rf_f[7];
-        5'd10: cond_true = msr[14];
-        5'd11: cond_true = ~msr[14];
+        5'd10: cond_true = tag_user;
+        5'd11: cond_true = ~tag_user;
         5'd12: cond_true = fault;
         5'd13: cond_true = ~fault;
         5'd14: cond_true = (b_pfx != 2'd0);
@@ -1129,6 +1317,8 @@ module z280_exec (
     assign irq_en = msr[0];
     assign msr_ss = msr[8];
     assign msr_ssp = msr[9];
+    assign msr_user = msr[14];
+    assign mmu_epoch = mmu_epoch_r;
 
     integer i;
     reg [15:0] val16;
@@ -1150,8 +1340,8 @@ module z280_exec (
                  (b_pfx == 2'd2) ? rf[18] : rf[4];
         idxh_v = (b_pfx == 2'd1) ? rf[17] :
                  (b_pfx == 2'd2) ? rf[19] : rf[5];
-        spl_v = (msr[14] && !force_sys) ? rf[22] : rf[20];
-        sph_v = (msr[14] && !force_sys) ? rf[23] : rf[21];
+        spl_v = (tag_user && !force_sys) ? rf[22] : rf[20];
+        sph_v = (tag_user && !force_sys) ? rf[23] : rf[21];
         rd_dyn_val = 8'h00;
         case (uopt[1:0])
         2'd0: begin
@@ -1199,7 +1389,7 @@ module z280_exec (
 
     `define RF_WRITE(IDX, VAL) \
         begin \
-            widx_c = resolve_idx((IDX), msr[14], force_sys, b_pfx, b_ir); \
+            widx_c = resolve_idx((IDX), tag_user, force_sys, b_pfx, b_ir); \
             if (widx_c == 5'd6) begin f_we_c = 1'b1; f_wd_c = (VAL); end \
             else begin rf_we_c = 1'b1; rf_wa_c = widx_c; rf_wd_c = (VAL); end \
         end
@@ -1283,17 +1473,30 @@ module z280_exec (
             ret_sp <= 3'd0;
             for (i = 0; i < 4; i = i + 1)
                 ret_stk[i] <= 11'd0;
-            for (i = 0; i < 32; i = i + 1)
+            for (i = 0; i < 32; i = i + 1) begin
                 rf[i] <= 8'hff;
+                rf_arch[i] <= 8'hff;
+            end
             for (i = 0; i < 32; i = i + 1)
                 pdr[i] <= 16'h0000;
             pdr_valid <= 32'h0000_0000;
             pdr_mod <= 32'h0000_0000;
             f_reg <= 8'hff;
+            f_arch <= 8'hff;
             rf[22] <= 8'h00;   // USP at system reset (rf20/21 = SSP)
             rf[23] <= 8'h00;
-            for (i = 24; i < 32; i = i + 1)
+            rf_arch[22] <= 8'h00;
+            rf_arch[23] <= 8'h00;
+            for (i = 24; i < 32; i = i + 1) begin
                 rf[i] <= 8'h00;
+                rf_arch[i] <= 8'h00;
+            end
+            tag_pc <= 16'd0;
+            tag_nextpc <= 16'd0;
+            tag_user <= 1'b0;
+            tag_seq <= 3'd0;
+            tag_epoch <= 3'd0;
+            mmu_epoch_r <= 3'd0;
             mar <= 24'd0;
             msr <= 16'h0000;
             slr <= 16'h0000;
@@ -1333,27 +1536,46 @@ module z280_exec (
             x_inta <= 1'b0;
             x_pa <= 24'd0;
             x_wdata <= 8'h00;
+            x_tag <= 7'd0;
+            front_flush <= 1'b0;
         end else begin
             retire_pulse <= 1'b0;
+            front_flush <= 1'b0;
 
             if (state == CPU_IDLE) begin
                 if (b_valid) begin
-                    state <= CPU_FETCH;
-                    upc <= b_entry;
-                    rom_addr <= b_entry;
-                    ret_sp <= 3'd0;
-                    bus_started <= 1'b0;
-                    fault <= 1'b0;
-                    force_sys <= 1'b0;
-                    force_user <= 1'b0;
-                    force_prog <= 1'b0;
-                    io_word_pending <= 1'b0;
-                    pc_we <= 1'b0;
-                    pc_new <= 16'h0000;
-                    trap_has_reason <= 1'b0;
-                    trap_clear_ssp <= 1'b0;
-                    x_req <= 1'b0;
-                    x_inta <= 1'b0;
+                    if (b_epoch != mmu_epoch_r || b_user != msr[14]) begin
+                        // stale prefetch from an older privilege/MMU epoch
+                        front_flush <= 1'b1;
+                    end else begin
+                        // latch the instruction tag and reset the working
+                        // bank from committed architectural state
+                        tag_pc <= b_pc;
+                        tag_nextpc <= b_nextpc;
+                        tag_user <= b_user;
+                        tag_seq <= b_seq;
+                        tag_epoch <= b_epoch;
+                        x_tag <= {b_epoch, b_seq, b_user};
+                        for (i = 0; i < 32; i = i + 1)
+                            rf[i] <= rf_arch[i];
+                        f_reg <= f_arch;
+                        state <= CPU_FETCH;
+                        upc <= b_entry;
+                        rom_addr <= b_entry;
+                        ret_sp <= 3'd0;
+                        bus_started <= 1'b0;
+                        fault <= 1'b0;
+                        force_sys <= 1'b0;
+                        force_user <= 1'b0;
+                        force_prog <= 1'b0;
+                        io_word_pending <= 1'b0;
+                        pc_we <= 1'b0;
+                        pc_new <= 16'h0000;
+                        trap_has_reason <= 1'b0;
+                        trap_clear_ssp <= 1'b0;
+                        x_req <= 1'b0;
+                        x_inta <= 1'b0;
+                    end
                 end
             end else if (state == CPU_FETCH) begin
                 state <= CPU_RUN;
@@ -1413,7 +1635,7 @@ module z280_exec (
                                     io_word_pending <= 1'b1;
                                     io_pend_data <= io_rd_word[15:8];
                                     io_pend_idx <= resolve_idx(ua + 6'd1,
-                                                msr[14], force_sys,
+                                                tag_user, force_sys,
                                                 b_pfx, b_ir);
                                     if (io_mmu_f4)
                                         pdr_ptr <= {3'b000, pdr_ptr[4:0] + 5'd1};
@@ -1448,6 +1670,7 @@ module z280_exec (
                                     endcase
                                 end
                             end
+                            mmu_epoch_r <= mmu_epoch_r + 3'd1;
                         end else begin
                             // external I/O byte cycle
                             x_req <= 1'b1;
@@ -1525,6 +1748,7 @@ module z280_exec (
                             default: ;
                             endcase
                         end
+                        mmu_epoch_r <= mmu_epoch_r + 3'd1;
                     end
                     OP_SET_TRAP: begin
                         trap_vec <= uopt[6:0];
@@ -1539,7 +1763,7 @@ module z280_exec (
                         pc_we <= 1'b1;
                         case (uopt[1:0])
                         2'd0: pc_new <= {src_b, src_a};
-                        2'd1: pc_new <= b_nextpc + {{8{src_a[7]}}, src_a};
+                        2'd1: pc_new <= tag_nextpc + {{8{src_a[7]}}, src_a};
                         2'd2: pc_new <= mar[15:0];
                         default: pc_new <= {8'h00, b_ir & 8'h38};
                         endcase
@@ -1569,6 +1793,16 @@ module z280_exec (
                         force_user <= 1'b1;
                         force_prog <= 1'b1;
                     end
+                    OP_WB_ABORT: begin
+                        // Inhibit the faulting instruction's pending
+                        // writeback: discard the working bank back to the
+                        // committed state before trap entry.  opt[0]=1
+                        // keeps the working flags (divide exception reason).
+                        for (i = 0; i < 32; i = i + 1)
+                            rf[i] <= rf_arch[i];
+                        if (!uopt[0])
+                            f_reg <= f_arch;
+                    end
                     OP_RETIRE: begin
                         state <= CPU_RET;
                         retire_pulse <= 1'b1;
@@ -1577,6 +1811,9 @@ module z280_exec (
                         force_sys <= 1'b0;
                         force_user <= 1'b0;
                         force_prog <= 1'b0;
+                        for (i = 0; i < 32; i = i + 1)
+                            rf_arch[i] <= rf[i];
+                        f_arch <= f_reg;
                     end
                     default: ;
                     endcase

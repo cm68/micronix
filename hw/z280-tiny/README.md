@@ -26,7 +26,9 @@ without designing random-logic FSMs.
 | `sim/tb_isa.v` | indexed IX/IY, CB bit/rotate, DJNZ, conditional CALL test |
 | `sim/tb_z280.v` | control registers, user/system stacks, privileged trap, SC, RETIL, flat/split MMU, access violation/PFI |
 | `sim/tb_int.v` | mode-3 interrupts, vectored line A, single-step trap |
-| `sim/tb_more.v` | 16-bit arithmetic, EX (SP), block memory/I/O, LDUD/LDUP, byte multiply/divide and divide trap |
+| `sim/tb_more.v` | 16-bit arithmetic, EX (SP), block memory/I/O, LDUD/LDUP, byte/word multiply/divide and divide trap |
+| `sim/tb_async.v` | asynchronous core/bus clock CDC test |
+| `sim/tb_precise.v` | precise-trap writeback inhibit, tagged PC, and divide-reason preservation |
 
 Build and run the simulations from this directory:
 
@@ -38,6 +40,36 @@ The `$readmemh` paths are relative (`rtl/...`), so run the simulator from
 this directory.
 
 ## Architecture
+
+### Clock domains and the asynchronous bus bridge
+
+The core has two clock inputs:
+
+- `clk_core` runs the front end, decoder, microsequencer, datapath, MMU
+  and traps.  On the V1.1a this can be the 50 MHz oscillator; it is not
+  tied to the bus timing.
+- `clk_bus` runs the external bus cycle generator and the asynchronous
+  CDC bridge.  On the V1.1a this is the 4 MHz PLL/bus clock (S-100 PHI
+  timing and board peripherals).
+
+`z280_tiny` synchronizes reset release independently into each domain
+and crosses the bus interface with a request/acknowledge toggle
+protocol.  The core-domain arbiter latches a fetch or data/IO request
+(`pa`, `we`, `io`, `m1`, write data), holds the payload stable for one
+core clock, then toggles the request bit.  The bus domain synchronizes
+the toggle, runs the external cycle at `clk_bus` with `wait_n`, captures
+the read byte, and toggles the acknowledge back; the core domain
+synchronizes that acknowledge, captures the stable read byte, and
+returns `done` to the requester.  The multibit payload and read data are
+held stable across the handshake, so no multi-bit synchronizer is
+needed.
+
+This makes microcode execution asynchronous to the bus clock: register
+micro-ops, trap/MMU sequencing and decoder activity run at `clk_core`,
+while only actual bus cycles wait for `clk_bus` (and external `wait_n`).
+The simulation testbenches drive both clocks from the same source for
+speed; `sim/tb_async.v` runs `clk_core` at 50 MHz against an
+asynchronous `clk_bus` to exercise the CDC path.
 
 ### Decoupled front end (`z280_front`)
 
@@ -58,12 +90,40 @@ with a valid/retire handshake.  They currently overlap only at the
 fetch/retire boundary; a prefetch queue can be added later without
 changing the microcode interface.
 
+### Instruction tags and precise traps
+
+Every front-end bundle carries an explicit instruction tag: a rolling
+sequence number, the fetch-time privilege bit, the 16-bit instruction
+start/next PC, and a 3-bit MMU/control epoch.  Prefixes and operand
+bytes share one tag; the execution engine latches it when accepting a
+bundle and uses the latched PC/mode for relative branches, trap frames,
+single-step, data translation and stack selection.  Writes to MSR,
+control registers or MMU state bump the epoch; a bundle whose tag no
+longer matches the current privilege or epoch is rejected by asserting
+`front_flush`, which discards any prefetched state and restarts from the
+tagged instruction boundary.
+
+The async bridge carries the same tag with each fetch/data/IO request
+and echoes it back with the acknowledge; the core accepts a response
+only when the returned tag matches the outstanding request.
+
+Architectural register/flags state is double-buffered: micro-ops update
+a working bank (`rf`/`f_reg`) while committed architectural state lives
+in `rf_arch`/`f_arch`.  A normal `RETIRE` commits the working bank.  A
+synchronous trap enters through `WB_ABORT`, which inhibits the faulting
+instruction's pending writeback by discarding the working bank back to
+the committed state before trap entry; the `TRAP_DIV` path keeps the
+working flags (the exception reason) while still discarding register
+writes, matching the Z280 divide-exception rule.  No per-write undo log
+is needed, and memory writes are preflighted by translation before the
+bus cycle starts.
+
 ### Microcode engine (`z280_exec`)
 
 - Control store: 40-bit microinstructions in M9K block ROM:
   `op[4:0]`, `a[5:0]`, `b[5:0]`, `opt[6:0]`, `cond[4:0]`,
   `target[10:0]`.
-- `z280_ucode_lo/hi.hex` currently have **1289 valid microcode words**
+- `z280_ucode_lo/hi.hex` currently have **1549 valid microcode words**
   (padded to 2048); the 20-bit halves let Quartus infer the control store
   as M9K block ROMs rather than logic.
 - Register file: 32 bytes of flip-flops with a direct read mux and one
@@ -131,8 +191,9 @@ peripheral emulation remain future work.
 - CB prefix: rotations/shifts, `BIT`, `RES`, `SET`, Z280 `TSET`
 - 16-bit arithmetic: `ADD HL/IX/IY,rr`, `ADC HL,rr`, `SBC HL,rr`,
   Z280 `NEG HL`, `EXTS A`, `EXTS HL`, `ADD HL,A`, `ADDW`, `SUBW`, `CPW`
-- Z280 byte multiply/divide `MULT/MULTU/DIV/DIVU` with register or
-  `(HL)` source and divide exception trap
+- Z280 byte and word multiply/divide `MULT/MULTU/DIV/DIVU`,
+  `MULTW/MULTUW/DIVW/DIVUW` with register, `(HL)` or pair sources and
+  divide exception traps
 - block memory `LDI/LDD/LDIR/LDDR/CPI/CPD/CPIR/CPDR`
 - block I/O byte/word `INI/IND/INIR/INDR/OUTI/OUTD/OTIR/OTDR` and the
   Z280 `...W` word variants (including `OTIRW` for MMU descriptors)
@@ -141,8 +202,7 @@ peripheral emulation remain future work.
   `LDUD`/`LDUP`, `SC`/`RETIL`, `RETN`/`RETI` pop, `NEG A`, `IM 0-3`,
   `DI/EI` mask forms, mode-3 interrupts and single-step traps
 
-Not yet implemented (next phases): word multiply/divide (`MULTW`,
-`MULTUW`, `DIVW`, `DIVUW`), `LDA` and the ED extended address forms,
+Not yet implemented (next phases): `LDA` and the ED extended address forms,
 `RLD/RRD`, remaining `IN/OUT r,(C)`/`OUT (C),r` forms, interrupt modes
 0/1/2, NMI/interrupt wake from HALT, privilege checks on HALT/RETN/IO,
 and verification against the full `usersim/z280_test.c` image.
@@ -154,17 +214,17 @@ Quartus Prime 22.1std.2 Lite, EP4CE10F17C8, no pin/time constraints
 
 | resource | used |
 |---|---:|
-| logic elements | 4,412 / 10,320 (43%) |
-| combinational functions | 3,962 / 10,320 (38%) |
-| dedicated registers | 1,331 / 10,320 (13%) |
+| logic elements | 5,150 / 10,320 (50%) |
+| combinational functions | 4,710 / 10,320 (46%) |
+| dedicated registers | 1,730 / 10,320 (17%) |
 | M9K blocks | 12 / 46 (26%) |
 | block memory bits | 96,256 / 423,936 (23%) |
-| user I/O pins | 70 / 180 (39%, unconstrained) |
+| user I/O pins | 71 / 180 (39%, unconstrained) |
 
 For comparison, the current T80 + `mpz80_seq` pair in `v11_top` uses
 6,150 LEs and 3,236 registers.  The replacement ceiling after removing
 that pair is 7,413 LEs and 8,935 register slots, so the tiny core
-leaves about 3,177 LEs of the CPU budget unused (and about 1,920 fewer
+leaves about 2,263 LEs of the CPU budget unused (and about 1,506 fewer
 registers) before any further shrinking.  The fit is purely a resource
 probe; pin assignments and timing constraints belong to board
 integration.

@@ -16,7 +16,7 @@ module tb;
     integer i, at, fail, cycles, endpc, steppc;
 
     z280_tiny dut (
-        .reset_n(reset_n), .clk(clk), .wait_n(wait_n),
+        .reset_n(reset_n), .clk_bus(clk), .clk_core(clk), .wait_n(wait_n),
         .int_n(int_n), .nmi_n(nmi_n), .busrq_n(1'b1),
         .m1_n(m1_n), .mreq_n(mreq_n), .iorq_n(iorq_n),
         .rd_n(rd_n), .wr_n(wr_n), .rfsh_n(rfsh_n),

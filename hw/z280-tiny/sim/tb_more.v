@@ -13,7 +13,7 @@ module tb;
     integer i, at, fail, cycles, steppc;
 
     z280_tiny dut (
-        .reset_n(reset_n), .clk(clk), .wait_n(wait_n),
+        .reset_n(reset_n), .clk_bus(clk), .clk_core(clk), .wait_n(wait_n),
         .int_n(1'b1), .nmi_n(1'b1), .busrq_n(1'b1),
         .m1_n(m1_n), .mreq_n(mreq_n), .iorq_n(iorq_n),
         .rd_n(rd_n), .wr_n(wr_n), .rfsh_n(rfsh_n),
@@ -327,6 +327,51 @@ module tb;
         check("divide trap saved MSR", {mem[16'h6ffd], mem[16'h6ffc]} == 16'h0000);
         check("divide trap flags Z/PV", dut.u_exec.f_reg[6] == 1'b1 &&
               dut.u_exec.f_reg[2] == 1'b1);
+
+        // ------------------------------------------------------
+        // 7. word multiply/divide
+        // ------------------------------------------------------
+        clear_mem();
+        at = 16'h0100;
+        p8(8'h31); p16(16'h7000);
+        ld_hl(16'h1234); ld_de(16'h0010);
+        p8(8'hed); p8(8'hd2);              // MULTW HL,DE signed -> 0001:2340
+        p8(8'h22); p16(16'h2000);          // store HL=2340
+        p8(8'heb); p8(8'h22); p16(16'h2002); // EX DE,HL; store DE=0001
+        ld_hl(16'hfff6); ld_de(16'h0003);
+        p8(8'hed); p8(8'hd2);              // MULTW -10*3 = ffff:ffe2
+        p8(8'h22); p16(16'h2004);
+        p8(8'heb); p8(8'h22); p16(16'h2006);
+        ld_hl(16'hffff); ld_de(16'hffff);
+        p8(8'hed); p8(8'hd3);              // MULTUW ffff*ffff = fffe:0001
+        p8(8'h22); p16(16'h2008);
+        p8(8'heb); p8(8'h22); p16(16'h200a);
+        ld_de(16'h0000); ld_hl(16'h0064); ld_bc(16'h0007);
+        p8(8'hed); p8(8'hcb);              // DIVUW BC: 100/7 -> q=000e,r=0002
+        p8(8'h22); p16(16'h200c);          // HL q
+        p8(8'heb); p8(8'h22); p16(16'h200e); // DE r
+        ld_de(16'hffff); ld_hl(16'hff9c); ld_bc(16'h0007);
+        p8(8'hed); p8(8'hca);              // DIVW BC: -100/7 -> q=fff2,r=fffe
+        p8(8'h22); p16(16'h2010);
+        p8(8'heb); p8(8'h22); p16(16'h2012);
+        p8(8'h76);
+        do_reset();
+        run_halt();
+        check("MULTW signed positive",
+              {mem[16'h2003], mem[16'h2002]} == 16'h0001 &&
+              {mem[16'h2001], mem[16'h2000]} == 16'h2340);
+        check("MULTW signed negative",
+              {mem[16'h2007], mem[16'h2006]} == 16'hffff &&
+              {mem[16'h2005], mem[16'h2004]} == 16'hffe2);
+        check("MULTUW ffff^2",
+              {mem[16'h200b], mem[16'h200a]} == 16'hfffe &&
+              {mem[16'h2009], mem[16'h2008]} == 16'h0001);
+        check("DIVUW 100/7",
+              {mem[16'h200d], mem[16'h200c]} == 16'h000e &&
+              {mem[16'h200f], mem[16'h200e]} == 16'h0002);
+        check("DIVW signed -100/7",
+              {mem[16'h2011], mem[16'h2010]} == 16'hfff2 &&
+              {mem[16'h2013], mem[16'h2012]} == 16'hfffe);
 
         $display("fail=%0d", fail);
         $finish;

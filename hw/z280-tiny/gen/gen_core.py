@@ -30,7 +30,7 @@ OPS = [
     "ALU", "ALU_IR", "ALU_CB", "EVAL_CC", "CTL_RD", "CTL_WR",
     "SET_TRAP", "PC_SET", "SWAP_SP", "UCALL", "URET", "RETIRE",
     "HALT", "FORCE_SYS", "INTA", "SET_TRAP_PC", "MAR_TRAP_PC",
-    "FORCE_USER", "FORCE_UPROG", "RD_DYN"
+    "FORCE_USER", "FORCE_UPROG", "RD_DYN", "WB_ABORT"
 ]
 OP = {name: i for i, name in enumerate(OPS)}
 
@@ -244,12 +244,14 @@ def set_trap(vec, has_reason=0, clear_ssp=0):
     P.emit("SET_TRAP", opt=vec, b=(1 if has_reason else 0) | (2 if clear_ssp else 0))
 
 P.label("TRAP_PRIV")
+P.emit("WB_ABORT", opt=0)               # inhibit faulting instruction writeback
 mov(T2, CUR_PC_L)
 mov(T3, CUR_PC_H)
 set_trap(0x54)
 P.jmp("TRAP_COMMON")
 
 P.label("TRAP_ACCESS_CUR")
+P.emit("WB_ABORT", opt=0)               # inhibit faulting instruction writeback
 mov(T2, CUR_PC_L)
 mov(T3, CUR_PC_H)
 set_trap(0x4c)
@@ -262,6 +264,8 @@ set_trap(0x3c, clear_ssp=1)
 P.jmp("TRAP_COMMON")
 
 P.label("TRAP_DIV")
+# divide exceptions keep the reason flags in F but inhibit register writes
+P.emit("WB_ABORT", opt=1)
 mov(T2, CUR_PC_L)
 mov(T3, CUR_PC_H)
 set_trap(0x44)
@@ -1371,6 +1375,290 @@ mov(F, T6)
 P.jmp("TRAP_DIV")
 
 # ----------------------------------------------------------------------
+# Z280 word multiply / divide
+# ----------------------------------------------------------------------
+# SUB_MULW: T0/T1 multiplier, T2/T3 multiplicand -> DE:HL product
+P.label("SUB_MULW")
+mov(D, V_ZERO); mov(E, V_ZERO); mov(H, T1); mov(L, T0)
+mov(T4, V_ONE)
+alu(T4, V_ZERO, F_SLA)
+alu(T4, V_ZERO, F_SLA)
+alu(T4, V_ZERO, F_SLA)
+alu(T4, V_ZERO, F_SLA)
+P.label("MULW_LOOP")
+mov(T5, L)
+alu(T5, V_ONE, F_AND)
+P.jif("Z", "MULW_NOSET")
+alu(E, T2, F_ADD)
+alu(D, T3, F_ADC)
+P.label("MULW_NOSET")
+# shift 33-bit add result DE:HL right one bit; the add carry is
+# shifted into D's MSB (F_RR pulls in C), not discarded
+alu(D, V_ZERO, F_RR)
+alu(E, V_ZERO, F_RR)
+alu(H, V_ZERO, F_RR)
+alu(L, V_ZERO, F_RR)
+alu(T4, V_ONE, F_SUB)
+P.jif("NZ", "MULW_LOOP")
+P.uret()
+
+P.label("ED_MULTW")
+mov(T7, F)
+P.emit("RD_DYN", a=T0, opt=1)
+P.emit("RD_DYN", a=T1, opt=2)
+mov(T2, L); mov(T3, H)
+P.jif("BLK_OUT", "MULTW_UNS")
+# signed multiply: signxor -> T6, scratch T4/T5
+mov(T6, V_ZERO)
+mov(T5, H)
+alu(T5, V_80, F_AND, noflags=True)
+alu(T6, T5, F_XOR)
+alu(T5, V_ZERO, F_ADD)
+P.jif("P", "MULTWS_MPOS")
+mov(T4, V_ZERO); alu(T4, T2, F_SUB)
+mov(T5, V_ZERO); alu(T5, T3, F_SBC)
+mov(T2, T4); mov(T3, T5)
+P.label("MULTWS_MPOS")
+mov(T5, T1)
+alu(T5, V_80, F_AND, noflags=True)
+alu(T6, T5, F_XOR)
+alu(T5, V_ZERO, F_ADD)
+P.jif("P", "MULTWS_SPOS")
+mov(T4, V_ZERO); alu(T4, T0, F_SUB)
+mov(T5, V_ZERO); alu(T5, T1, F_SBC)
+mov(T0, T4); mov(T1, T5)
+P.label("MULTWS_SPOS")
+P.call("SUB_MULW")
+alu(T6, V_ZERO, F_ADD)
+P.jif("P", "MULTWS_POSRES")
+# negate 32-bit DE:HL (two's complement)
+alu(L, V_ZERO, F_CPL)
+alu(H, V_ZERO, F_CPL)
+alu(E, V_ZERO, F_CPL)
+alu(D, V_ZERO, F_CPL)
+alu(L, V_ONE, F_ADD)
+alu(H, V_ZERO, F_ADC)
+alu(E, V_ZERO, F_ADC)
+alu(D, V_ZERO, F_ADC)
+P.label("MULTWS_POSRES")
+# signed flags
+mov(T6, T7)
+alu(T6, V_11, F_AND, noflags=True)
+alu(T6, V_FE, F_AND, noflags=True)
+alu(T6, V_TWO, F_OR, noflags=True)
+# C if DE != signext16(HL)
+mov(T2, V_ZERO)
+mov(T3, H)
+alu(T3, V_ZERO, F_ADD)
+P.jif("P", "MULTWS_SGNZ")
+alu(T2, V_ZERO, F_CPL)
+P.label("MULTWS_SGNZ")
+mov(T3, D)
+alu(T3, T2, F_SUB)
+P.jif("NZ", "MULTWS_SETC")
+mov(T3, E)
+alu(T3, T2, F_SUB)
+P.jif("Z", "MULTWS_NOC")
+P.label("MULTWS_SETC")
+alu(T6, V_ONE, F_OR, noflags=True)
+P.label("MULTWS_NOC")
+# Z if 32-bit zero
+mov(T2, D)
+alu(T2, E, F_OR)
+alu(T2, H, F_OR)
+alu(T2, L, F_OR)
+P.jif("NZ", "MULTWS_NZ")
+alu(T6, V_40, F_OR, noflags=True)
+P.label("MULTWS_NZ")
+# S if bit31 (D bit7)
+mov(T2, D)
+alu(T2, V_ZERO, F_ADD)
+P.jif("P", "MULTWS_NOS")
+alu(T6, V_80, F_OR, noflags=True)
+P.label("MULTWS_NOS")
+mov(F, T6)
+P.emit("RETIRE")
+# unsigned multiply
+P.label("MULTW_UNS")
+P.call("SUB_MULW")
+mov(T6, T7)
+alu(T6, V_11, F_AND, noflags=True)
+alu(T6, V_FE, F_AND, noflags=True)
+alu(T6, V_TWO, F_OR, noflags=True)
+mov(T2, D)
+alu(T2, E, F_OR)
+P.jif("Z", "MULTWU_NOC")
+alu(T6, V_ONE, F_OR, noflags=True)
+P.label("MULTWU_NOC")
+mov(T2, D)
+alu(T2, E, F_OR)
+alu(T2, H, F_OR)
+alu(T2, L, F_OR)
+P.jif("NZ", "MULTWU_NZ")
+alu(T6, V_40, F_OR, noflags=True)
+P.label("MULTWU_NZ")
+mov(F, T6)
+P.emit("RETIRE")
+
+# SUB_DIV32_16: DE:HL / T0:T1 -> HL quotient, DE remainder
+# precondition DE < T0:T1 and divisor != 0; clobbers T2,T3,T4
+P.label("SUB_DIV32_16")
+mov(T4, V_ONE)
+alu(T4, V_ZERO, F_SLA)
+alu(T4, V_ZERO, F_SLA)
+alu(T4, V_ZERO, F_SLA)
+alu(T4, V_ZERO, F_SLA)
+P.label("DIVW_LOOP")
+# shift DE:HL left 1, remembering DE bit15 in C
+alu(L, V_ZERO, F_SLA)
+alu(H, V_ZERO, F_RL)
+alu(E, V_ZERO, F_RL)
+alu(D, V_ZERO, F_RL)
+P.jif("C", "DIVW_SUB")
+# compare DE with divisor
+mov(T2, D); mov(T3, E)
+alu(T3, T0, F_SUB)
+alu(T2, T1, F_SBC)
+P.jif("C", "DIVW_NOSUB")
+P.label("DIVW_SUB")
+alu(E, T0, F_SUB)
+alu(D, T1, F_SBC)
+alu(L, V_ONE, F_OR)
+P.label("DIVW_NOSUB")
+alu(T4, V_ONE, F_SUB)
+P.jif("NZ", "DIVW_LOOP")
+P.uret()
+
+P.label("ED_DIVW")
+mov(T7, F)
+P.emit("RD_DYN", a=T0, opt=1)
+P.emit("RD_DYN", a=T1, opt=2)
+mov(T3, T0); alu(T3, T1, F_OR)
+P.jif("Z", "DIVW_ZERO")
+P.jif("BLK_OUT", "DIVW_UNS")
+# signed divide
+# dividend sign T5
+mov(T5, V_ZERO)
+mov(T3, D)
+alu(T3, V_ZERO, F_ADD)
+P.jif("P", "DIVWS_DD_POS")
+alu(T5, V_ZERO, F_CPL)
+alu(T5, V_80, F_AND, noflags=True)
+# negate 32-bit DE:HL
+alu(L, V_ZERO, F_CPL)
+alu(H, V_ZERO, F_CPL)
+alu(E, V_ZERO, F_CPL)
+alu(D, V_ZERO, F_CPL)
+alu(L, V_ONE, F_ADD)
+alu(H, V_ZERO, F_ADC)
+alu(E, V_ZERO, F_ADC)
+alu(D, V_ZERO, F_ADC)
+P.label("DIVWS_DD_POS")
+# divisor sign T6
+mov(T6, V_ZERO)
+mov(T3, T1)
+alu(T3, V_ZERO, F_ADD)
+P.jif("P", "DIVWS_BD_POS")
+alu(T6, V_ZERO, F_CPL)
+alu(T6, V_80, F_AND, noflags=True)
+# negate T0:T1
+mov(T2, V_ZERO); alu(T2, T0, F_SUB)
+mov(T3, V_ZERO); alu(T3, T1, F_SBC)
+mov(T0, T2); mov(T1, T3)
+P.label("DIVWS_BD_POS")
+# overflow check: DE >= divisor
+mov(T2, D); mov(T3, E)
+alu(T3, T0, F_SUB)
+alu(T2, T1, F_SBC)
+P.jif("NC", "DIVWS_OVF")
+P.call("SUB_DIV32_16")
+# quotient sign T6 = T5 xor T6; keep dividend sign T5
+alu(T6, T5, F_XOR)
+# signed range check q in HL
+mov(T2, T6)
+alu(T2, V_ZERO, F_ADD)
+P.jif("P", "DIVWS_QP")  # positive
+# negative: H bit7 must be1; if bit7=0 valid; if H==0x80 L==0 valid else overflow
+mov(T2, H)
+alu(T2, V_ZERO, F_ADD)
+P.jif("P", "DIVWS_QOK")
+P.jmp("DIVWS_CHKNEG")
+P.label("DIVWS_QP")
+mov(T2, H)
+alu(T2, V_ZERO, F_ADD)
+P.jif("M", "DIVWS_OVF")
+P.jmp("DIVWS_QOK")
+P.label("DIVWS_CHKNEG")
+mov(T2, H)
+alu(T2, V_80, F_SUB) # H-0x80 -> Z if H=0x80
+P.jif("NZ", "DIVWS_OVF")
+mov(T2, L)
+alu(T2, V_ZERO, F_OR)
+P.jif("NZ", "DIVWS_OVF")
+P.label("DIVWS_QOK")
+# negate quotient if T6 negative
+mov(T2, T6)
+alu(T2, V_ZERO, F_ADD)
+P.jif("P", "DIVWS_QDONE")
+mov(T2, V_ZERO); alu(T2, L, F_SUB)
+mov(T3, V_ZERO); alu(T3, H, F_SBC)
+mov(L, T2); mov(H, T3)
+P.label("DIVWS_QDONE")
+# negate remainder (DE) if T5 dividend negative
+mov(T2, T5)
+alu(T2, V_ZERO, F_ADD)
+P.jif("P", "DIVWS_RDONE")
+mov(T2, V_ZERO); alu(T2, E, F_SUB)
+mov(T3, V_ZERO); alu(T3, D, F_SBC)
+mov(E, T2); mov(D, T3)
+P.label("DIVWS_RDONE")
+# flags signed
+div_base_flags()
+mov(T3, H)
+alu(T3, V_ZERO, F_OR)
+P.jif("NZ", "DIVWS_NZ")
+alu(T6, V_40, F_OR, noflags=True)
+P.label("DIVWS_NZ")
+P.jif("P", "DIVWS_NOS")
+alu(T6, V_80, F_OR, noflags=True)
+P.label("DIVWS_NOS")
+mov(F, T6)
+P.emit("RETIRE")
+
+P.label("DIVW_UNS")
+# overflow check DE >= divisor
+mov(T2, D); mov(T3, E)
+alu(T3, T0, F_SUB)
+alu(T2, T1, F_SBC)
+P.jif("NC", "DIVWU_OVF")
+P.call("SUB_DIV32_16")
+div_base_flags()
+mov(T3, H)
+alu(T3, L, F_OR)
+P.jif("NZ", "DIVWU_NZ")
+alu(T6, V_40, F_OR, noflags=True)
+P.label("DIVWU_NZ")
+mov(F, T6)
+P.emit("RETIRE")
+
+P.label("DIVW_ZERO")
+div_base_flags()
+alu(T6, V_04, F_OR, noflags=True)
+alu(T6, V_40, F_OR, noflags=True)
+mov(F, T6)
+P.jmp("TRAP_DIV")
+P.label("DIVWU_OVF")
+div_base_flags()
+alu(T6, V_04, F_OR, noflags=True)
+mov(F, T6)
+P.jmp("TRAP_DIV")
+P.label("DIVWS_OVF")
+div_base_flags()
+alu(T6, V_04, F_OR, noflags=True)
+mov(F, T6)
+P.jmp("TRAP_DIV")
+
+# ----------------------------------------------------------------------
 # decoder tables
 # ----------------------------------------------------------------------
 base = {}
@@ -1547,10 +1835,16 @@ for op in (0x86, 0x8E, 0x96, 0x9E):
     E(op, "ED_LDUD")
 for op in range(0xC0, 0x100):
     lo = op & 7
+    odd3 = (op & 0x08) != 0
     if lo in (0, 1):
         E(op, "ED_MUL8")
     elif lo in (4, 5):
         E(op, "ED_DIV8")
+    elif lo in (2, 3):
+        if not odd3:
+            E(op, "ED_MULTW")
+        else:
+            E(op, "ED_DIVW")
 
 # CB table: every opcode goes to CB_EXEC
 cb = {op: "CB_EXEC" for op in range(256)}
