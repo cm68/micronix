@@ -32,6 +32,9 @@ without designing random-logic FSMs.
 | `sim/tb_alu16.v` | 16-bit pair register file, pair flags, EX AF/EXX, POP AF |
 | `sim/tb_edext.v` | LDA/ED extended addressing, word loads/stores, RLD/RRD, IN/OUT r,(C), TSTI, I/R |
 | `sim/tb_irq2.v` | interrupt modes 0/1/2, HALT/NMI wake, privilege checks, breakpoint/single-step SSP |
+| `sim/tb_superext.v` | DD/FD super-extended SR/X/BX/RA/DA byte and word operand fields |
+| `sim/tb_superext2.v` | prefixed stack/exchange, JP/CALL and relative forms |
+| `sim/tb_superext3.v` | prefixed ED word, EX, LDUD/LDUP, IN/OUT, MUL/DIV/ADDW/CPW forms |
 
 Build and run the simulations from this directory:
 
@@ -126,7 +129,7 @@ bus cycle starts.
 - Control store: 42-bit microinstructions in M9K block ROM:
   `op[4:0]`, `a[5:0]`, `b[5:0]`, `opt[6:0]`, `cond[5:0]`,
   `target[11:0]`.
-- `z280_ucode_lo/hi.hex` currently have **2770 valid microcode words**
+- `z280_ucode_lo/hi.hex` currently have **2773 valid microcode words**
   (padded to 4096); the 21-bit halves let Quartus infer the control store
   as M9K block ROMs rather than logic.  The decoder ROM has separate
   base, DD, FD, ED, DD+ED, FD+ED and CB tables for Z280's
@@ -192,9 +195,8 @@ trap microcode as synchronous traps.  HALT traps to `TV_BREAK` when
 MSR BH is set, traps to `TV_PRIV` in user mode, and otherwise halts
 until an enabled interrupt or NMI wakes it.  Privileged checks cover
 HALT, RETN/RETI, IM, LD I/R, DI/EI, LDCTL, LDUD/LDUP and (when TCR I is
-set in user mode) all I/O instructions and block I/O.  Full Z280
-super-extended DD/FD address modes and on-chip peripheral emulation
-remain future work.
+set in user mode) all I/O instructions and block I/O.  On-chip
+peripheral emulation (UART/timers/DMA) remains future work.
 
 ## Implemented instructions (initial cut)
 
@@ -222,18 +224,18 @@ remain future work.
   `LDUD`/`LDUP`, `SC`/`RETIL`, `RETN`/`RETI` pop, `NEG A`, `IM 0-3`,
   `DI/EI` mask forms, mode-3 interrupts and single-step traps
 
-Also implemented in the backfill: `LDA` and ED extended addressing
-(memory/PC/SP/index-relative source forms for `LDA`, `LD (src),A`,
-`LD (src),HL`, `LD HL/IX/IY,(src)`), `LD rr,(HL)`/`LD (HL),rr`,
-`LD (nn),rr`/`LD rr,(nn)`, `RLD/RRD`, `IN/OUT r,(C)`,
-`OUT (C),r`, `TSTI (C)`, `PCACHE`, `LD I/R,A`, `LD A,I/R`,
-`EX H,L`, `EX A,r/(HL)`, interrupt modes 0/1/2, HALT wake on
-interrupt/NMI, MSR BH HALT breakpoint trap, and the privileged/I/O
-checks above.
+Also implemented: `LDA` and ED extended addressing (memory/PC/SP/
+index-relative source forms for `LDA`, `LD (src),A`, `LD (src),HL`,
+`LD HL/IX/IY,(src)`), `LD rr,(HL)`/`LD (HL),rr`, `LD (nn),rr`/
+`LD rr,(nn)`, `RLD/RRD`, `IN/OUT r,(C)`, `OUT (C),r`, `TSTI (C)`,
+`PCACHE`, `LD I/R,A`, `LD A,I/R`, `EX H,L`, `EX A,r/(HL)`, interrupt
+modes 0/1/2, HALT wake on interrupt/NMI, MSR BH HALT breakpoint trap,
+and the privileged/I/O checks above.  Full Z280 DD/FD super-extended
+SR/X/BX/RA/DA/SX/RX addressing and the prefixed-ED word, LDUD/LDUP,
+IN/OUT and multiply/divide/ADDW/CPW forms are implemented in the
+dedicated DD/FD and DD+ED/FD+ED decoder tables.
 
-Not yet implemented (next phases): full DD/FD super-extended X/BX/SR/RA
-addressing forms, indexed LDUD/LDUP and prefixed ED word/multiply
-forms, and on-chip peripheral emulation.
+Not yet implemented: on-chip peripheral emulation (UART/timers/DMA).
 
 ## Measured area (initial fit)
 
@@ -242,33 +244,33 @@ Quartus Prime 22.1std.2 Lite, EP4CE10F17C8, no pin/time constraints
 
 | resource | used |
 |---|---:|
-| logic elements | 6,359 / 10,320 (62%) |
-| combinational functions | 5,801 / 10,320 (56%) |
-| dedicated registers | 1,731 / 10,320 (17%) |
-| M9K blocks | 12 / 46 (26%) |
-| block memory bits | 96,256 / 423,936 (23%) |
+| logic elements | 6,501 / 10,320 (63%) |
+| combinational functions | 5,929 / 10,320 (57%) |
+| dedicated registers | 1,770 / 10,320 (17%) |
+| M9K blocks | 25 / 46 (54%) |
+| block memory bits | 202,752 / 423,936 (48%) |
 | user I/O pins | 71 / 180 (39%, unconstrained) |
 
 For comparison, the current T80 + `mpz80_seq` pair in `v11_top` uses
 6,150 LEs and 3,236 registers.  The replacement ceiling after removing
 that pair is 7,413 LEs and 8,935 register slots, so the tiny core
-leaves about 1,054 LEs of the CPU budget unused (and about 1,505 fewer
-registers) before any further shrinking.  The 16-bit RF/ALU refactor
-cost about 1,209 LEs over the earlier 8-bit datapath while keeping the
-same 1,731 registers and 12 M9Ks, and cut the control store from 1,549
-to 1,224 words; the feature backfill added the ED extended addressing,
-RLD/RRD, I/R, IN/OUT and interrupt-mode feature set, bringing it to
-1,503 words.  A 100-iteration 16-bit arithmetic loop dropped from 18,405
-to 14,599 core clocks under the current byte-serialized front-end fetch;
-the ALU/sequencing itself is substantially shorter.  The fit is purely a resource
+leaves about 912 LEs of the CPU budget unused (and about 1,466 fewer
+registers) before any further shrinking.  The 16-bit RF/ALU refactor,
+feature backfill and full super-extended decoder/control-store expansion
+bring the core to 6,501 LEs and 1,770 registers; the 4096-word 42-bit
+control store and expanded decoder use 25 of the 46 M9Ks (48% of block
+memory bits).  A 100-iteration 16-bit arithmetic loop dropped from
+18,405 to 14,599 core clocks under the byte-serialized front-end fetch
+measured before the super-extended expansion; performance work is the
+next phase after architectural completion.  The fit is purely a resource
 probe; pin assignments and timing constraints belong to board
 integration.
 
 ## Design notes for area
 
-- The control store (two 20-bit halves) and decoder table live in M9K
-  block memory.  The 20-bit split was necessary for Quartus to infer
-  the 1024-word control store as block ROM instead of logic cells.
+- The control store (two 21-bit halves) and decoder table live in M9K
+  block memory.  The split halves let Quartus infer the 4096-word
+  control store as block ROM instead of logic cells.
 - Why microcode + a decoupled decoder: the Z280 has many irregular
   encodings and a large system/MMU state machine.  A microcoded engine
   shares one 16-bit ALU, one pair-read mux per operand path (with byte

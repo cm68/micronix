@@ -39,7 +39,7 @@ CONDS = [
     "USER", "SYS", "FAULT", "IO_PRIV", "IM2", "PFX_Z",
     "CCT", "CCF", "HASR", "HASR_N", "CB_BIT", "CB_REG", "IR_MEM",
     "ISRVEC", "IM3", "IFF", "NOCLRSSP", "BLK_DEC", "BLK_REP",
-    "BLK_OUT", "BLK_WORD", "MUL_MEM", "NEVER10"
+    "BLK_OUT", "BLK_WORD", "MUL_MEM", "CB_NZ"
 ]
 COND = {name: i for i, name in enumerate(CONDS)}
 # same encodings as the raw IR bit conditions, named for ISA decode
@@ -740,6 +740,10 @@ mem_rd(T0)
 P.emit("ALU_CB", a=T0)
 P.jif("CB_BIT", "CB_IDX_RET")
 mem_wr(T0)
+P.jif("CB_NZ", "CB_IDX_REG")
+P.emit("RETIRE")
+P.label("CB_IDX_REG")
+mov(CBREG, T0)
 P.label("CB_IDX_RET")
 P.emit("RETIRE")
 P.label("CB_PLAIN")

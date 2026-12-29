@@ -577,6 +577,7 @@ module z280_front (
                 end else if (f_done) begin
                     f_req <= 1'b0;
                     op0 <= f_rdata;
+                    op_tmp[0] <= f_rdata;
                     pc <= pc + 16'd1;
                     state <= S_REQ_CB_OP_IDX;
                 end
@@ -1145,8 +1146,7 @@ module z280_exec (
                 case (ir_i[5:4])
                 2'd0: resolve_pair = 4'd0;
                 2'd1: resolve_pair = 4'd1;
-                2'd2: resolve_pair = (pfx_i == 2'd1) ? 4'd8 :
-                                     (pfx_i == 2'd2) ? 4'd9 : 4'd2;
+                2'd2: resolve_pair = 4'd2;   // HL physical
                 default: resolve_pair = (user && !fsys) ? 4'd11 : 4'd10;
                 endcase
             end else if (idx < 6'd32) begin
@@ -1350,6 +1350,7 @@ module z280_exec (
         5'd29: cond_true = b_ir[0];
         5'd30: cond_true = ~b_ir[5];
         5'd31: cond_true = (b_ir[5:3] == 3'd6);
+        6'd32: cond_true = (b_ir[2:0] != 3'd6);
         default: cond_true = 1'b0;
         endcase
     end
@@ -1492,9 +1493,7 @@ module z280_exec (
         case (b_ir[5:4])
         2'd0: rd_dyn_pair = {rf[1], rf[0]};
         2'd1: rd_dyn_pair = {rf[3], rf[2]};
-        2'd2: rd_dyn_pair = (b_pfx == 2'd1) ? {rf[17], rf[16]} :
-                             (b_pfx == 2'd2) ? {rf[19], rf[18]} :
-                                               {rf[5], rf[4]};
+        2'd2: rd_dyn_pair = {rf[5], rf[4]};
         default: rd_dyn_pair = (tag_user && !force_sys) ?
                                {rf[23], rf[22]} : {rf[21], rf[20]};
         endcase
