@@ -1011,6 +1011,7 @@ module z280_exec (
     reg [2:0]  tag_seq, tag_epoch;
     reg [2:0]  mmu_epoch_r;
     reg [23:0] mar;
+    reg [15:0] ea_hold;               // saved effective address for RMW
     reg [15:0] msr, itv, slr, isr;
     reg [7:0]  iop, tcr, ccr, lar, btc, bti;
     reg [1:0]  im;
@@ -1083,12 +1084,38 @@ module z280_exec (
 
     wire mem_phys = uopt[0];
     wire mem_autoinc = uopt[2];
+    // Embedded effective-address modes (MEM_RD/MEM_WR opt[6:3]).
+    // A dedicated 16-bit address adder combines the base pair from
+    // register-file read port B with an operand-bundle addend, so indexed
+    // and stack-relative memory ops need no setup micro-words.
+    localparam [3:0]
+        EA_MAR = 4'd0, EA_BASE = 4'd1, EA_D8 = 4'd2, EA_D16 = 4'd3,
+        EA_IMM16 = 4'd4, EA_IDX = 4'd5, EA_HOLD = 4'd6;
+    wire [3:0] mem_ea_mode = uopt[6:3];
+    wire [15:0] ea_disp8 = {{8{b_op0[7]}}, b_op0};
+    wire [15:0] ea_imm16 = {b_op1, b_op0};
+    reg [15:0] ea_calc;
+    always @* begin
+        case (mem_ea_mode)
+        EA_MAR:   ea_calc = mar[15:0];
+        EA_BASE:  ea_calc = src_pair_b;
+        EA_D8:    ea_calc = src_pair_b + ea_disp8;
+        EA_D16:   ea_calc = src_pair_b + ea_imm16;
+        EA_IMM16: ea_calc = ea_imm16;
+        EA_IDX:   ea_calc = src_pair_b +
+                            ((b_pfx == 2'd0) ? 16'h0000 : ea_disp8);
+        EA_HOLD:  ea_calc = ea_hold;
+        default:  ea_calc = mar[15:0];
+        endcase
+    end
+    wire [23:0] mem_la24 = (mem_ea_mode == EA_MAR) ? mar :
+                           {8'h00, ea_calc};
     wire dx_fault;
     wire [4:0] dx_pi;
     wire [23:0] dx_pa;
     wire dx_cacheable;
     z280_mmu_xlate u_dx (
-        .la(mar[15:0]), .prog(force_prog), .wr(uop == OP_MEM_WR),
+        .la(ea_calc), .prog(force_prog), .wr(uop == OP_MEM_WR),
         .user(force_user ? 1'b1 : (tag_user && !force_sys)),
         .mmu_ctl(mmu_ctl), .pdr_flat(pdr_flat),
         .fault(dx_fault), .pi(dx_pi), .pa(dx_pa),
@@ -1096,7 +1123,7 @@ module z280_exec (
     );
     assign data_cacheable = dx_cacheable;
     wire data_xfault = mem_phys ? 1'b0 : dx_fault;
-    wire [23:0] data_xpa = mem_phys ? mar : dx_pa;
+    wire [23:0] data_xpa = mem_phys ? mem_la24 : dx_pa;
     wire [4:0] data_xpi = dx_pi;
 
     // --------------------------------------------------------------
@@ -1868,6 +1895,7 @@ module z280_exec (
             i_reg <= 8'h00;
             r_reg <= 8'h00;
             mar <= 24'd0;
+            ea_hold <= 16'h0000;
             msr <= 16'h0000;
             slr <= 16'h0000;
             itv <= 16'h0000;
@@ -1988,8 +2016,15 @@ module z280_exec (
                             x_wdata <= src_a;
                             bus_started <= 1'b1;
                             fault <= 1'b0;
-                            if (mem_autoinc)
-                                mar <= mar + 24'd1;
+                            if (mem_ea_mode != EA_MAR)
+                                ea_hold <= ea_calc;
+                            if (mem_ea_mode == EA_MAR) begin
+                                if (mem_autoinc)
+                                    mar <= mar + 24'd1;
+                            end else begin
+                                mar <= {8'h00, ea_calc} +
+                                       (mem_autoinc ? 24'd1 : 24'd0);
+                            end
                             if (uop == OP_MEM_WR && !mem_phys)
                                 pdr_mod[data_xpi] <= 1'b1;
                         end

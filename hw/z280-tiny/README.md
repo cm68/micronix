@@ -33,6 +33,7 @@ without designing random-logic FSMs.
 | `sim/tb_precise.v` | precise-trap writeback inhibit, tagged PC, and divide-reason preservation |
 | `sim/tb_alu16.v` | 16-bit pair register file, pair flags, EX AF/EXX, POP AF |
 | `sim/tb_edext.v` | LDA/ED extended addressing, word loads/stores, RLD/RRD, IN/OUT r,(C), TSTI, I/R |
+| `sim/tb_ea.v` | embedded effective-address SP+d16 wrap, indexed byte/word forms, word +1, RMW write-back |
 | `sim/tb_irq2.v` | interrupt modes 0/1/2, HALT/NMI wake, privilege checks, breakpoint/single-step SSP |
 | `sim/tb_superext.v` | DD/FD super-extended SR/X/BX/RA/DA byte and word operand fields |
 | `sim/tb_superext2.v` | prefixed stack/exchange, JP/CALL and relative forms |
@@ -134,7 +135,7 @@ bus cycle starts.
   `op[4:0]`, `a[5:0]`, `b[5:0]`, `opt[6:0]`, `cond[5:0]`,
   `target[11:0]`, `useq[1:0]` (none/call/uret/retire) and `hctl[3:0]`
   (main-result-to-MAR and main-result-to-PC horizontal bypasses).
-- `z280_ucode_lo/hi.hex` currently have **1872 valid microcode words**
+- `z280_ucode_lo/hi.hex` currently have **1765 valid microcode words**
   (padded to 4096); the 24-bit halves let Quartus infer the control store
   as M9K block ROMs rather than logic.  The decoder ROM has separate
   base, DD, FD, ED, DD+ED, FD+ED and CB tables for Z280's
@@ -160,8 +161,23 @@ bus cycle starts.
   block pointer updates and word multiply/divide steps each map to one
   or two pair ALU micro-ops instead of byte-pair chains.  `MAR` remains
   a 24-bit byte register.
+- Embedded effective-address generation: `MEM_RD`/`MEM_WR` carry a
+  4-bit address mode in `opt[6:3]` and the base source in `b`.  A
+  dedicated flagless 16-bit address adder combines the base pair from
+  register-file read port B with an operand-bundle addend: base only,
+  signed `d8`, full 16-bit `d16` (modulo 64K, used by `(SP+n)` and
+  extended forms), absolute `nn`, prefix-conditional `(HL)/(IX/IY+d8)`,
+  or the saved `ea_hold` value.  The active `SP` is selected through the
+  same user/system alias as other register reads.  The memory word
+  launches on the computed address and updates `MAR` (and `ea_hold`) at
+  the same time; word accesses use the existing `MAR+1` auto-increment
+  for the high byte and `ea_hold` to restore the base address for
+  read-modify-write write-back.  Common byte and word `(SP+n)`,
+  `(IX/IY+d8/d16)`, `(HL)` and absolute loads/stores need no setup
+  micro-words and no extra register-file read port; rare base-plus-index
+  pairs still use the main ALU plus the horizontal `MAR` bypass.
 - Microcode subroutines use a 4-entry hardware return stack
-  (`UCALL`/`URET`), keeping push/pop, effective-address and memory
+  (`UCALL`/`URET`), keeping push/pop and multi-instruction memory
   helpers shared across instructions.
 - External bus cycles are multi-cycle and stalled by `wait_n`.  The
   shared bus controller arbitrates execution data/I/O cycles over
@@ -363,16 +379,22 @@ implemented in `z280_dma` and `z280_cache`.
 ## Measured area (initial fit)
 
 Quartus Prime 22.1std.2 Lite, EP4CE10F17C8, no pin/time constraints
-(fit probe only, 2026-12-29):
+(fit probe only, 2026-12-30):
 
 | resource | used |
 |---|---:|
-| logic elements | 8,312 / 10,320 (81%) |
-| combinational functions | 7,718 / 10,320 (75%) |
-| dedicated registers | 2,466 / 10,320 (24%) |
+| logic elements | 8,627 / 10,320 (84%) |
+| combinational functions | 7,882 / 10,320 (76%) |
+| dedicated registers | 2,482 / 10,320 (24%) |
 | M9K blocks | 30 / 46 (65%) |
 | block memory bits | 221,952 / 423,936 (52%) |
 | user I/O pins | 76 / 180 (42%, unconstrained) |
+
+The unconstrained slow-corner `clk_core` Fmax estimate is 31.74 MHz at
+85 C and 33.69 MHz at 0 C (the previous horizontal core was 35.05 /
+37.45 MHz); the critical path is still control-store decode through the
+cache tag/LRU logic, not the address adder, and the intended 25 MHz board
+core clock remains closed with margin.  `clk_bus` is 246 MHz internally.
 
 For comparison, the current T80 + `mpz80_seq` pair in `v11_top` uses
 6,150 LEs, 3,236 registers and no M9Ks; the brute-force rest of the
@@ -381,23 +403,31 @@ conservative full-board baseline of 7,413 LEs / 8,935 register slots / 38
 M9Ks for a replacement CPU core.  The 7,413-LE figure is a conservative
 starting point from unoptimized board logic, not an EP4CE10 hard limit;
 the device hard limits are 10,320 LEs and 46 M9Ks.  The tiny core with
-DMA, cache, write buffer, burst prefetch and horizontal microcode is
-8,312 LEs, 2,466 registers and 30 M9Ks: it uses 770 fewer registers than
-the old pair, and leaves 8 of the 38 practical core M9Ks unused, so the
-combined board plus core is 38/46 M9Ks (board ROM/RAM uses 8).  The
-parallel-lookup cache, nonblocking write buffer, burst prefetch and
-horizontal microcode fields add about 823 LEs and 407 registers over the
-earlier scan-based cache while using two fewer M9Ks net.
+DMA, cache, write buffer, burst prefetch, horizontal microcode and the
+embedded effective-address path is 8,627 LEs, 2,482 registers and
+30 M9Ks: it uses 754 fewer registers than the old pair, and leaves 8 of
+the 38 practical core M9Ks unused, so the combined board plus core is
+38/46 M9Ks (board ROM/RAM uses 8).  The parallel-lookup cache,
+nonblocking write buffer, burst prefetch and horizontal microcode fields
+add about 1,138 LEs and 423 registers over the earlier scan-based cache
+while using two fewer M9Ks net; the embedded address adder, `ea_hold`
+register and mode decode account for about 315 LEs and 16 registers of
+that increase, with no additional M9Ks.
 The cache and DMA are the two largest additions over the initial core;
 the 4096-word 48-bit control store, expanded decoder, DMA register file
 and cache storage account for 30 of the 46 M9Ks (52% of block memory
 bits).
 A 100-iteration 16-bit arithmetic loop dropped from
 18,405 to 14,599 core clocks under the byte-serialized front-end fetch
-measured before the super-extended expansion; performance work is the
-next phase after architectural completion.  The fit is purely a resource
-probe; pin assignments and timing constraints belong to board
-integration.
+measured before the super-extended expansion.  In a cacheless mixed
+memory/register loop the embedded address path cut retire-to-retire cost
+from 296 to 268 core clocks per iteration (-9.5%), with individual hot
+instructions dropping from 20 to 14 cycles for `LD A,(HL)`/`LD (HL),A`,
+27 to 21 for `INC (HL)`, 30 to 22 for `LD A,(IX+d)`/`LD (IX+d),A`, and
+removing 3-4 micro-words from each common effective-address operation;
+word `(SP+n)` and `(IX+d)` forms reuse the same embedded address setup
+and `MAR+1` high-byte increment.  The fit is purely a resource probe;
+pin assignments and timing constraints belong to board integration.
 
 ## Design notes for area
 
@@ -443,10 +473,12 @@ integration.
   into the same-word branch condition, the main result can load `MAR` or
   `PC` in the same cycle (`hctl`), and `useq` folds call/return/retire
   sequencing onto an operation word.  Memory words also carry their fault
-  branch and `MAR+1` auto-increment at bus launch.  This cut the control
-  store from 2,790 to 1,872 words and removed the separate retire word from
-  most instructions, at the cost of 216 LEs and two M9Ks for the wider
-  control word.
+  branch, embedded effective-address calculation, `MAR`/`ea_hold` update
+  and `MAR+1` auto-increment at bus launch.  Horizontal folding cut the
+  control store from 2,790 to 1,872 words at the cost of 216 LEs and two
+  M9Ks for the wider control word; embedded addressing removed the
+  separate EA setup/helper words for common memory operations and brought
+  the image down to 1,765 words.
 - Burst fill uses a small background state machine (`P_IDLE`/`P_REQ`/
   `P_GAP`/`P_WR`), an 8-bit remaining-offset mask, and a shadow valid mask
   for the prefetch line.  The shadow mask prevents a late prefetch byte

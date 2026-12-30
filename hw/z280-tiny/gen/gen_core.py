@@ -213,6 +213,10 @@ def alu(dst, src, func, noflags=False):
 
 W16 = 0x40
 
+# Embedded effective-address modes for MEM_RD/MEM_WR (encoded in opt[6:3];
+# the base register/source index is passed in the microinstruction's b field).
+EA_MAR, EA_BASE, EA_D8, EA_D16, EA_IMM16, EA_IDX, EA_HOLD = range(7)
+
 def mov16(dst, src):
     P.emit("MOV", a=dst, b=src, opt=W16)
     P.last_res_pair = dst
@@ -259,15 +263,24 @@ def mar_set(lo, hi):
     P.emit("MAR_SET", a=lo, b=hi)
 
 def mem_rd(dst, phys=False, on_fault="TRAP_ACCESS_CUR", nocache=False,
-           inc=False):
-    # Fault branch and MAR+1 are carried by the memory micro-op itself; no
-    # separate condition or MAR-increment word is spent after the access.
-    opt = (1 if phys else 0) | (2 if nocache else 0) | (4 if inc else 0)
-    P.emit("MEM_RD", a=dst, opt=opt, cond="FAULT", tgt=on_fault)
+           inc=False, ea=EA_MAR, base=0):
+    # Fault branch, MAR update and optional embedded effective-address
+    # calculation are carried by the memory micro-op itself; no separate
+    # condition, address-setup or MAR-increment word is spent.
+    opt = ((1 if phys else 0) | (2 if nocache else 0) |
+           (4 if inc else 0) | ((ea & 15) << 3))
+    P.emit("MEM_RD", a=dst, b=base, opt=opt, cond="FAULT", tgt=on_fault)
 
-def mem_wr(src, phys=False, on_fault="TRAP_ACCESS_CUR", inc=False):
-    opt = (1 if phys else 0) | (4 if inc else 0)
-    P.emit("MEM_WR", a=src, opt=opt, cond="FAULT", tgt=on_fault)
+def mem_wr(src, phys=False, on_fault="TRAP_ACCESS_CUR", inc=False,
+           ea=EA_MAR, base=0):
+    opt = ((1 if phys else 0) | (4 if inc else 0) | ((ea & 15) << 3))
+    P.emit("MEM_WR", a=src, b=base, opt=opt, cond="FAULT", tgt=on_fault)
+
+def ea_pair_mar(base, index):
+    """Compute MAR = base + index using the main ALU and horizontal MAR load."""
+    mov16(P_T23, base)
+    alu16(P_T23, index, F_ADD, noflags=True)
+    mar_set16(P_T23)
 
 # preserve flags around helpers that use the ALU for control/carry
 def save_f_to(tmp=T7):
@@ -321,14 +334,12 @@ P.emit("RETIRE")
 
 P.label("SUB_PUSH16")
 alu16(SPL, V_TWO, F_SUB, noflags=True)
-mar_set16(SPL)
-mem_wr(T6, on_fault="FAULT_FATAL", inc=True)
+mem_wr(T6, on_fault="FAULT_FATAL", inc=True, ea=EA_BASE, base=SPL)
 mem_wr(T7, on_fault="FAULT_FATAL")
 P.uret()
 
 P.label("SUB_POP16")
-mar_set16(SPL)
-mem_rd(T6, on_fault="TRAP_ACCESS_CUR", inc=True)
+mem_rd(T6, on_fault="TRAP_ACCESS_CUR", inc=True, ea=EA_BASE, base=SPL)
 mem_rd(T7, on_fault="TRAP_ACCESS_CUR")
 alu16(SPL, V_TWO, F_ADD, noflags=True)
 P.uret()
@@ -531,31 +542,30 @@ P.label("LD_SP_NN")
 mov16(SPL, OP0); P.emit("RETIRE")
 
 P.label("LD_BC_A")
-mar_set16(P_BC); mem_wr(A); P.emit("RETIRE")
+mem_wr(A, ea=EA_BASE, base=P_BC); P.emit("RETIRE")
 P.label("LD_DE_A")
-mar_set16(P_DE); mem_wr(A); P.emit("RETIRE")
+mem_wr(A, ea=EA_BASE, base=P_DE); P.emit("RETIRE")
 P.label("LD_A_BC")
-mar_set16(P_BC); mem_rd(A); P.emit("RETIRE")
+mem_rd(A, ea=EA_BASE, base=P_BC); P.emit("RETIRE")
 P.label("LD_A_DE")
-mar_set16(P_DE); mem_rd(A); P.emit("RETIRE")
+mem_rd(A, ea=EA_BASE, base=P_DE); P.emit("RETIRE")
 
 P.label("LD_NN_HL")
-mar_set16(OP0)
-mov16(P_T01, P_HLIDX); mem_wr(T0, inc=True)
+mov16(P_T01, P_HLIDX)
+mem_wr(T0, inc=True, ea=EA_IMM16)
 mem_wr(T1)
 P.emit("RETIRE")
 
 P.label("LD_HL_NN_MEM")
-mar_set16(OP0)
-mem_rd(T0, inc=True)
+mem_rd(T0, inc=True, ea=EA_IMM16)
 mem_rd(T1)
 mov16(P_HLIDX, P_T01)
 P.emit("RETIRE")
 
 P.label("LD_NN_A")
-mar_set16(OP0); mem_wr(A); P.emit("RETIRE")
+mem_wr(A, ea=EA_IMM16); P.emit("RETIRE")
 P.label("LD_A_NN")
-mar_set16(OP0); mem_rd(A); P.emit("RETIRE")
+mem_rd(A, ea=EA_IMM16); P.emit("RETIRE")
 
 # 16-bit inc/dec pairs (no flags)
 def pair_incdec_label(name, pair, inc):
@@ -585,8 +595,7 @@ for r in range(8):
         P.emit("RETIRE")
 for inc in (True, False):
     P.label("INC_M" if inc else "DEC_M")
-    P.call("SUB_EA_IDX")
-    mem_rd(T0)
+    mem_rd(T0, ea=EA_IDX, base=P_HLIDX)
     alu(T0, V_ZERO, F_INC if inc else F_DEC)
     mem_wr(T0)
     P.emit("RETIRE")
@@ -599,15 +608,10 @@ for r in range(8):
     mov(R8[r], OP0)
     P.emit("RETIRE")
 P.label("LD_MEM_N")
-P.call("SUB_EA_IDX")
-mov(T0, OP0)
-mem_wr(T0)
+mem_wr(OP0, ea=EA_IDX, base=P_HLIDX)
 P.emit("RETIRE")
 P.label("LD_MEM_N_IDX")
-mar_set16(P_HLIDX)
-P.emit("MAR_ADD8", a=OP0)
-mov(T0, OP1)
-mem_wr(T0)
+mem_wr(OP1, ea=EA_D8, base=P_HLIDX)
 P.emit("RETIRE")
 
 # LD r,r' base register combinations
@@ -622,17 +626,15 @@ for op in range(0x40, 0x80):
     mov(R8[dst], R8[src])
     P.emit("RETIRE")
 
-# LD r,(HL) and LD (HL),r: shared base/indexed via SUB_EA_IDX
+# LD r,(HL) and LD (HL),r: shared base/indexed via embedded EA
 for r in range(8):
     if r == 6:
         continue
     P.label("LD_R%d_MEM" % r)
-    P.call("SUB_EA_IDX")
-    mem_rd(R8M[r])
+    mem_rd(R8M[r], ea=EA_IDX, base=P_HLIDX)
     P.emit("RETIRE")
     P.label("LD_MEM_R%d" % r)
-    P.call("SUB_EA_IDX")
-    mem_wr(R8M[r])
+    mem_wr(R8M[r], ea=EA_IDX, base=P_HLIDX)
     P.emit("RETIRE")
 
 # immediate ALU A,n: operation selected from IR[5:3] by ALU_IR
@@ -646,8 +648,7 @@ P.jif("IR_MEM", "ALU_MAIN_MEM")
 P.emit("ALU_IR", a=A, b=IRSRC)
 P.emit("RETIRE")
 P.label("ALU_MAIN_MEM")
-P.call("SUB_EA_IDX")
-mem_rd(T0)
+mem_rd(T0, ea=EA_IDX, base=P_HLIDX)
 P.emit("ALU_IR", a=A, b=T0)
 P.emit("RETIRE")
 
@@ -812,13 +813,11 @@ P.emit("RETIRE")
 P.label("CB_EXEC")
 P.jif("PFX_Z", "CB_PLAIN")
 # indexed DD/FD CB: effective address from IDX + OP0 (disp)
-mar_set16(P_HLIDX)
-P.emit("MAR_ADD8", a=OP0)
 P.jif("CB_TSET", "CB_IDX_TSET_RD")
-mem_rd(T0)
+mem_rd(T0, ea=EA_D8, base=P_HLIDX)
 P.jmp("CB_IDX_AFTER_RD")
 P.label("CB_IDX_TSET_RD")
-mem_rd(T0, nocache=True)
+mem_rd(T0, nocache=True, ea=EA_D8, base=P_HLIDX)
 P.label("CB_IDX_AFTER_RD")
 P.emit("ALU_CB", a=T0)
 P.jif("CB_BIT", "CB_IDX_RET")
@@ -832,12 +831,11 @@ P.emit("RETIRE")
 P.label("CB_PLAIN")
 P.jif("CB_REG", "CB_REG_PATH")
 # plain CB memory (HL)
-mar_set16(P_HLIDX)
 P.jif("CB_TSET", "CB_MEM_TSET_RD")
-mem_rd(T0)
+mem_rd(T0, ea=EA_BASE, base=P_HLIDX)
 P.jmp("CB_MEM_AFTER_RD")
 P.label("CB_MEM_TSET_RD")
-mem_rd(T0, nocache=True)
+mem_rd(T0, nocache=True, ea=EA_BASE, base=P_HLIDX)
 P.label("CB_MEM_AFTER_RD")
 P.emit("ALU_CB", a=T0)
 P.jif("CB_BIT", "CB_MEM_RET")
@@ -884,8 +882,7 @@ P.jmp("TRAP_SC")
 P.label("ED_RETIL")
 P.jif("USER", "TRAP_PRIV")
 # pop 4 bytes: MSR (T0/T1), PC (T2/T3)
-mar_set16(SPL)
-mem_rd(T0, inc=True)
+mem_rd(T0, inc=True, ea=EA_BASE, base=SPL)
 mem_rd(T1, inc=True)
 mem_rd(T2, inc=True)
 mem_rd(T3)
@@ -964,12 +961,10 @@ add16_full_entry("SBC16_HL", P_HLIDX, P_HLIDX, F_SBC)
 add16_full_entry("SBC16_SP", P_HLIDX, SPL, F_SBC)
 
 P.label("EX_SP_HL")
-mar_set16(SPL)
-mem_rd(T0, inc=True)
+mem_rd(T0, inc=True, ea=EA_BASE, base=SPL)
 mem_rd(T1)
 mov16(P_T23, P_HLIDX)
-mar_set16(SPL)
-mem_wr(T2, inc=True)
+mem_wr(T2, inc=True, ea=EA_HOLD)
 mem_wr(T3)
 mov16(P_HLIDX, P_T01)
 P.emit("RETIRE")
@@ -979,10 +974,8 @@ P.emit("RETIRE")
 # ----------------------------------------------------------------------
 P.label("BLK_LD")
 mov(T6, F)
-mar_set16(P_HL)
-mem_rd(T0)
-mar_set16(P_DE)
-mem_wr(T0)
+mem_rd(T0, ea=EA_BASE, base=P_HL)
+mem_wr(T0, ea=EA_BASE, base=P_DE)
 P.jif("BLK_DEC", "BLK_LD_DEC")
 inc16_pair(P_HL)
 inc16_pair(P_DE)
@@ -1014,8 +1007,7 @@ P.emit("RETIRE")
 
 P.label("BLK_CP")
 mov(T6, F)
-mar_set16(P_HL)
-mem_rd(T0)
+mem_rd(T0, ea=EA_BASE, base=P_HL)
 P.jif("BLK_DEC", "BLK_CP_DEC")
 inc16_pair(P_HL)
 P.jmp("BLK_CP_HLDONE")
@@ -1080,24 +1072,20 @@ mov(T6, F)
 P.jif("BLK_OUT", "BLK_IO_OUT")
 P.jif("BLK_WORD", "BLK_IO_INW")
 P.emit("IO_RD", a=T0, b=C, opt=2)
-mar_set16(P_HL)
-mem_wr(T0)
+mem_wr(T0, ea=EA_BASE, base=P_HL)
 P.jmp("BLK_IO_ADV")
 P.label("BLK_IO_INW")
 P.emit("IO_RD", a=T0, b=C, opt=3)
-mar_set16(P_HL)
-mem_wr(T0, inc=True)
+mem_wr(T0, inc=True, ea=EA_BASE, base=P_HL)
 mem_wr(T1)
 P.jmp("BLK_IO_ADV")
 P.label("BLK_IO_OUT")
 P.jif("BLK_WORD", "BLK_IO_OUTW")
-mar_set16(P_HL)
-mem_rd(T0)
+mem_rd(T0, ea=EA_BASE, base=P_HL)
 P.emit("IO_WR", a=T0, b=C, opt=2)
 P.jmp("BLK_IO_ADV")
 P.label("BLK_IO_OUTW")
-mar_set16(P_HL)
-mem_rd(T0, inc=True)
+mem_rd(T0, inc=True, ea=EA_BASE, base=P_HL)
 mem_rd(T1)
 P.emit("IO_WR", a=T0, b=C, opt=3)
 P.label("BLK_IO_ADV")
@@ -1132,12 +1120,10 @@ P.label("ED_LDUP_PATH")
 P.emit("FORCE_UPROG")
 P.label("ED_LDUD_GO")
 P.jif("BLK_DEC", "ED_LDUD_STORE")
-mar_set16(P_HL)
-mem_rd(A)
+mem_rd(A, ea=EA_BASE, base=P_HL)
 P.jmp("ED_LDUD_FIN")
 P.label("ED_LDUD_STORE")
-mar_set16(P_HL)
-mem_wr(A)
+mem_wr(A, ea=EA_BASE, base=P_HL)
 P.label("ED_LDUD_FIN")
 mov(T0, F)
 alu(T0, V_FE, F_AND, noflags=True)
@@ -1737,97 +1723,72 @@ P.jmp("TRAP_DIV")
 # Z280 feature backfill: ED extended address forms, RLD/RRD, IN/OUT r,(C),
 # I/R registers, TSTI, EX H,L
 # ----------------------------------------------------------------------
-P.label("SUB_ED_EA")
-P.jif("IR_BIT3", "ED_EA_B3")
-P.jif("IR_BIT4", "ED_EA_B4")
-P.jif("IR_BIT5N", "ED_EA_0")
-P.jmp("ED_EA_4")
-P.label("ED_EA_B4")
-P.jif("IR_BIT5N", "ED_EA_2")
-P.jmp("ED_EA_6")
-P.label("ED_EA_B3")
-P.jif("IR_BIT4", "ED_EA_B43")
-P.jif("IR_BIT5N", "ED_EA_1")
-P.jmp("ED_EA_5")
-P.label("ED_EA_B43")
-P.jif("IR_BIT5N", "ED_EA_3")
-P.jmp("ED_EA_7")
+# ED extended address modes:
+#   0 SP+d16, 1 HL+IX, 2 HL+IY, 3 IX+IY,
+#   4 PC+d16, 5 IX+d16, 6 IY+d16, 7 HL+d16
+ED_EXT_MODES = {
+    0: ("mem", EA_D16, SPL),
+    1: ("pair", P_HL, P_IX),
+    2: ("pair", P_HL, P_IY),
+    3: ("pair", P_IX, P_IY),
+    4: ("mem", EA_D16, PC_NEXT_L),
+    5: ("mem", EA_D16, P_IX),
+    6: ("mem", EA_D16, P_IY),
+    7: ("mem", EA_D16, P_HL),
+}
 
-P.label("ED_EA_0")                      # SP + d16
-mov16(P_T23, SPL)
-alu16(P_T23, OP0, F_ADD, noflags=True)
-P.uret()
-P.label("ED_EA_1")                      # HL + IX
-mov16(P_T23, P_HL)
-alu16(P_T23, P_IX, F_ADD, noflags=True)
-P.uret()
-P.label("ED_EA_2")                      # HL + IY
-mov16(P_T23, P_HL)
-alu16(P_T23, P_IY, F_ADD, noflags=True)
-P.uret()
-P.label("ED_EA_3")                      # IX + IY
-mov16(P_T23, P_IX)
-alu16(P_T23, P_IY, F_ADD, noflags=True)
-P.uret()
-P.label("ED_EA_4")                      # PC + d16
-mov16(P_T23, PC_NEXT_L)
-alu16(P_T23, OP0, F_ADD, noflags=True)
-P.uret()
-P.label("ED_EA_5")                      # IX + d16
-mov16(P_T23, P_IX)
-alu16(P_T23, OP0, F_ADD, noflags=True)
-P.uret()
-P.label("ED_EA_6")                      # IY + d16
-mov16(P_T23, P_IY)
-alu16(P_T23, OP0, F_ADD, noflags=True)
-P.uret()
-P.label("ED_EA_7")                      # HL + d16
-mov16(P_T23, P_HL)
-alu16(P_T23, OP0, F_ADD, noflags=True)
-P.uret()
+def emit_ea_mode_addr(desc):
+    """Emit address setup into MAR for pair modes; return (ea,base)."""
+    if desc[0] == "pair":
+        ea_pair_mar(desc[1], desc[2])
+        return EA_MAR, 0
+    return desc[1], desc[2]
 
-# lo=2: LDA HL/IX/IY,(src)
-P.label("ED_EXT_LDA")
-P.call("SUB_ED_EA")
-mov16(P_HLIDX, P_T23)
-P.emit("RETIRE")
+# lo=2: LDA HL/IX/IY,(src) -> load effective address
+for m, desc in ED_EXT_MODES.items():
+    P.label("ED_EXT_LDA_M%d" % m)
+    if desc[0] == "pair":
+        mov16(P_HLIDX, desc[1])
+        alu16(P_HLIDX, desc[2], F_ADD, noflags=True)
+    else:
+        mov16(P_HLIDX, desc[2])
+        alu16(P_HLIDX, OP0, F_ADD, noflags=True)
+    P.emit("RETIRE")
 
 # lo=3: LD (src),A
-P.label("ED_EXT_ST_A")
-P.call("SUB_ED_EA")
-mar_set16(P_T23)
-mem_wr(A)
-P.emit("RETIRE")
+for m, desc in ED_EXT_MODES.items():
+    P.label("ED_EXT_ST_A_M%d" % m)
+    ea, base = emit_ea_mode_addr(desc)
+    mem_wr(A, ea=ea, base=base)
+    P.emit("RETIRE")
 
 # lo=4: LD HL/IX/IY,(src)
-P.label("ED_EXT_LD_HL")
-P.call("SUB_ED_EA")
-mar_set16(P_T23)
-mem_rd(T0, inc=True)
-mem_rd(T1)
-mov16(P_HLIDX, P_T01)
-P.emit("RETIRE")
+for m, desc in ED_EXT_MODES.items():
+    P.label("ED_EXT_LD_HL_M%d" % m)
+    ea, base = emit_ea_mode_addr(desc)
+    mem_rd(T0, inc=True, ea=ea, base=base)
+    mem_rd(T1)
+    mov16(P_HLIDX, P_T01)
+    P.emit("RETIRE")
 
 # lo=5: LD (src),HL/IX/IY
-P.label("ED_EXT_ST_HL")
-P.call("SUB_ED_EA")
-mov16(P_T01, P_HLIDX)
-mar_set16(P_T23)
-mem_wr(T0, inc=True)
-mem_wr(T1)
-P.emit("RETIRE")
+for m, desc in ED_EXT_MODES.items():
+    P.label("ED_EXT_ST_HL_M%d" % m)
+    mov16(P_T01, P_HLIDX)
+    ea, base = emit_ea_mode_addr(desc)
+    mem_wr(T0, inc=True, ea=ea, base=base)
+    mem_wr(T1)
+    P.emit("RETIRE")
 
 # lo=6: LD rr,(HL) / LD (HL),rr
 P.label("ED_WORD_LD_RR")
-mar_set16(P_HL)
-mem_rd(T0, inc=True)
+mem_rd(T0, inc=True, ea=EA_BASE, base=P_HL)
 mem_rd(T1)
 mov16(V_DYNRR, P_T01)
 P.emit("RETIRE")
 P.label("ED_WORD_ST_RR")
 rd_dyn16(P_T01)
-mar_set16(P_HL)
-mem_wr(T0, inc=True)
+mem_wr(T0, inc=True, ea=EA_BASE, base=P_HL)
 mem_wr(T1)
 P.emit("RETIRE")
 
@@ -1839,23 +1800,20 @@ mov(A, V_EDREG)
 mov(V_EDREG, T0)
 P.emit("RETIRE")
 P.label("ED_EX_A_MEM")
-mar_set16(P_HL)
-mem_rd(T0)
+mem_rd(T0, ea=EA_BASE, base=P_HL)
 mem_wr(A)
 mov(A, T0)
 P.emit("RETIRE")
 
 # ED 43/53/63/73: LD (nn),rr
 P.label("ED_EXT_ST_NN_RR")
-mar_set16(OP0)
 rd_dyn16(P_T01)
-mem_wr(T0, inc=True)
+mem_wr(T0, inc=True, ea=EA_IMM16)
 mem_wr(T1)
 P.emit("RETIRE")
 # ED 4B/5B/6B/7B: LD rr,(nn)
 P.label("ED_EXT_LD_RR_NN")
-mar_set16(OP0)
-mem_rd(T0, inc=True)
+mem_rd(T0, inc=True, ea=EA_IMM16)
 mem_rd(T1)
 mov16(V_DYNRR, P_T01)
 P.emit("RETIRE")
@@ -1900,8 +1858,7 @@ emit_ld_a_ir(V_R, "R")
 
 # ED 67/6F: RRD / RLD
 P.label("ED_RLD")
-mar_set16(P_HL)
-mem_rd(T0)
+mem_rd(T0, ea=EA_BASE, base=P_HL)
 mov(T2, A)
 alu(T2, V_F0, F_AND, noflags=True)
 mov(T3, T0)
@@ -1923,8 +1880,7 @@ alu(A, V_ZERO, F_OR)
 P.emit("RETIRE")
 
 P.label("ED_RRD")
-mar_set16(P_HL)
-mem_rd(T0)
+mem_rd(T0, ea=EA_BASE, base=P_HL)
 mov(T2, A)
 alu(T2, V_F0, F_AND, noflags=True)
 mov(T3, T0)
@@ -2001,50 +1957,44 @@ def pb_reg(pf, fld):
         return IXL if pf == 1 else IYL
     return None
 
-def emit_op8_ea(pf, fld):
+def pb_ea_desc(pf, fld):
+    if fld in (4, 5):
+        return None
     if pf == 1:
-        if fld == 0:
-            mar_set16(SPL); mar_add16(OP0)
-        elif fld == 1:
-            mar_set16(P_HL); mar_add16(P_IX)
-        elif fld == 2:
-            mar_set16(P_HL); mar_add16(P_IY)
-        elif fld == 3:
-            mar_set16(P_IX); mar_add16(P_IY)
-        elif fld == 6:
-            mar_set16(P_IX); P.emit("MAR_ADD8", a=OP0)
-        else:  # fld == 7
-            mar_set16(OP0)
-    else:
-        if fld == 0:
-            mar_set16(PC_NEXT_L); mar_add16(OP0)
-        elif fld == 1:
-            mar_set16(P_IX); mar_add16(OP0)
-        elif fld == 2:
-            mar_set16(P_IY); mar_add16(OP0)
-        elif fld == 3:
-            mar_set16(P_HL); mar_add16(OP0)
-        elif fld == 6:
-            mar_set16(P_IY); P.emit("MAR_ADD8", a=OP0)
-        else:  # fld == 7
-            mar_set16(OP0)
+        return {
+            0: ("mem", EA_D16, SPL),
+            1: ("pair", P_HL, P_IX),
+            2: ("pair", P_HL, P_IY),
+            3: ("pair", P_IX, P_IY),
+            6: ("mem", EA_D8, P_IX),
+            7: ("mem", EA_IMM16, 0),
+        }[fld]
+    return {
+        0: ("mem", EA_D16, PC_NEXT_L),
+        1: ("mem", EA_D16, P_IX),
+        2: ("mem", EA_D16, P_IY),
+        3: ("mem", EA_D16, P_HL),
+        6: ("mem", EA_D8, P_IY),
+        7: ("mem", EA_IMM16, 0),
+    }[fld]
 
 for pf in (1, 2):
     for fld in range(8):
         reg = pb_reg(pf, fld)
+        desc = pb_ea_desc(pf, fld)
         P.label("SUB_PRD_%d_%d" % (pf, fld))
         if reg is not None:
             mov(T0, reg)
         else:
-            emit_op8_ea(pf, fld)
-            mem_rd(T0)
+            ea, base = emit_ea_mode_addr(desc)
+            mem_rd(T0, ea=ea, base=base)
         P.uret()
         P.label("SUB_PWR_%d_%d" % (pf, fld))
         if reg is not None:
             mov(reg, T0)
         else:
-            emit_op8_ea(pf, fld)
-            mem_wr(T0)
+            ea, base = emit_ea_mode_addr(desc)
+            mem_wr(T0, ea=ea, base=base)
         P.uret()
 
 # direct immediate operand helper (FD ED mul/div field 7)
@@ -2055,48 +2005,60 @@ P.uret()
 # prefixed byte INC/DEC, LD operand,n, LD A,operand, ALU A,operand
 for pf in (1, 2):
     for fld in range(8):
+        reg = pb_reg(pf, fld)
+        desc = pb_ea_desc(pf, fld)
         for inc in (True, False):
             P.label("PB_%s_%d_%d" % ("INC" if inc else "DEC", pf, fld))
-            P.call("SUB_PRD_%d_%d" % (pf, fld))
-            alu(T0, V_ZERO, F_INC if inc else F_DEC)
-            P.call("SUB_PWR_%d_%d" % (pf, fld))
+            if reg is not None:
+                alu(reg, V_ZERO, F_INC if inc else F_DEC)
+            else:
+                ea, base = emit_ea_mode_addr(desc)
+                mem_rd(T0, ea=ea, base=base)
+                alu(T0, V_ZERO, F_INC if inc else F_DEC)
+                mem_wr(T0)
             P.emit("RETIRE")
         P.label("PB_LDN_%d_%d" % (pf, fld))
         disp = op8_disp_extra(pf, fld)
-        mov(T0, [OP0, OP1, OP2][disp])
-        P.call("SUB_PWR_%d_%d" % (pf, fld))
+        imm_src = [OP0, OP1, OP2][disp]
+        if reg is not None:
+            mov(reg, imm_src)
+        else:
+            ea, base = emit_ea_mode_addr(desc)
+            mem_wr(imm_src, ea=ea, base=base)
         P.emit("RETIRE")
         P.label("PB_LDA_%d_%d" % (pf, fld))
-        P.call("SUB_PRD_%d_%d" % (pf, fld))
-        mov(A, T0)
+        if reg is not None:
+            mov(A, reg)
+        else:
+            ea, base = emit_ea_mode_addr(desc)
+            mem_rd(A, ea=ea, base=base)
         P.emit("RETIRE")
         P.label("PB_ALU_%d_%d" % (pf, fld))
-        P.call("SUB_PRD_%d_%d" % (pf, fld))
-        P.emit("ALU_IR", a=A, b=T0)
+        if reg is not None:
+            P.emit("ALU_IR", a=A, b=reg)
+        else:
+            ea, base = emit_ea_mode_addr(desc)
+            mem_rd(T0, ea=ea, base=base)
+            P.emit("ALU_IR", a=A, b=T0)
         P.emit("RETIRE")
 
 # prefixed word memory INCW/DECW forms
 def emit_pb_word_incdec(lab, pf, addr_mode, inc):
     P.label(lab)
     if addr_mode == "hl":
-        mov16(P_T23, P_HL)
+        ea, base = EA_BASE, P_HL
     elif addr_mode == "abs":
-        mov16(P_T23, OP0)
+        ea, base = EA_IMM16, 0
     elif addr_mode == "pc":
-        mov16(P_T23, PC_NEXT_L)
-        alu16(P_T23, OP0, F_ADD, noflags=True)
+        ea, base = EA_D16, PC_NEXT_L
     elif addr_mode == "ix":
-        mov16(P_T23, P_IX)
-        alu16(P_T23, OP0, F_ADD, noflags=True)
+        ea, base = EA_D16, P_IX
     else:
-        mov16(P_T23, P_IY)
-        alu16(P_T23, OP0, F_ADD, noflags=True)
-    mar_set16(P_T23)
-    mem_rd(T0, inc=True)
+        ea, base = EA_D16, P_IY
+    mem_rd(T0, inc=True, ea=ea, base=base)
     mem_rd(T1)
     alu16(P_T01, P_T01, F_INC if inc else F_DEC, noflags=True)
-    mar_set16(P_T23)
-    mem_wr(T0, inc=True)
+    mem_wr(T0, inc=True, ea=EA_HOLD)
     mem_wr(T1)
     P.emit("RETIRE")
 
@@ -2114,46 +2076,36 @@ emit_pb_word_incdec("PB_FD_ID1B", 2, "iy", False)
 # prefixed control stack/return/etc
 P.label("PB_POP_HL_MEM")
 P.call("SUB_POP16")
-mar_set16(P_HL)
-mem_wr(T6, inc=True)
+mem_wr(T6, inc=True, ea=EA_BASE, base=P_HL)
 mem_wr(T7)
 P.emit("RETIRE")
 
 P.label("PB_PUSH_HL_MEM")
-mar_set16(P_HL)
-mem_rd(T6, inc=True)
+mem_rd(T6, inc=True, ea=EA_BASE, base=P_HL)
 mem_rd(T7)
 P.call("SUB_PUSH16")
 P.emit("RETIRE")
 
 P.label("PB_DD_D1")
 P.call("SUB_POP16")
-mar_set16(OP0)
-mem_wr(T6, inc=True)
+mem_wr(T6, inc=True, ea=EA_IMM16)
 mem_wr(T7)
 P.emit("RETIRE")
 
 P.label("PB_DD_D5")
-mar_set16(OP0)
-mem_rd(T6, inc=True)
+mem_rd(T6, inc=True, ea=EA_IMM16)
 mem_rd(T7)
 P.call("SUB_PUSH16")
 P.emit("RETIRE")
 
 P.label("PB_DD_F1")
-mov16(P_T23, PC_NEXT_L)
-alu16(P_T23, OP0, F_ADD, noflags=True)
 P.call("SUB_POP16")
-mar_set16(P_T23)
-mem_wr(T6, inc=True)
+mem_wr(T6, inc=True, ea=EA_D16, base=PC_NEXT_L)
 mem_wr(T7)
 P.emit("RETIRE")
 
 P.label("PB_DD_F5")
-mov16(P_T23, PC_NEXT_L)
-alu16(P_T23, OP0, F_ADD, noflags=True)
-mar_set16(P_T23)
-mem_rd(T6, inc=True)
+mem_rd(T6, inc=True, ea=EA_D16, base=PC_NEXT_L)
 mem_rd(T7)
 P.call("SUB_PUSH16")
 P.emit("RETIRE")
@@ -2238,17 +2190,13 @@ P.emit("RETIRE")
 # ----------------------------------------------------------------------
 # prefixed ED word rr,(IX/Y+d8) / (IX/Y+d8),rr
 P.label("EDX_WORD_LD_RR")
-mar_set16(P_HLIDX)
-P.emit("MAR_ADD8", a=OP0)
-mem_rd(T0, inc=True)
+mem_rd(T0, inc=True, ea=EA_D8, base=P_HLIDX)
 mem_rd(T1)
 mov16(V_DYNRR, P_T01)
 P.emit("RETIRE")
 P.label("EDX_WORD_ST_RR")
 rd_dyn16(P_T01)
-mar_set16(P_HLIDX)
-P.emit("MAR_ADD8", a=OP0)
-mem_wr(T0, inc=True)
+mem_wr(T0, inc=True, ea=EA_D8, base=P_HLIDX)
 mem_wr(T1)
 P.emit("RETIRE")
 
@@ -2289,14 +2237,10 @@ P.label("EDX_LDUP_PATH")
 P.emit("FORCE_UPROG")
 P.label("EDX_LDUD_GO")
 P.jif("BLK_DEC", "EDX_LDUD_STORE")
-mar_set16(P_HLIDX)
-P.emit("MAR_ADD8", a=OP0)
-mem_rd(A)
+mem_rd(A, ea=EA_D8, base=P_HLIDX)
 P.jmp("EDX_LDUD_FIN")
 P.label("EDX_LDUD_STORE")
-mar_set16(P_HLIDX)
-P.emit("MAR_ADD8", a=OP0)
-mem_wr(A)
+mem_wr(A, ea=EA_D8, base=P_HLIDX)
 P.label("EDX_LDUD_FIN")
 mov(T0, F)
 alu(T0, V_FE, F_AND, noflags=True)
@@ -2321,32 +2265,27 @@ for pf in (1, 2):
         P.label("SUB_EDX_SRC_%d_%d" % (pf, mode))
         if pf == 1:
             if mode == 0:
-                mar_set16(P_HL)
+                mem_rd(T0, inc=True, ea=EA_BASE, base=P_HL)
+                mem_rd(T1)
             elif mode == 1:
-                mar_set16(OP0)
+                mem_rd(T0, inc=True, ea=EA_IMM16)
+                mem_rd(T1)
             elif mode == 2:
                 mov16(P_T01, P_IX)
             else:
-                mov16(P_T23, PC_NEXT_L)
-                alu16(P_T23, OP0, F_ADD, noflags=True)
-                mar_set16(P_T23)
+                mem_rd(T0, inc=True, ea=EA_D16, base=PC_NEXT_L)
+                mem_rd(T1)
         else:
             if mode == 0:
-                mov16(P_T23, P_IX)
-                alu16(P_T23, OP0, F_ADD, noflags=True)
-                mar_set16(P_T23)
+                mem_rd(T0, inc=True, ea=EA_D16, base=P_IX)
+                mem_rd(T1)
             elif mode == 1:
-                mov16(P_T23, P_IY)
-                alu16(P_T23, OP0, F_ADD, noflags=True)
-                mar_set16(P_T23)
+                mem_rd(T0, inc=True, ea=EA_D16, base=P_IY)
+                mem_rd(T1)
             elif mode == 2:
                 mov16(P_T01, P_IY)
             else:
                 mov16(P_T01, OP0)
-        if not ((pf == 1 and mode == 2) or (pf == 2 and mode == 2) or
-                (pf == 2 and mode == 3)):
-            mem_rd(T0, inc=True)
-            mem_rd(T1)
         P.uret()
 
 # prefixed ED word multiply/divide/addw/subw/cpw wrappers
@@ -2561,7 +2500,8 @@ for op in range(0x00, 0x40):
     if lo in (2, 3, 4, 5):
         labs = {2: "ED_EXT_LDA", 3: "ED_EXT_ST_A",
                 4: "ED_EXT_LD_HL", 5: "ED_EXT_ST_HL"}
-        E(op, labs[lo], 0 if idx in (1, 2, 3) else 2)
+        E(op, "%s_M%d" % (labs[lo], idx),
+          0 if idx in (1, 2, 3) else 2)
     elif lo == 6:
         E(op, "ED_WORD_ST_RR" if (op & 0x08) else "ED_WORD_LD_RR", 0)
     elif lo == 7:
@@ -2732,7 +2672,8 @@ def build_pf_ed_table(pf):
         if lo in (2, 3, 4, 5):
             lab = {2: "ED_EXT_LDA", 3: "ED_EXT_ST_A",
                    4: "ED_EXT_LD_HL", 5: "ED_EXT_ST_HL"}[lo]
-            S(op, lab, 0 if fld in (1, 2, 3) else 2)
+            S(op, "%s_M%d" % (lab, fld),
+              0 if fld in (1, 2, 3) else 2)
         elif lo == 6:
             S(op, "EDX_WORD_ST_RR" if (op & 8) else "EDX_WORD_LD_RR", 1)
         elif lo == 7:
