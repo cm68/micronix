@@ -133,7 +133,7 @@ bus cycle starts.
 - Control store: 42-bit microinstructions in M9K block ROM:
   `op[4:0]`, `a[5:0]`, `b[5:0]`, `opt[6:0]`, `cond[5:0]`,
   `target[11:0]`.
-- `z280_ucode_lo/hi.hex` currently have **2788 valid microcode words**
+- `z280_ucode_lo/hi.hex` currently have **2790 valid microcode words**
   (padded to 4096); the 21-bit halves let Quartus infer the control store
   as M9K block ROMs rather than logic.  The decoder ROM has separate
   base, DD, FD, ED, DD+ED, FD+ED and CB tables for Z280's
@@ -334,7 +334,11 @@ arbitration remains separate.
   divide exception traps
 - block memory `LDI/LDD/LDIR/LDDR/CPI/CPD/CPIR/CPDR`
 - block I/O byte/word `INI/IND/INIR/INDR/OUTI/OUTD/OTIR/OTDR` and the
-  Z280 `...W` word variants (including `OTIRW` for MMU descriptors)
+  Z280 `...W` word variants (including `OTIRW` for MMU descriptors).
+  Repeating forms execute one iteration per instruction and leave PC
+  pointing at the instruction while the repeat condition remains, matching
+  Z80 behavior; interrupts are accepted at the instruction boundary
+  between iterations
 - `IN A,(n)`, `OUT (n),A`, `ED INW HL,(C)`/`OUTW (C),HL`,
   `ED LDCTL HL,(C)`/`(C),HL`, `LDCTL USP,HL`/HL,USP,
   `LDUD`/`LDUP`, `SC`/`RETIL`, `RETN`/`RETI` pop, `NEG A`, `IM 0-3`,

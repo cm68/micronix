@@ -13,7 +13,7 @@ module tb;
 
     reg [7:0] mem [0:32767];
     reg [7:0] ack_data;
-    integer i, at, fail, cycles, endpc, steppc;
+    integer i, at, fail, cycles, endpc, steppc, ldir_pc;
 
     z280_tiny dut (
         .reset_n(reset_n), .clk_bus(clk), .clk_core(clk), .wait_n(wait_n),
@@ -189,6 +189,61 @@ module tb;
         check("single-step saves next PC", peek16(16'h6ffe) == steppc[15:0]);
         check("single-step saves MSR with SSP clear",
               peek16(16'h6ffc) == 16'h0100);
+
+        // ------------------------------------------------------
+        // 4. Repeated block instruction runs one iteration at a time
+        //    and can be interrupted between iterations
+        // ------------------------------------------------------
+        clear_mem();
+        set_vector(16'h0008, 16'h0000, 16'h0500);
+        mem[16'h2000] = 8'h11; mem[16'h2001] = 8'h22;
+        mem[16'h2002] = 8'h33; mem[16'h2003] = 8'h44;
+        at = 16'h0100;
+        p8(8'h31); p16(16'h7000);
+        setup_iop_itv(16'h0000);
+        p8(8'hed); p8(8'h4e);              // IM 3
+        p8(8'hed); p8(8'h7f); p8(8'h01);   // EI mask 01
+        p8(8'h21); p16(16'h2000);          // LD HL,2000
+        p8(8'h11); p16(16'h2100);          // LD DE,2100
+        p8(8'h01); p16(16'h0004);          // LD BC,0004
+        ldir_pc = at;
+        p8(8'hed); p8(8'hb0);              // LDIR
+        p8(8'h76);                         // HALT
+        // Handler at 0500: count interrupts, discard reason, RETIL.
+        mem[16'h0500] = 8'h3a; mem[16'h0501] = 8'h00; mem[16'h0502] = 8'h30;
+        mem[16'h0503] = 8'h3c;             // INC A
+        mem[16'h0504] = 8'h32; mem[16'h0505] = 8'h00; mem[16'h0506] = 8'h30;
+        mem[16'h0507] = 8'hf1;             // POP AF (discard reason)
+        mem[16'h0508] = 8'hed; mem[16'h0509] = 8'h4d; // RETIL
+        do_reset();
+        cycles = 0;
+        while (!(dut.u_exec.rf[0] == 8'h03 &&
+                 dut.u_front.pc == ldir_pc[15:0] &&
+                 dut.u_front.state == 4'd9) && cycles < 12000) begin
+            @(negedge clk);
+            cycles = cycles + 1;
+        end
+        check("LDIR stops at instruction boundary after one iteration",
+              cycles < 12000);
+        int_n = 0; ack_data = 8'h55;
+        cycles = 0;
+        while (mem[16'h3000] == 8'h00 && cycles < 4000) begin
+            @(posedge clk);
+            cycles = cycles + 1;
+        end
+        int_n = 1;
+        cycles = 0;
+        while (halt_n && cycles < 20000) begin
+            @(posedge clk);
+            cycles = cycles + 1;
+        end
+        check("LDIR is interruptible between iterations",
+              !halt_n && mem[16'h3000] == 8'h01);
+        check("LDIR resumes to complete after interrupt",
+              mem[16'h2100] == 8'h11 && mem[16'h2101] == 8'h22 &&
+              mem[16'h2102] == 8'h33 && mem[16'h2103] == 8'h44 &&
+              {dut.u_exec.rf[5], dut.u_exec.rf[4]} == 16'h2004 &&
+              {dut.u_exec.rf[1], dut.u_exec.rf[0]} == 16'h0000);
 
         $display("fail=%0d", fail);
         $finish;
