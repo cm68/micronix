@@ -62,6 +62,21 @@ module z280_tiny (
     wire dma_init_done;
     wire reset_cpu_n = reset_core_n && dma_init_done;
 
+    // Z280 reset strap: when WAIT is asserted during reset release,
+    // AD0-AD7 are captured into the Bus Timing and Initialization (BTI)
+    // register (CS/BS from the strap; LM/MP are later software-writable).
+    reg [7:0] bti_strap;
+    reg       bti_strap_valid;
+    always @(posedge clk_core or negedge reset_n) begin
+        if (!reset_n) begin
+            bti_strap <= 8'h80;
+            bti_strap_valid <= 1'b0;
+        end else if (!bti_strap_valid && !reset_cpu_n && !wait_n) begin
+            bti_strap <= di;
+            bti_strap_valid <= 1'b1;
+        end
+    end
+
     // --------------------------------------------------------------
     // front-end / execution signals (core clock domain)
     // --------------------------------------------------------------
@@ -119,6 +134,7 @@ module z280_tiny (
     reg  [7:0]  dm_rdata_bus;
     wire        local_dm_sel, local_cb_sel;
     wire        local_dm_done, local_cb_done;
+    wire [1:0]  bti_lm, btc_hm;
 
     // --------------------------------------------------------------
     // execution bus request
@@ -166,6 +182,7 @@ module z280_tiny (
         .retire_pc(retire_pc), .halted(halted), .wake(wake),
         .irq_en(irq_en), .msr_ss(msr_ss), .msr_ssp(msr_ssp),
         .msr_user(msr_user), .mmu_epoch(mmu_epoch), .front_flush(front_flush),
+        .bti_init(bti_strap), .bti_lm(bti_lm), .btc_hm(btc_hm),
         .x_req(x_req), .x_we(x_we), .x_io(x_io), .x_inta(x_inta),
         .x_word(x_word), .x_pa(x_pa), .x_wdata(x_wdata), .x_tag(x_tag),
         .x_done(x_done), .x_rdata(x_rdata),
@@ -227,13 +244,33 @@ module z280_tiny (
     wire local_req_is_dm = dm_req && !dm_io && !dm_flyby;
     wire local_req_is_cb = !dm_req && !dm_lock && cb_req && !cb_io;
     assign local_addr = local_req_is_dm ? dm_pa : cb_pa;
-    assign local_req = local_sel && (local_req_is_dm || local_req_is_cb);
     assign local_we = local_req_is_dm ? dm_we : cb_we;
     assign local_wdata = local_req_is_dm ? dm_wdata : cb_wdata;
     assign local_dm_sel = local_req_is_dm && local_sel;
     assign local_cb_sel = local_req_is_cb && local_sel;
-    assign local_dm_done = local_dm_sel && local_ready;
-    assign local_cb_done = local_cb_sel && local_ready;
+    wire local_can = local_dm_sel || local_cb_sel;
+
+    // BTI.LM / BTC.HM automatic wait states for the local fast path:
+    // LM covers A23=0, HM covers A23=1.  Wait states delay the board
+    // request assertion; local_ready can add further board wait states.
+    wire [1:0] local_wait_sel = local_addr[23] ? btc_hm : bti_lm;
+    reg  [1:0] local_elapsed;
+    wire       local_wait_ok = (local_elapsed >= local_wait_sel);
+    assign local_req = local_can && local_wait_ok;
+    assign local_dm_done = local_can && local_dm_sel && local_wait_ok &&
+                           local_ready;
+    assign local_cb_done = local_can && local_cb_sel && local_wait_ok &&
+                           local_ready;
+
+    always @(posedge clk_core) begin
+        if (!reset_core_n)
+            local_elapsed <= 2'd0;
+        else if (!local_can || (local_dm_done || local_cb_done))
+            local_elapsed <= 2'd0;
+        else if (local_elapsed < local_wait_sel)
+            local_elapsed <= local_elapsed + 2'd1;
+    end
+
     assign dm_done = dm_done_bus || local_dm_done;
     assign dm_rdata = local_dm_done ? local_rdata : dm_rdata_bus;
     assign cb_done = cb_done_bus || local_cb_done;
@@ -984,6 +1021,9 @@ module z280_exec (
     input  wire [15:0] b_pc, b_nextpc,
     input  wire        b_user,
     input  wire [2:0]  b_seq, b_epoch,
+    input  wire [7:0]  bti_init,
+    output wire [1:0]  bti_lm,
+    output wire [1:0]  btc_hm,
     input  wire [15:0] f_vaddr,
     input  wire        f_user,
     output wire [23:0] fetch_pa,
@@ -1101,6 +1141,8 @@ module z280_exec (
     reg [15:0] ea_hold;               // saved effective address for RMW
     reg [15:0] msr, itv, slr, isr;
     reg [7:0]  iop, tcr, ccr, lar, btc, bti;
+    assign bti_lm = bti[3:2];
+    assign btc_hm = btc[3:2];
     reg [1:0]  im;
     reg [15:0] mmu_ctl;
     reg [7:0]  pdr_ptr;
@@ -2026,7 +2068,7 @@ module z280_exec (
             ccr <= 8'h20;
             lar <= 8'h00;
             btc <= 8'h30;
-            bti <= 8'h80;
+            bti <= bti_init;
             im <= 2'd0;
             mmu_ctl <= 16'h0000;
             pdr_ptr <= 8'h00;
@@ -2262,7 +2304,8 @@ module z280_exec (
                                 newmsr = val16 & 16'h537f;
                                 msr <= newmsr;
                             end
-                            8'h02: btc <= val16[7:0];
+                            8'h02: btc <= (val16[7:0] & 8'hcf) |
+                                                  (btc & 8'h30);
                             8'h04: slr <= val16 & 16'hfff0;
                             8'h06: itv <= val16 & 16'hfff0;
                             8'h08: iop <= val16[7:0];
@@ -2270,7 +2313,10 @@ module z280_exec (
                             8'h12: ccr <= val16[7:0];
                             8'h14: lar <= val16[7:0];
                             8'h16: isr <= {val16[15:12], 12'h000};
-                            8'hff: bti <= val16[7:0];
+                            // LM/MP software writable; CS/BS preserved,
+                            // reserved bit 4 written 0, bit 7 preserved.
+                            8'hff: bti <= (val16[7:0] & 8'h2c) |
+                                                  (bti & 8'hc3);
                             default: ;
                             endcase
                         end else begin

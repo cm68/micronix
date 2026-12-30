@@ -17,6 +17,9 @@ module tb;
     wire [7:0]  local_wdata;
     reg  [7:0]  local_rdata;
     wire        local_hit = (local_addr[23:15] == 9'd0); // 32K test window
+    reg         strap_drive;
+    reg  [7:0]  strap_val;
+    integer     wait_cycles;
 
     reg [7:0] lmem [0:32767];
     reg [7:0] emem [0:32767];
@@ -40,7 +43,9 @@ module tb;
 
     always @* begin
         di = 8'hff;
-        if (!mreq_n && !rd_n && !local_hit)
+        if (strap_drive)
+            di = strap_val;
+        else if (!mreq_n && !rd_n && !local_hit)
             di = emem[pa[14:0]];
         local_rdata = lmem[local_addr[14:0]];
     end
@@ -52,6 +57,8 @@ module tb;
             local_ops <= local_ops + 1;
             if (local_we) local_writes <= local_writes + 1;
         end
+        if (dut.local_can && !local_req)
+            wait_cycles <= wait_cycles + 1;
         if (!mreq_n && !wr_n) begin
             if (pa[23:15] == 9'd0) bad_ext <= bad_ext + 1;
             else begin
@@ -94,9 +101,18 @@ module tb;
     endtask
     task do_reset;
         begin
-            reset_n = 0;
+            reset_n = 0; wait_n = 1; strap_drive = 0;
             repeat (4) @(posedge clk);
             reset_n = 1;
+        end
+    endtask
+    task do_reset_strap(input [7:0] v);
+        begin
+            reset_n = 0; wait_n = 0; strap_drive = 1; strap_val = v;
+            repeat (4) @(posedge clk);
+            reset_n = 1;
+            repeat (2) @(posedge clk);
+            wait_n = 1; strap_drive = 0;
         end
     endtask
     task run_halt;
@@ -113,7 +129,8 @@ module tb;
     initial begin
         fail = 0;
         ext_reads = 0; ext_writes = 0; bad_ext = 0;
-        local_ops = 0; local_writes = 0;
+        local_ops = 0; local_writes = 0; wait_cycles = 0;
+        strap_drive = 0; strap_val = 8'h00;
 
         // ----------------------------------------------------------
         // 1. Default CCR (data cache off): local fetch/data/stack plus
@@ -172,7 +189,8 @@ module tb;
         p8(8'h32); p16(16'h3044);
         p8(8'h76);
         ext_reads = 0; ext_writes = 0; bad_ext = 0;
-        local_ops = 0; local_writes = 0;
+        local_ops = 0; local_writes = 0; wait_cycles = 0;
+        strap_drive = 0; strap_val = 8'h00;
         do_reset();
         run_halt();
         check("cached local write through", lmem[16'h2000] == 8'h5a &&
@@ -183,6 +201,34 @@ module tb;
               local_ops > 0 && ext_reads == 0 && ext_writes == 0 &&
               bad_ext == 0);
 
+
+        // ----------------------------------------------------------
+        // 3. BTI reset strap slow (0x8E: LM=3, CS=CPU/4), then
+        //    software writes BTI to clear LM/MP for fast local access.
+        // ----------------------------------------------------------
+        clear_mems();
+        at = 16'h0100;
+        p8(8'h0e); p8(8'hff);                     // LD C,FF (BTI)
+        p8(8'hed); p8(8'h66);                     // LDCTL HL,(C): read BTI
+        p8(8'h7d);                                // LD A,L
+        p8(8'h32); p16(16'h3000);                 // store initial strap
+        p8(8'h21); p16(16'h0000);
+        p8(8'hed); p8(8'h6e);                     // LDCTL (C),HL: clear LM/MP
+        p8(8'h0e); p8(8'hff);
+        p8(8'hed); p8(8'h66);                     // read BTI back
+        p8(8'h7d);                                // LD A,L
+        p8(8'h32); p16(16'h3001);
+        p8(8'h76);
+        ext_reads = 0; ext_writes = 0; bad_ext = 0;
+        local_ops = 0; local_writes = 0; wait_cycles = 0;
+        do_reset_strap(8'h8e);
+        run_halt();
+        check("BTI strap loaded from reset bus", lmem[16'h3000] == 8'h8e);
+        check("BTI software write clears LM/MP and preserves CS",
+              lmem[16'h3001] == 8'h82);
+        check("BTI.LM=3 inserted local wait states", wait_cycles > 0);
+        check("strapped local accesses still bypass bus",
+              ext_reads == 0 && ext_writes == 0 && bad_ext == 0);
         $display("fail=%0d cycles=%0d", fail, cycles);
         $finish;
     end

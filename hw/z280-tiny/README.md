@@ -27,7 +27,7 @@ without designing random-logic FSMs.
 | `sim/tb_basic.v` | base load/store/ALU/CALL/RET/PUSH/POP smoke test |
 | `sim/tb_isa.v` | indexed IX/IY, CB bit/rotate, DJNZ, conditional CALL test |
 | `sim/tb_z280.v` | control registers, user/system stacks, privileged trap, SC, RETIL, flat/split MMU, access violation/PFI |
-| `sim/tb_local.v` | fast local memory port: local fetch/data/stack/cache/write-buffer traffic with no S-100 bus cycles, non-local fallback |
+| `sim/tb_local.v` | fast local memory port: local fetch/data/stack/cache/write-buffer traffic with no S-100 bus cycles, non-local fallback, BTI strap/LM wait states and software speed change |
 | `sim/tb_int.v` | mode-3 interrupts, vectored line A, single-step trap |
 | `sim/tb_more.v` | 16-bit arithmetic, EX (SP), block memory/I/O, LDUD/LDUP, byte/word multiply/divide and divide trap |
 | `sim/tb_async.v` | asynchronous core/bus clock CDC test |
@@ -108,6 +108,17 @@ until `local_ready`; for writes the board should perform the write when
 DMA flyby cycles always use the normal bus path.  The local port can
 therefore serve local ROM/selector or on-board SRAM at core speed while
 everything else remains an S-100 cycle.
+
+Local access timing is controlled by the Z280-visible Bus Timing
+registers: **BTI.LM** (`BTI[3:2]`, 0-3 automatic wait states for
+A23=0 local accesses) and **BTC.HM** (`BTC[3:2]`, 0-3 for A23=1).  The
+wait states delay assertion of `local_req`; `local_ready` can add board
+wait states after that.  At reset, if WAIT is asserted (`wait_n` low)
+during reset release, `di`/AD0-AD7 is captured as the BTI strap (for
+example `0x8E` = CS/CPU÷4, LM=3 waits); otherwise BTI resets to `0x80`
+(LM=0).  Software `LDCTL` writes to BTI update LM and MP while
+preserving CS/BS and reserved bits, so a board can strap slow for bring
+up and later clear LM for zero-wait local memory.
 
 ### Decoupled front end (`z280_front`)
 
@@ -425,19 +436,19 @@ Quartus Prime 22.1std.2 Lite, EP4CE10F17C8, no pin/time constraints
 
 | resource | used |
 |---|---:|
-| logic elements | 8,814 / 10,320 (85%) |
-| combinational functions | 8,086 / 10,320 (78%) |
-| dedicated registers | 2,490 / 10,320 (24%) |
+| logic elements | 8,844 / 10,320 (86%) |
+| combinational functions | 8,106 / 10,320 (79%) |
+| dedicated registers | 2,499 / 10,320 (24%) |
 | M9K blocks | 30 / 46 (65%) |
 | block memory bits | 221,952 / 423,936 (52%) |
 | user I/O pins | 120 / 180 (67%, unconstrained) |
 
-The unconstrained slow-corner `clk_core` Fmax estimate is 32.87 MHz at
-85 C and 34.91 MHz at 0 C (the previous horizontal core was 35.05 /
+The unconstrained slow-corner `clk_core` Fmax estimate is 33.02 MHz at
+85 C and 34.89 MHz at 0 C (the previous horizontal core was 35.05 /
 37.45 MHz); the critical path is still control-store decode through the
 cache/LRU logic, not the address adder or operand-readiness stalls, and
 the intended 25 MHz board core clock remains closed with margin.
-`clk_bus` is about 316 MHz internally.  The pin count includes the 44
+`clk_bus` is about 290 MHz internally.  The pin count includes the 44
 fast-local-memory port pins exposed by the probe top; they are internal
 board connections when the core is integrated with local SRAM/ROM.
 
@@ -450,16 +461,16 @@ starting point from unoptimized board logic, not an EP4CE10 hard limit;
 the device hard limits are 10,320 LEs and 46 M9Ks.  The tiny core with
 DMA, cache, write buffer, burst prefetch, horizontal microcode, the
 embedded effective-address path, operand-read pipelining, split word
-INTA and the fast local-memory path is 8,814 LEs, 2,490 registers and
-30 M9Ks: it uses 746 fewer registers than the old pair, and leaves 8 of
+INTA and the fast local-memory path is 8,844 LEs, 2,499 registers and
+30 M9Ks: it uses 737 fewer registers than the old pair, and leaves 8 of
 the 38 practical core M9Ks unused, so the combined board plus core is
 38/46 M9Ks (board ROM/RAM uses 8).  The parallel-lookup cache,
 nonblocking write buffer, burst prefetch and horizontal microcode fields
-add about 1,325 LEs and 431 registers over the earlier scan-based cache
+add about 1,355 LEs and 440 registers over the earlier scan-based cache
 while using two fewer M9Ks net; the embedded address adder, `ea_hold`
-register, operand-readiness pipeline, split-INTA state and fast-local
-arbiter account for about 502 LEs and 24 registers of that increase,
-with no additional M9Ks.
+register, operand-readiness pipeline, split-INTA state, fast-local
+arbiter and BTI/BTC wait-state control account for about 532 LEs and 33
+registers of that increase, with no additional M9Ks.
 The cache and DMA are the two largest additions over the initial core;
 the 4096-word 48-bit control store, expanded decoder, DMA register file
 and cache storage account for 30 of the 46 M9Ks (52% of block memory
