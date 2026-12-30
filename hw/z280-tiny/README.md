@@ -18,6 +18,7 @@ without designing random-logic FSMs.
 | `rtl/z280_tiny.v` | front end (`z280_front`), bus interface, microsequencer/datapath (`z280_exec`), and combinational MMU translator (`z280_mmu_xlate`) |
 | `rtl/z280_alu.v` | shared 8/16-bit ALU with Z80 S/Z/H/PV/N/C flag generation |
 | `rtl/z280_dma.v` | four-channel on-chip DMA controller and register file |
+| `rtl/z280_cache.v` | 256-byte fully-associative on-chip cache and fixed-address memory |
 | `gen/gen_core.py` | microcode assembler + decoder-table generator |
 | `rtl/z280_ucode.hex` | generated 4096 x 42-bit control-store image (inspection) |
 | `rtl/z280_ucode_lo.hex`, `rtl/z280_ucode_hi.hex` | two 21-bit block-ROM halves used by the fitter |
@@ -37,6 +38,7 @@ without designing random-logic FSMs.
 | `sim/tb_superext2.v` | prefixed stack/exchange, JP/CALL and relative forms |
 | `sim/tb_superext3.v` | prefixed ED word, EX, LDUD/LDUP, IN/OUT, MUL/DIV/ADDW/CPW forms |
 | `sim/tb_dma.v` | DMA registers, flowthrough/flyby transfers, RDY/burst/continuous, priority, linking, EOP and interrupts |
+| `sim/tb_cache.v` | cache hit/miss, write-through, PCACHE, instruction/data enables, fixed mode, LRU, TSET and MMU cacheable inhibit |
 
 Build and run the simulations from this directory:
 
@@ -131,7 +133,7 @@ bus cycle starts.
 - Control store: 42-bit microinstructions in M9K block ROM:
   `op[4:0]`, `a[5:0]`, `b[5:0]`, `opt[6:0]`, `cond[5:0]`,
   `target[11:0]`.
-- `z280_ucode_lo/hi.hex` currently have **2778 valid microcode words**
+- `z280_ucode_lo/hi.hex` currently have **2788 valid microcode words**
   (padded to 4096); the 21-bit halves let Quartus infer the control store
   as M9K block ROMs rather than logic.  The decoder ROM has separate
   base, DD, FD, ED, DD+ED, FD+ED and CB tables for Z280's
@@ -163,6 +165,49 @@ bus cycle starts.
 - External bus cycles are multi-cycle and stalled by `wait_n`.  The
   shared bus controller arbitrates execution data/I/O cycles over
   front-end fetch cycles, and DMA master cycles over both.
+
+### On-chip cache (`z280_cache`)
+
+The 256-byte on-chip memory is implemented as a Z280-compatible cache
+and fixed-address memory.  Organization is 16 fully-associative lines of
+16 bytes each, with 20-bit physical tags (address bits `A23:A4`).
+
+- **Fast parallel lookup:** all 16 20-bit tags are held in flip-flops
+  and compared in the lookup cycle, so a read hit completes in two core
+  clocks (tag lookup plus data read) with no external bus cycle.  Moving
+  the tags from ten M9K tag blocks to flip-flops costs about 320
+  registers but removes ten tag M9Ks (adding one valid-mask M9K gives a
+  net saving of nine), leaving the core at 28 of the device's 46 M9Ks.
+- **Storage:** one 256 x 8 M9K holds data bytes and one 16 x 16 M9K holds
+  the per-line byte-valid masks.  A 16-bit `line_en` register marks
+  allocated tag lines; `PCACHE` and reset invalidate lines without
+  clearing the RAMs.  Allocating a read miss writes a one-hot valid mask
+  in one cycle (no 16-cycle line-clear loop), so misses are short too.
+- **Replacement:** exact LRU order is kept in a 16-entry, 4-bit order
+  array in flip-flops; the least-recently-used line is allocated on a
+  cacheable read miss.  Reads update LRU when enabled; write hits update
+  LRU only when the data cache is enabled.
+- **Policy:** read hits return data without an external bus cycle.  Read
+  misses fetch one byte from external memory; allocation obeys the
+  cacheable/instruction/data controls.  Writes are write-through: every
+  data write generates an external bus cycle, and a write hit updates the
+  cached byte and marks it valid; a write miss does not allocate.  This
+  keeps naturally hot stack/argument traffic cached: once a line is
+  allocated, stores to argument slots update the line so subsequent reads
+  hit in two clocks.
+- **Controls:** `CCR` bit 7 selects fixed-address mode, bit 6 disables the
+  instruction cache, bit 5 disables data caching; reset leaves `CCR=20h`
+  (instruction cache enabled, data disabled).  The MMU page-descriptor
+  cacheable (`C`) bit prevents allocation on non-cacheable pages.
+- **Fixed-address mode:** tag-hit reads/writes are served from on-chip
+  memory without external bus cycles and ignore valid bits and cache
+  controls; tag misses use the external bus.  As on the Z280, software
+  must initialize the tags before entering this mode.
+- **Exceptions/invalidations:** `PCACHE` clears all cache valid state;
+  Test-and-Set memory reads always use the external bus; ED-prefixed
+  opcode fetches bypass cache lookup so `RETI` always fetches externally.
+  On-chip DMA transfers currently do not snoop/update cache lines, and
+  burst-mode prefetch is not implemented (`CCR` LMB/HMB are stored only).
 
 ### Z280 state and MMU
 
@@ -281,8 +326,9 @@ SR/X/BX/RA/DA/SX/RX addressing and the prefixed-ED word, LDUD/LDUP,
 IN/OUT and multiply/divide/ADDW/CPW forms are implemented in the
 dedicated DD/FD and DD+ED/FD+ED decoder tables.
 
-Not yet implemented: on-chip UART/timer emulation; the on-chip DMA
-controller is implemented separately in `z280_dma`.
+Not yet implemented: on-chip UART/timer emulation, DMA cache snooping,
+and cache burst-mode prefetch; the on-chip DMA controller and 256-byte
+cache are implemented in `z280_dma` and `z280_cache`.
 
 ## Measured area (initial fit)
 
@@ -291,22 +337,29 @@ Quartus Prime 22.1std.2 Lite, EP4CE10F17C8, no pin/time constraints
 
 | resource | used |
 |---|---:|
-| logic elements | 7,211 / 10,320 (70%) |
-| combinational functions | 6,635 / 10,320 (64%) |
-| dedicated registers | 1,985 / 10,320 (19%) |
-| M9K blocks | 26 / 46 (57%) |
-| block memory bits | 203,264 / 423,936 (48%) |
+| logic elements | 7,787 / 10,320 (75%) |
+| combinational functions | 7,249 / 10,320 (70%) |
+| dedicated registers | 2,360 / 10,320 (23%) |
+| M9K blocks | 28 / 46 (61%) |
+| block memory bits | 205,568 / 423,936 (48%) |
 | user I/O pins | 76 / 180 (42%, unconstrained) |
 
 For comparison, the current T80 + `mpz80_seq` pair in `v11_top` uses
-6,150 LEs and 3,236 registers.  The replacement ceiling after removing
-that pair is 7,413 LEs and 8,935 register slots, so the tiny core with
-on-chip DMA leaves about 202 LEs of the CPU budget unused and uses
-1,251 fewer registers than the old pair.  The 16-bit RF/ALU refactor,
-feature backfill, full super-extended decoder/control-store expansion
-and four-channel DMA add bring the core to 7,211 LEs and 1,985
-registers; the 4096-word 42-bit control store, expanded decoder and DMA
-register-file block use 26 of the 46 M9Ks (48% of block memory bits).
+6,150 LEs, 3,236 registers and no M9Ks; the brute-force rest of the
+current board uses 2,907 LEs, 1,385 registers and 8 M9Ks.  That gives a
+conservative full-board baseline of 7,413 LEs / 8,935 register slots / 38
+M9Ks for a replacement CPU core.  The 7,413-LE figure is a conservative
+starting point from unoptimized board logic, not an EP4CE10 hard limit;
+the device hard limits are 10,320 LEs and 46 M9Ks.  The tiny core with
+DMA and cache is 7,787 LEs, 2,360 registers and 28 M9Ks: it uses 876
+fewer registers than the old pair, and leaves 10 of the 38 practical core
+M9Ks unused, so the combined board plus core is 36/46 M9Ks (board ROM/RAM
+uses 8).  The parallel-lookup cache adds about 298 LEs and 301 registers
+over the earlier scan-based cache while using four fewer M9Ks net.
+The cache and DMA are the two largest additions over the initial core;
+the 4096-word 42-bit control store, expanded decoder, DMA register file
+and cache storage account for 28 of the 46 M9Ks (48% of block memory
+bits).
 A 100-iteration 16-bit arithmetic loop dropped from
 18,405 to 14,599 core clocks under the byte-serialized front-end fetch
 measured before the super-extended expansion; performance work is the
@@ -343,3 +396,9 @@ integration.
   engine) plus a small active-channel working copy in flip-flops.  That
   keeps the DMA addition to about 710 LEs; a flop-based register file
   fit at about 1,550 LEs.
+- The cache keeps all 16 tags in flip-flops so every tag compares in
+  parallel, with data in one 256 x 8 M9K and per-line byte-valid masks in
+  one 16 x 16 M9K.  This gives two-clock read hits and single-cycle
+  allocation invalidation using two cache M9Ks; the tag flip-flops add
+  about 320 registers but remove ten tag M9Ks (net nine fewer cache
+  M9Ks after adding the valid-mask RAM).

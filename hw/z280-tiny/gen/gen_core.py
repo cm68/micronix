@@ -39,7 +39,7 @@ CONDS = [
     "USER", "SYS", "FAULT", "IO_PRIV", "IM2", "PFX_Z",
     "CCT", "CCF", "HASR", "HASR_N", "CB_BIT", "CB_REG", "IR_MEM",
     "ISRVEC", "IM3", "IFF", "NOCLRSSP", "BLK_DEC", "BLK_REP",
-    "BLK_OUT", "BLK_WORD", "MUL_MEM", "CB_NZ"
+    "BLK_OUT", "BLK_WORD", "MUL_MEM", "CB_NZ", "CB_TSET"
 ]
 COND = {name: i for i, name in enumerate(CONDS)}
 # same encodings as the raw IR bit conditions, named for ISA decode
@@ -189,8 +189,8 @@ def dec16_pair(pair):
 def mar_set(lo, hi):
     P.emit("MAR_SET", a=lo, b=hi)
 
-def mem_rd(dst, phys=False, on_fault="TRAP_ACCESS_CUR"):
-    P.emit("MEM_RD", a=dst, opt=1 if phys else 0)
+def mem_rd(dst, phys=False, on_fault="TRAP_ACCESS_CUR", nocache=False):
+    P.emit("MEM_RD", a=dst, opt=(1 if phys else 0) | (2 if nocache else 0))
     P.jif("FAULT", on_fault)
 
 def mem_wr(src, phys=False, on_fault="TRAP_ACCESS_CUR"):
@@ -437,6 +437,10 @@ P.emit("RETIRE")
 # simple routines
 # ----------------------------------------------------------------------
 P.label("OP_NOP")
+P.emit("RETIRE")
+
+P.label("OP_PCACHE")
+P.emit("NOP", opt=1)
 P.emit("RETIRE")
 
 P.label("OP_HALT")
@@ -745,7 +749,12 @@ P.jif("PFX_Z", "CB_PLAIN")
 # indexed DD/FD CB: effective address from IDX + OP0 (disp)
 mar_set16(P_HLIDX)
 P.emit("MAR_ADD8", a=OP0)
+P.jif("CB_TSET", "CB_IDX_TSET_RD")
 mem_rd(T0)
+P.jmp("CB_IDX_AFTER_RD")
+P.label("CB_IDX_TSET_RD")
+mem_rd(T0, nocache=True)
+P.label("CB_IDX_AFTER_RD")
 P.emit("ALU_CB", a=T0)
 P.jif("CB_BIT", "CB_IDX_RET")
 mem_wr(T0)
@@ -759,7 +768,12 @@ P.label("CB_PLAIN")
 P.jif("CB_REG", "CB_REG_PATH")
 # plain CB memory (HL)
 mar_set16(P_HLIDX)
+P.jif("CB_TSET", "CB_MEM_TSET_RD")
 mem_rd(T0)
+P.jmp("CB_MEM_AFTER_RD")
+P.label("CB_MEM_TSET_RD")
+mem_rd(T0, nocache=True)
+P.label("CB_MEM_AFTER_RD")
 P.emit("ALU_CB", a=T0)
 P.jif("CB_BIT", "CB_MEM_RET")
 mem_wr(T0)
@@ -2516,7 +2530,7 @@ E(0x47, "ED_LD_I_A")
 E(0x4F, "ED_LD_R_A")
 E(0x57, "ED_LD_A_I")
 E(0x5F, "ED_LD_A_R")
-E(0x65, "OP_NOP")                      # PCACHE
+E(0x65, "OP_PCACHE")                   # PCACHE
 E(0x67, "ED_RRD")
 E(0x6F, "ED_RLD")
 E(0x70, "ED_TSTI")

@@ -56,10 +56,16 @@ module z280_tiny (
     // --------------------------------------------------------------
     wire        f_req;
     wire [15:0] f_addr;
-    reg         f_done;
-    reg  [7:0]  f_rdata;
+    wire        f_done;
+    wire [7:0]  f_rdata;
+    wire        f_nocache;
     wire [23:0] fetch_pa;
     wire        fetch_fault;
+    wire [7:0]  cache_ccr;
+    wire        fetch_cacheable;
+    wire        data_cacheable;
+    wire        cache_purge;
+    wire        data_nocache;
 
     wire        b_valid;
     wire [11:0] b_entry;
@@ -107,8 +113,8 @@ module z280_tiny (
     wire        x_inta;
     wire [23:0] x_pa;
     wire [7:0]  x_wdata;
-    reg         x_done;
-    reg  [7:0]  x_rdata;
+    wire        x_done;
+    wire [7:0]  x_rdata;
 
     z280_front u_front (
         .clk(clk_core), .reset_n(reset_cpu_n), .halted(halted),
@@ -119,6 +125,7 @@ module z280_tiny (
         .msr_user(msr_user), .mmu_epoch(mmu_epoch), .flush(front_flush),
         .f_req(f_req), .f_addr(f_addr), .f_xlate_fault(fetch_fault),
         .f_done(f_done), .f_rdata(f_rdata), .f_user(f_user), .f_tag(f_tag),
+        .f_nocache(f_nocache),
         .retire_pulse(retire_pulse), .retire_pc_we(retire_pc_we),
         .retire_pc(retire_pc),
         .valid(b_valid), .entry(b_entry), .pfx(b_pfx), .ir(b_ir),
@@ -145,7 +152,10 @@ module z280_tiny (
         .x_done(x_done), .x_rdata(x_rdata),
         .msr_irq_en(msr_irq_en),
         .dma_reg_we(dma_reg_we), .dma_reg_addr(dma_reg_addr),
-        .dma_reg_wdata(dma_reg_wdata), .dma_reg_rdata(dma_reg_rdata)
+        .dma_reg_wdata(dma_reg_wdata), .dma_reg_rdata(dma_reg_rdata),
+        .ccr_o(cache_ccr), .fetch_cacheable(fetch_cacheable),
+        .data_cacheable(data_cacheable), .cache_purge(cache_purge),
+        .data_nocache(data_nocache)
     );
 
     z280_dma u_dma (
@@ -161,17 +171,42 @@ module z280_tiny (
     );
 
     // --------------------------------------------------------------
+    // Cache sits in front of the CPU side of the bus bridge.
+    // --------------------------------------------------------------
+    wire        cb_req, cb_we, cb_io, cb_m1n;
+    wire [23:0] cb_pa;
+    wire [7:0]  cb_wdata;
+    reg         cb_done;
+    reg  [7:0]  cb_rdata;
+    wire        f_ok = f_req && !fetch_fault;
+    wire        dma_busy = dm_lock || dm_req;
+
+    z280_cache u_cache (
+        .clk(clk_core), .reset_n(reset_cpu_n),
+        .ccr(cache_ccr), .purge(cache_purge), .dma_busy(dma_busy),
+        .f_req(f_ok), .fetch_pa(fetch_pa),
+        .fetch_cacheable(fetch_cacheable), .fetch_nocache(f_nocache),
+        .f_done(f_done), .f_rdata(f_rdata),
+        .x_req(x_req), .x_we(x_we), .x_io(x_io), .x_inta(x_inta),
+        .x_pa(x_pa), .x_wdata(x_wdata),
+        .data_cacheable(data_cacheable), .data_nocache(data_nocache),
+        .x_done(x_done), .x_rdata(x_rdata),
+        .cb_req(cb_req), .cb_we(cb_we), .cb_io(cb_io), .cb_m1n(cb_m1n),
+        .cb_pa(cb_pa), .cb_wdata(cb_wdata),
+        .cb_done(cb_done), .cb_rdata(cb_rdata)
+    );
+
+    // --------------------------------------------------------------
     // asynchronous core <-> bus bridge
-    //   core domain: arbitrate fetch and data/IO requests, hold the
+    //   core domain: arbitrate cache/DMA requests, hold the
     //   request payload stable and toggle a request bit; the bus
     //   domain synchronizes it, runs the external cycle at clk_bus,
     //   and returns a synchronized acknowledge with read data.
     // --------------------------------------------------------------
     localparam [1:0] C_IDLE = 2'd0, C_ISSUE = 2'd1,
                      C_WAIT = 2'd2, C_DROP = 2'd3;
-    localparam [1:0] OWN_F = 2'd0, OWN_X = 2'd1, OWN_D = 2'd2;
     reg [1:0]  cstate;
-    reg [1:0]  c_owner;        // 0 front fetch, 1 exec, 2 DMA
+    reg        c_owner;        // 1 DMA, 0 CPU cache
     reg        cdc_req_tog;
     reg        cdc_we, cdc_io, cdc_m1n, cdc_flyby;
     reg [23:0] cdc_pa;
@@ -183,12 +218,10 @@ module z280_tiny (
     reg [7:0]  cdc_rdata_bus;
     reg [7:0]  cdc_ack_tag;
 
-    wire f_ok = f_req && !fetch_fault;
-
     always @(posedge clk_core) begin
         if (!reset_core_n) begin
             cstate <= C_IDLE;
-            c_owner <= OWN_F;
+            c_owner <= 1'b0;
             cdc_req_tog <= 1'b0;
             cdc_we <= 1'b0;
             cdc_io <= 1'b0;
@@ -200,22 +233,19 @@ module z280_tiny (
             ack_s1 <= 1'b0;
             ack_s2 <= 1'b0;
             ack_seen <= 1'b0;
-            x_done <= 1'b0;
-            x_rdata <= 8'h00;
-            f_done <= 1'b0;
-            f_rdata <= 8'h00;
+            cb_done <= 1'b0;
+            cb_rdata <= 8'h00;
             dm_done <= 1'b0;
             dm_rdata <= 8'h00;
         end else begin
             ack_s1 <= cdc_ack_tog;
             ack_s2 <= ack_s1;
-            x_done <= 1'b0;
-            f_done <= 1'b0;
+            cb_done <= 1'b0;
             dm_done <= 1'b0;
             case (cstate)
             C_IDLE: begin
                 if (dm_req) begin
-                    c_owner <= OWN_D;
+                    c_owner <= 1'b1;
                     cdc_pa <= dm_pa;
                     cdc_wdata <= dm_wdata;
                     cdc_we <= dm_we;
@@ -224,25 +254,15 @@ module z280_tiny (
                     cdc_flyby <= dm_flyby;
                     cdc_tag <= 8'h80;
                     cstate <= C_ISSUE;
-                end else if (!dm_lock && x_req) begin
-                    c_owner <= OWN_X;
-                    cdc_pa <= x_pa;
-                    cdc_wdata <= x_wdata;
-                    cdc_we <= x_we;
-                    cdc_io <= x_io;
-                    cdc_m1n <= x_inta ? 1'b0 : 1'b1;
+                end else if (!dm_lock && cb_req) begin
+                    c_owner <= 1'b0;
+                    cdc_pa <= cb_pa;
+                    cdc_wdata <= cb_wdata;
+                    cdc_we <= cb_we;
+                    cdc_io <= cb_io;
+                    cdc_m1n <= cb_m1n;
                     cdc_flyby <= 1'b0;
-                    cdc_tag <= {1'b0, x_tag};
-                    cstate <= C_ISSUE;
-                end else if (!dm_lock && f_ok) begin
-                    c_owner <= OWN_F;
-                    cdc_pa <= fetch_pa;
-                    cdc_wdata <= 8'h00;
-                    cdc_we <= 1'b0;
-                    cdc_io <= 1'b0;
-                    cdc_m1n <= 1'b0;
-                    cdc_flyby <= 1'b0;
-                    cdc_tag <= {1'b0, f_tag};
+                    cdc_tag <= 8'h40;
                     cstate <= C_ISSUE;
                 end
             end
@@ -256,30 +276,23 @@ module z280_tiny (
                     // Only accept a response carrying the tag of the
                     // outstanding request; stale/reordered responses drop.
                     if (cdc_ack_tag == cdc_tag) begin
-                        case (c_owner)
-                        OWN_X: begin
-                            x_done <= 1'b1;
-                            x_rdata <= cdc_rdata_bus;
-                        end
-                        OWN_F: begin
-                            f_done <= 1'b1;
-                            f_rdata <= cdc_rdata_bus;
-                        end
-                        default: begin
+                        if (c_owner) begin
                             dm_done <= 1'b1;
                             dm_rdata <= cdc_rdata_bus;
+                        end else begin
+                            cb_done <= 1'b1;
+                            cb_rdata <= cdc_rdata_bus;
                         end
-                        endcase
                         cstate <= C_DROP;
                     end
                 end
             end
             C_DROP: begin
-                case (c_owner)
-                OWN_X: if (!x_req) cstate <= C_IDLE;
-                OWN_F: if (!f_req) cstate <= C_IDLE;
-                default: if (!dm_req) cstate <= C_IDLE;
-                endcase
+                if (c_owner) begin
+                    if (!dm_req) cstate <= C_IDLE;
+                end else begin
+                    if (!cb_req) cstate <= C_IDLE;
+                end
             end
             default: cstate <= C_IDLE;
             endcase
@@ -403,6 +416,7 @@ module z280_front (
     input  wire [7:0]  f_rdata,
     output wire        f_user,
     output wire [6:0]  f_tag,
+    output wire        f_nocache,
     input  wire        retire_pulse,
     input  wire        retire_pc_we,
     input  wire [15:0] retire_pc,
@@ -460,6 +474,7 @@ module z280_front (
     wire [2:0] next_seq = instr_seq + 3'd1;
     assign f_user = instr_user;
     assign f_tag = {instr_epoch, instr_seq, instr_user};
+    assign f_nocache = ed_mode;
 
     always @(posedge clk) begin
         if (!reset_n) begin
@@ -836,7 +851,8 @@ module z280_mmu_xlate (
     input  wire [511:0] pdr_flat,
     output reg          fault,
     output reg  [4:0]   pi,
-    output reg  [23:0]  pa
+    output reg  [23:0]  pa,
+    output reg          cacheable
 );
     reg         en, split;
     reg  [15:0] d;
@@ -846,6 +862,7 @@ module z280_mmu_xlate (
         fault = 1'b0;
         pi = 5'd0;
         d = 16'h0000;
+        cacheable = 1'b1;
         if (!en) begin
             pa = {8'h00, la};
         end else if (split) begin
@@ -855,12 +872,14 @@ module z280_mmu_xlate (
             if (!d[3] || (wr && d[2]))
                 fault = 1'b1;
             pa = {d[15:5], la[12:0]};
+            cacheable = d[1];
         end else begin
             pi = (user ? 5'd0 : 5'd16) + {1'b0, la[15:12]};
             d = pdr_flat[{pi, 4'b0000} +: 16];
             if (!d[3] || (wr && d[2]))
                 fault = 1'b1;
             pa = {d[15:4], la[11:0]};
+            cacheable = d[1];
         end
     end
 endmodule
@@ -907,7 +926,12 @@ module z280_exec (
     output wire        dma_reg_we,
     output wire [4:0]  dma_reg_addr,
     output wire [15:0] dma_reg_wdata,
-    input  wire [15:0] dma_reg_rdata
+    input  wire [15:0] dma_reg_rdata,
+    output wire [7:0]  ccr_o,
+    output wire        fetch_cacheable,
+    output wire        data_cacheable,
+    output wire        cache_purge,
+    output wire        data_nocache
 );
 
     localparam [4:0]
@@ -1044,24 +1068,30 @@ module z280_exec (
     wire fx_fault;
     wire [4:0] fx_pi;
     wire [23:0] fx_pa;
+    wire fx_cacheable;
     z280_mmu_xlate u_fx (
         .la(f_vaddr), .prog(1'b1), .wr(1'b0), .user(f_user),
         .mmu_ctl(mmu_ctl), .pdr_flat(pdr_flat),
-        .fault(fx_fault), .pi(fx_pi), .pa(fx_pa)
+        .fault(fx_fault), .pi(fx_pi), .pa(fx_pa),
+        .cacheable(fx_cacheable)
     );
     assign fetch_fault = fx_fault;
     assign fetch_pa = fx_pa;
+    assign fetch_cacheable = fx_cacheable;
 
     wire mem_phys = uopt[0];
     wire dx_fault;
     wire [4:0] dx_pi;
     wire [23:0] dx_pa;
+    wire dx_cacheable;
     z280_mmu_xlate u_dx (
         .la(mar[15:0]), .prog(force_prog), .wr(uop == OP_MEM_WR),
         .user(force_user ? 1'b1 : (tag_user && !force_sys)),
         .mmu_ctl(mmu_ctl), .pdr_flat(pdr_flat),
-        .fault(dx_fault), .pi(dx_pi), .pa(dx_pa)
+        .fault(dx_fault), .pi(dx_pi), .pa(dx_pa),
+        .cacheable(dx_cacheable)
     );
+    assign data_cacheable = dx_cacheable;
     wire data_xfault = mem_phys ? 1'b0 : dx_fault;
     wire [23:0] data_xpa = mem_phys ? mar : dx_pa;
     wire [4:0] data_xpi = dx_pi;
@@ -1443,6 +1473,7 @@ module z280_exec (
         5'd30: cond_true = ~b_ir[5];
         5'd31: cond_true = (b_ir[5:3] == 3'd6);
         6'd32: cond_true = (b_ir[2:0] != 3'd6);
+        6'd33: cond_true = (b_ir[7:6] == 2'b00) && (b_ir[5:3] == 3'd6);
         default: cond_true = 1'b0;
         endcase
     end
@@ -1535,6 +1566,10 @@ module z280_exec (
     assign msr_ssp = msr[9];
     assign msr_user = msr[14];
     assign mmu_epoch = mmu_epoch_r;
+    assign ccr_o = ccr;
+    assign cache_purge = (state == CPU_RUN) && (uop == OP_NOP) &&
+                         (uopt == 7'd1);
+    assign data_nocache = (uop == OP_MEM_RD) && uopt[1];
 
     integer i;
     reg [15:0] val16;

@@ -80,7 +80,7 @@ module tb;
         reset_n = 1;
 
         i = 0;
-        while (halt_n && i < 800) begin
+        while (halt_n && i < 2000) begin
             @(posedge clk);
             i = i + 1;
         end
