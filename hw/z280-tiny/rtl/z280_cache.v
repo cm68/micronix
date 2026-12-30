@@ -139,7 +139,41 @@ module z280_cache (
     reg [23:0] wb_pa;
     reg [7:0]  wb_data;
     wire       wb_busy = (dstate != D_IDLE);
-    wire       bus_ready = !wb_valid && !wb_busy;
+
+    // Background 8-byte instruction burst prefetch engine.
+    localparam [2:0]
+        P_IDLE = 3'd0, P_REQ = 3'd1, P_GAP = 3'd2, P_WR = 3'd3;
+    reg [2:0]  pstate;
+    reg [7:0]  pf_mask;       // remaining byte offsets in the 8-byte block
+    reg        pf_alive;      // target line still exists (not evicted/purged)
+    reg [20:0] pf_block;      // physical address A23:A3 (includes half bit A3)
+    reg [3:0]  pf_line;
+    reg [2:0]  pf_cur_off;    // offset currently being fetched
+    reg [2:0]  pf_scan;       // next sequential offset to try first
+    reg [7:0]  pf_byte;
+    reg [15:0] pf_vmask;      // shadow valid mask for pf_line
+    reg        pf_cancel;
+    wire       bus_ready = !wb_valid && !wb_busy && (pstate == P_IDLE);
+
+    function [2:0] pick_off;
+        input [7:0] mask;
+        input [2:0] start;
+        integer t;
+        reg [2:0] idx;
+        reg found;
+        begin
+            pick_off = 3'd0;
+            found = 1'b0;
+            for (t = 0; t < 8; t = t + 1) begin
+                idx = start + t[2:0];
+                if (!found && mask[idx]) begin
+                    pick_off = idx;
+                    found = 1'b1;
+                end
+            end
+        end
+    endfunction
+    wire [2:0] pf_next_off = pick_off(pf_mask, pf_scan);
 
     wire [23:0] cur_pa = req_fetch ? fetch_pa : x_pa;
     wire [19:0] cur_tag = cur_pa[23:4];
@@ -195,6 +229,8 @@ module z280_cache (
     wire write_cache_en = !ccr[5] && data_cacheable && !data_nocache;
     wire read_en = req_fetch ? fetch_en : data_rd_en;
     wire wr_lru_en = !ccr[5] && data_cacheable;
+    // Z280 CCR: bit 4 = low-memory burst (A23=0), bit 3 = high-memory burst
+    wire burst_half_en = cur_pa[23] ? ccr[3] : ccr[4];
 
     wire [7:0] dram_q;
     wire [15:0] vram_q;
@@ -223,22 +259,44 @@ module z280_cache (
     wire fill_hit_write = fill_mode && fill_write && line_ok;
     wire fill_update = fill_hit_read || fill_hit_write;
 
+    // Prefetch the rest of the aligned 8-byte burst block on a cacheable
+    // instruction-fetch miss, after the requested byte has been filled.
+    wire pf_trigger = req_fetch && fetch_en && burst_half_en &&
+                      (fill_alloc || fill_hit_read);
+    wire pf_line_ok = pf_alive && line_en[pf_line];
+    wire [3:0] pf_lineoff = {pf_block[0], pf_cur_off};
+    wire [15:0] pf_onehot = 16'h0001 << pf_lineoff;
+    wire [7:0] pf_bit = 8'h01 << pf_cur_off;
+    wire cpu_dram_we = (fixed_wr_hit && !dma_busy) || buf_wr_hit ||
+                       fill_alloc || fill_update;
+    wire cpu_vram_we = buf_wr_hit || fill_alloc || fill_update;
+    // Background prefetch writes only in slots that do not disturb the CPU
+    // cache RAM read/write pipeline.
+    wire ram_cpu_block = (state == C_LOOK) || (state == C_BUS) ||
+                         (state == C_FILL) || cpu_dram_we || cpu_vram_we;
+    wire bg_ram_wr = (pstate == P_WR) && pf_line_ok && !ram_cpu_block &&
+                     !pf_vmask[pf_lineoff];
+
     // Data RAM (8 bits) and valid-mask RAM (16 bits per line).  The
     // valid-mask RAM read address is the matched line during lookup and
     // the written line during fill.
-    wire dram_we = fixed_wr_hit && !dma_busy || buf_wr_hit ||
-                   fill_alloc || fill_update;
+    wire dram_we = cpu_dram_we || bg_ram_wr;
     wire [3:0] dram_line = fill_alloc ? alloc_line : hit_line;
     wire [3:0] dram_off = cur_off;
-    wire [7:0] dram_wdata = fill_read ? result_data : x_wdata;
-    wire [7:0] dram_addr = {dram_line, dram_off};
+    wire [7:0] dram_wdata = bg_ram_wr ? pf_byte :
+                            (fill_read ? result_data : x_wdata);
+    wire [7:0] dram_addr = bg_ram_wr ? {pf_line, pf_lineoff} :
+                                       {dram_line, dram_off};
 
-    wire vram_we = buf_wr_hit || fill_alloc || fill_update;
+    wire vram_we = cpu_vram_we || bg_ram_wr;
     wire [3:0] vram_line = fill_alloc ? alloc_line : hit_line;
-    wire [3:0] vram_addr = (state == C_FILL) ? vram_line : hit_line;
+    wire [3:0] vram_addr = bg_ram_wr ? pf_line :
+                           ((state == C_FILL) ? vram_line : hit_line);
     wire [15:0] byte_onehot = 16'h0001 << cur_off;
-    wire [15:0] vram_wdata = fill_alloc ? byte_onehot :
-                             (vram_q | byte_onehot);
+    wire [15:0] cpu_vram_wdata = fill_alloc ? byte_onehot :
+                                 (vram_q | byte_onehot);
+    wire [15:0] vram_wdata = bg_ram_wr ? (pf_vmask | pf_onehot) :
+                                          cpu_vram_wdata;
 
     z280_cache_dram8 u_dram (
         .clk(clk), .we(dram_we), .addr(dram_addr),
@@ -258,14 +316,22 @@ module z280_cache (
 
     wire cpu_bus = (state == C_BUS);
     wire wb_bus = (dstate == D_REQ);
-    assign cb_req = cpu_bus || wb_bus;
-    assign cb_we = cpu_bus ? (req_fetch ? 1'b0 : x_we) : 1'b1;
+    wire pf_bus = (pstate == P_REQ);
+    assign cb_req = cpu_bus || wb_bus || pf_bus;
+    assign cb_we = cpu_bus ? (req_fetch ? 1'b0 : x_we) : wb_bus;
     assign cb_io = cpu_bus ? (req_direct ? x_io : 1'b0) : 1'b0;
-    assign cb_pa = cpu_bus ? cur_pa : wb_pa;
-    assign cb_wdata = cpu_bus ? x_wdata : wb_data;
+    assign cb_pa = cpu_bus ? cur_pa : wb_bus ? wb_pa : {pf_block, pf_cur_off};
+    assign cb_wdata = cpu_bus ? x_wdata : wb_bus ? wb_data : 8'h00;
     assign cb_m1n = cpu_bus ?
                     (req_fetch ? 1'b0 :
-                     ((req_direct && x_inta) ? 1'b0 : 1'b1)) : 1'b1;
+                     ((req_direct && x_inta) ? 1'b0 : 1'b1)) : wb_bus;
+
+    wire cpu_miss_now = ccheck && !dma_busy &&
+                        !(serve_hit || fixed_wr_hit || buf_wr_acc) &&
+                        !(is_write && !fixed && write_cache_en);
+    wire cpu_direct_now = (state == C_IDLE) && x_req && (x_io || x_inta);
+    wire cpu_bus_need = (state == C_WAIT) || (state == C_BUS) ||
+                        cpu_miss_now || cpu_direct_now;
 
     wire done_allow = check_done || ((state == C_DONE) && !dma_busy);
     wire [7:0] done_data = (state == C_CHECK) ? dram_q : result_data;
@@ -327,7 +393,7 @@ module z280_cache (
 
             C_WAIT: begin
                 if (!dma_busy && bus_ready)
-                    state <= C_BUS;
+                    state <= req_direct ? C_BUS : C_LOOK;
             end
 
             C_BUS: begin
@@ -385,7 +451,8 @@ module z280_cache (
             end
             case (dstate)
             D_IDLE: begin
-                if (wb_valid && !dma_busy && (state != C_BUS))
+                if (wb_valid && !dma_busy && (state != C_BUS) &&
+                    (pstate == P_IDLE))
                     dstate <= D_REQ;
             end
             D_REQ: begin
@@ -397,6 +464,106 @@ module z280_cache (
             D_GAP: dstate <= D_IDLE;
             default: dstate <= D_IDLE;
             endcase
+        end
+    end
+
+    // Background instruction burst prefetch: fetch the first requested
+    // byte normally, then stream the rest of the aligned 8-byte burst block
+    // one byte at a time while the CPU executes from cache hits.  The
+    // engine yields the bus to CPU misses and draining writes.
+    always @(posedge clk) begin
+        if (!reset_n) begin
+            pstate <= P_IDLE;
+            pf_mask <= 8'h00;
+            pf_alive <= 1'b0;
+            pf_block <= 21'd0;
+            pf_line <= 4'd0;
+            pf_cur_off <= 3'd0;
+            pf_scan <= 3'd0;
+            pf_byte <= 8'h00;
+            pf_vmask <= 16'h0000;
+            pf_cancel <= 1'b0;
+        end else if (pf_trigger) begin
+            pstate <= P_IDLE;
+            pf_line <= fill_alloc ? alloc_line : hit_line;
+            pf_alive <= 1'b1;
+            pf_block <= cur_pa[23:3];
+            pf_cur_off <= 3'd0;
+            pf_scan <= cur_pa[2:0] + 3'd1;
+            pf_mask <= 8'hff & ~(8'h01 << cur_pa[2:0]);
+            pf_vmask <= fill_alloc ? byte_onehot :
+                                    (vram_q | byte_onehot);
+            pf_cancel <= 1'b0;
+        end else begin
+            // Track CPU valid-mask updates to the line being prefetched so
+            // a prefetched byte never overwrites a newer CPU write/fill.
+            if (cpu_vram_we && (vram_line == pf_line) &&
+                line_en[pf_line] && pf_alive)
+                pf_vmask <= cpu_vram_wdata;
+
+            if (purge && !fixed) begin
+                pf_alive <= 1'b0;
+                pf_mask <= 8'h00;
+            end else if (fill_alloc && (alloc_line == pf_line)) begin
+                pf_alive <= 1'b0;
+                pf_mask <= 8'h00;
+            end
+
+            case (pstate)
+            P_IDLE: begin
+                if (pf_mask != 8'h00 && !pf_line_ok) begin
+                    pf_mask <= 8'h00;
+                    pf_alive <= 1'b0;
+                    pf_cancel <= 1'b1;
+                end else if (pf_mask != 8'h00 && !pf_cancel &&
+                             !cpu_bus_need && !wb_valid && !wb_busy &&
+                             !dma_busy && !buf_wr_acc &&
+                             (state != C_FILL) && (state != C_LOOK) &&
+                             !(purge && !fixed)) begin
+                    pf_cur_off <= pf_next_off;
+                    pstate <= P_REQ;
+                end
+            end
+
+            P_REQ: begin
+                if (cb_done) begin
+                    pf_byte <= cb_rdata;
+                    pstate <= P_GAP;
+                end
+            end
+
+            P_GAP: begin
+                pstate <= P_WR;
+            end
+
+            P_WR: begin
+                if (!pf_line_ok || purge) begin
+                    pf_mask <= 8'h00;
+                    pf_alive <= 1'b0;
+                    pf_cancel <= 1'b1;
+                    pstate <= P_IDLE;
+                end else if (cpu_vram_we && (vram_line == pf_line)) begin
+                    // CPU just updated the line; keep waiting with the
+                    // updated shadow mask.
+                    pstate <= P_WR;
+                end else if (ram_cpu_block) begin
+                    pstate <= P_WR;
+                end else if (pf_vmask[pf_lineoff]) begin
+                    // Byte was already filled by CPU; don't overwrite it.
+                    pf_mask <= pf_mask & ~pf_bit;
+                    pf_scan <= pf_cur_off + 3'd1;
+                    pstate <= P_IDLE;
+                end else begin
+                    pf_vmask <= pf_vmask | pf_onehot;
+                    pf_mask <= pf_mask & ~pf_bit;
+                    pf_scan <= pf_cur_off + 3'd1;
+                    pstate <= P_IDLE;
+                end
+            end
+
+            default: pstate <= P_IDLE;
+            endcase
+
         end
     end
 

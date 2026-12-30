@@ -49,9 +49,13 @@ module tb;
     end
 
     integer wb_retire, write_stall, wr_accept_count, wr_accept_after_bus;
+    integer pf_retire;
     always @(posedge clk) begin
         if (dut.u_cache.wb_valid && dut.retire_pulse)
             wb_retire <= wb_retire + 1;
+        if (dut.retire_pulse &&
+            (dut.u_cache.pf_mask != 8'h00 || dut.u_cache.pstate != 3'd0))
+            pf_retire <= pf_retire + 1;
         if (dut.u_cache.state == 3'd2 && dut.u_cache.is_write &&
             dut.u_cache.write_cache_en && dut.u_cache.wb_valid)
             write_stall <= write_stall + 1;
@@ -104,7 +108,9 @@ module tb;
                          dut.u_front.pc, dut.u_cache.state, dut.cstate);
                 fail = fail + 1;
             end else begin
-                while (dut.u_cache.wb_valid || dut.u_cache.dstate != 2'd0)
+                while (dut.u_cache.wb_valid || dut.u_cache.dstate != 2'd0 ||
+                       dut.u_cache.pf_mask != 8'h00 ||
+                       dut.u_cache.pstate != 3'd0)
                     @(posedge clk);
             end
         end
@@ -129,6 +135,7 @@ module tb;
         fail = 0;
         wb_retire = 0; write_stall = 0;
         wr_accept_count = 0; wr_accept_after_bus = 0;
+        pf_retire = 0;
 
         // ------------------------------------------------------
         // 1. Reset default: instruction cache only, data uncached
@@ -424,6 +431,85 @@ module tb;
               data_reads == 1 && data_writes == 2 &&
               mem[16'h2000] == 8'h34 && mem[16'h2001] == 8'h12 &&
               dut.u_exec.rf[7] == 8'h12);
+
+        // ------------------------------------------------------
+        // 15. Burst fill: nonblocking first byte, sequential bytes
+        // ------------------------------------------------------
+        clear_mem();
+        at = 16'h0100;
+        set_ccr(8'h10);               // I+D cache, LMB=1 (bit 4)
+        p8(8'hc3); p16(16'h0180);     // JP 0180
+        mem[16'h0180] = 8'h76;        // HALT at block base
+        do_reset();
+        cycles = 0;
+        while (halt_n && cycles < 16000) begin
+            @(posedge clk); cycles = cycles + 1;
+        end
+        check("burst first byte lets CPU halt",
+              !halt_n && dut.u_cache.pf_mask != 8'h00);
+        while (dut.u_cache.pf_mask != 8'h00 ||
+               dut.u_cache.pstate != 3'd0)
+            @(posedge clk);
+        check("burst fills rest of 8-byte block",
+              reads_at[16'h0180] == 1 &&
+              reads_at[16'h0181] == 1 && reads_at[16'h0182] == 1 &&
+              reads_at[16'h0183] == 1 && reads_at[16'h0184] == 1 &&
+              reads_at[16'h0185] == 1 && reads_at[16'h0186] == 1 &&
+              reads_at[16'h0187] == 1 && reads_at[16'h0188] == 0);
+
+        // Mid-block fetch: requested byte first, then the following
+        // sequential bytes before wrapping to the start of the block.
+        clear_mem();
+        pf_retire = 0;
+        at = 16'h0100;
+        set_ccr(8'h10);
+        p8(8'hc3); p16(16'h0183);     // JP 0183 (offset 3 of block)
+        mem[16'h0183] = 8'h3e;        // LD A,55
+        mem[16'h0184] = 8'h55;
+        mem[16'h0185] = 8'h76;        // HALT
+        do_reset();
+        run_halt(16000);
+        check("burst mid-block decode continues", pf_retire > 0 &&
+              dut.u_exec.rf[7] == 8'h55);
+        check("burst fills aligned block once",
+              reads_at[16'h0180] == 1 && reads_at[16'h0181] == 1 &&
+              reads_at[16'h0182] == 1 && reads_at[16'h0183] == 1 &&
+              reads_at[16'h0184] == 1 && reads_at[16'h0185] == 1 &&
+              reads_at[16'h0186] == 1 && reads_at[16'h0187] == 1 &&
+              reads_at[16'h0188] == 0);
+
+        // Burst disabled: only bytes actually fetched are read.
+        clear_mem();
+        at = 16'h0100;
+        set_ccr(8'h00);               // I+D cache, LMB=0
+        p8(8'hc3); p16(16'h0183);
+        mem[16'h0183] = 8'h3e;
+        mem[16'h0184] = 8'h55;
+        mem[16'h0185] = 8'h76;
+        do_reset();
+        run_halt(16000);
+        check("burst disabled fetches only needed bytes",
+              dut.u_exec.rf[7] == 8'h55 &&
+              reads_at[16'h0183] == 1 && reads_at[16'h0184] == 1 &&
+              reads_at[16'h0185] == 1 && reads_at[16'h0181] == 0 &&
+              reads_at[16'h0186] == 0 && reads_at[16'h0187] == 0);
+
+        // Data reads never trigger burst prefetch.
+        clear_mem();
+        at = 16'h0100;
+        set_ccr(8'h10);
+        ld_hl(16'h2003);
+        p8(8'h7e);
+        p8(8'h76);
+        mem[16'h2003] = 8'h5a;
+        do_reset();
+        run_halt(16000);
+        check("burst is instruction-fetch only",
+              dut.u_exec.rf[7] == 8'h5a &&
+              reads_at[16'h2003] == 1 && reads_at[16'h2000] == 0 &&
+              reads_at[16'h2001] == 0 && reads_at[16'h2002] == 0 &&
+              reads_at[16'h2004] == 0 && reads_at[16'h2005] == 0 &&
+              reads_at[16'h2006] == 0 && reads_at[16'h2007] == 0);
 
         $display("fail=%0d cycles=%0d", fail, cycles);
         $finish;

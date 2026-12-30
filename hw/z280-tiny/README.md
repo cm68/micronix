@@ -38,7 +38,7 @@ without designing random-logic FSMs.
 | `sim/tb_superext2.v` | prefixed stack/exchange, JP/CALL and relative forms |
 | `sim/tb_superext3.v` | prefixed ED word, EX, LDUD/LDUP, IN/OUT, MUL/DIV/ADDW/CPW forms |
 | `sim/tb_dma.v` | DMA registers, flowthrough/flyby transfers, RDY/burst/continuous, priority, linking, EOP and interrupts |
-| `sim/tb_cache.v` | cache hit/miss, write-through and write buffer, PCACHE, instruction/data enables, fixed mode, LRU, TSET and MMU cacheable inhibit |
+| `sim/tb_cache.v` | cache hit/miss, write-through, write buffer, nonblocking burst fill, PCACHE, instruction/data enables, fixed mode, LRU, TSET and MMU cacheable inhibit |
 
 Build and run the simulations from this directory:
 
@@ -205,18 +205,34 @@ and fixed-address memory.  Organization is 16 fully-associative lines of
   and writes to non-cacheable or cache-disabled targets remain blocking
   bus cycles.
 - **Controls:** `CCR` bit 7 selects fixed-address mode, bit 6 disables the
-  instruction cache, bit 5 disables data caching; reset leaves `CCR=20h`
-  (instruction cache enabled, data disabled).  The MMU page-descriptor
-  cacheable (`C`) bit prevents allocation on non-cacheable pages.
+  instruction cache, bit 5 disables data caching; bit 4 enables burst for
+  the lower 8 MB (A23=0) and bit 3 for the upper 8 MB (A23=1).  Reset
+  leaves `CCR=20h` (instruction cache enabled, data disabled, burst off).
+  The MMU page-descriptor cacheable (`C`) bit prevents allocation on
+  non-cacheable pages.
 - **Fixed-address mode:** tag-hit reads/writes are served from on-chip
   memory without external bus cycles and ignore valid bits and cache
   controls; tag misses use the external bus.  As on the Z280, software
   must initialize the tags before entering this mode.
+- **Nonblocking burst fill:** on a cacheable instruction-fetch miss, the
+  requested byte is fetched and returned to the front end immediately.  If
+  the CCR burst capability bit for that physical half is set (`LMB` for
+  A23=0, `HMB` for A23=1), a background engine then prefetches the other
+  seven bytes of the aligned 8-byte burst block into the same cache line.
+  It fetches the following sequential bytes first and wraps to the start
+  of the block, then resumes after the block fills, so instruction decode
+  has the next bytes ready as soon as possible.  The engine yields the bus
+  to CPU bus cycles and write-buffer drains, never overwrites bytes the CPU
+  has already updated, and cancels if the victim line is evicted or
+  `PCACHE` runs.  CPU cache hits continue executing while the burst fill
+  drains.  In this single-bus-port core the fill is issued as sequential
+  byte reads through the existing bus bridge; a later fast-local-memory
+  port can make those transfers run at SRAM speed.
 - **Exceptions/invalidations:** `PCACHE` clears all cache valid state;
   Test-and-Set memory reads always use the external bus; ED-prefixed
   opcode fetches bypass cache lookup so `RETI` always fetches externally.
-  On-chip DMA transfers currently do not snoop/update cache lines, and
-  burst-mode prefetch is not implemented (`CCR` LMB/HMB are stored only).
+  DMA coherence is software-managed by flush/invalidate brackets; the
+  cache does not snoop DMA writes.
 
 ### Z280 state and MMU
 
@@ -335,9 +351,9 @@ SR/X/BX/RA/DA/SX/RX addressing and the prefixed-ED word, LDUD/LDUP,
 IN/OUT and multiply/divide/ADDW/CPW forms are implemented in the
 dedicated DD/FD and DD+ED/FD+ED decoder tables.
 
-Not yet implemented: on-chip UART/timer emulation, DMA cache snooping,
-and cache burst-mode prefetch; the on-chip DMA controller and 256-byte
-cache are implemented in `z280_dma` and `z280_cache`.
+Not yet implemented: on-chip UART/timer emulation; the on-chip DMA
+controller and 256-byte cache (including nonblocking burst fill) are
+implemented in `z280_dma` and `z280_cache`.
 
 ## Measured area (initial fit)
 
@@ -346,9 +362,9 @@ Quartus Prime 22.1std.2 Lite, EP4CE10F17C8, no pin/time constraints
 
 | resource | used |
 |---|---:|
-| logic elements | 7,851 / 10,320 (76%) |
-| combinational functions | 7,294 / 10,320 (71%) |
-| dedicated registers | 2,397 / 10,320 (23%) |
+| logic elements | 8,059 / 10,320 (78%) |
+| combinational functions | 7,519 / 10,320 (73%) |
+| dedicated registers | 2,466 / 10,320 (24%) |
 | M9K blocks | 28 / 46 (61%) |
 | block memory bits | 205,568 / 423,936 (48%) |
 | user I/O pins | 76 / 180 (42%, unconstrained) |
@@ -360,12 +376,12 @@ conservative full-board baseline of 7,413 LEs / 8,935 register slots / 38
 M9Ks for a replacement CPU core.  The 7,413-LE figure is a conservative
 starting point from unoptimized board logic, not an EP4CE10 hard limit;
 the device hard limits are 10,320 LEs and 46 M9Ks.  The tiny core with
-DMA, cache and write buffer is 7,851 LEs, 2,397 registers and 28 M9Ks: it
-uses 839 fewer registers than the old pair, and leaves 10 of the 38
-practical core M9Ks unused, so the combined board plus core is 36/46 M9Ks
-(board ROM/RAM uses 8).  The parallel-lookup cache and nonblocking write
-buffer add about 362 LEs and 338 registers over the earlier scan-based
-cache while using four fewer M9Ks net.
+DMA, cache, write buffer and burst prefetch is 8,059 LEs, 2,466 registers
+and 28 M9Ks: it uses 770 fewer registers than the old pair, and leaves 10
+of the 38 practical core M9Ks unused, so the combined board plus core is
+36/46 M9Ks (board ROM/RAM uses 8).  The parallel-lookup cache, nonblocking
+write buffer and burst prefetch add about 570 LEs and 407 registers over
+the earlier scan-based cache while using four fewer M9Ks net.
 The cache and DMA are the two largest additions over the initial core;
 the 4096-word 42-bit control store, expanded decoder, DMA register file
 and cache storage account for 28 of the 46 M9Ks (48% of block memory
@@ -416,3 +432,9 @@ integration.
   and 64 LEs; it allows cacheable writes to retire before the external
   write-through cycle completes while still blocking a second write or
   any external bus access until the in-flight write drains.
+- Burst fill uses a small background state machine (`P_IDLE`/`P_REQ`/
+  `P_GAP`/`P_WR`), an 8-bit remaining-offset mask, and a shadow valid mask
+  for the prefetch line.  The shadow mask prevents a late prefetch byte
+  from overwriting a CPU store or fill; the engine commits only in cache
+  RAM slots that do not disturb the CPU lookup/fill pipeline.  It adds
+  about 208 LEs and 69 registers over the non-burst cache.
