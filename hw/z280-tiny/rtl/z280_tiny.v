@@ -1080,6 +1080,7 @@ module z280_exec (
     assign fetch_cacheable = fx_cacheable;
 
     wire mem_phys = uopt[0];
+    wire mem_autoinc = uopt[2];
     wire dx_fault;
     wire [4:0] dx_pi;
     wire [23:0] dx_pa;
@@ -1439,6 +1440,10 @@ module z280_exec (
 
     // condition evaluation
     reg cond_true;
+    // Fault is tested in the same control word as the memory operation.
+    // Use the current translation result rather than a stale fault bit.
+    wire mem_fault_cond = (uop == OP_MEM_RD || uop == OP_MEM_WR) &&
+                          !bus_started && data_xfault;
     always @* begin
         case (ucond)
         5'd1: cond_true = 1'b1;
@@ -1452,7 +1457,8 @@ module z280_exec (
         5'd9: cond_true = rf_f[7];
         5'd10: cond_true = tag_user;
         5'd11: cond_true = ~tag_user;
-        5'd12: cond_true = fault;
+        5'd12: cond_true = (uop == OP_MEM_RD || uop == OP_MEM_WR) ?
+                               mem_fault_cond : fault;
         5'd13: cond_true = tag_user && tcr[2];
         5'd14: cond_true = (im == 2'd2);
         5'd15: cond_true = (b_pfx == 2'd0);
@@ -1932,6 +1938,8 @@ module z280_exec (
                             x_wdata <= src_a;
                             bus_started <= 1'b1;
                             fault <= 1'b0;
+                            if (mem_autoinc)
+                                mar <= mar + 24'd1;
                             if (uop == OP_MEM_WR && !mem_phys)
                                 pdr_mod[data_xpi] <= 1'b1;
                         end

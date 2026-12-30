@@ -133,7 +133,7 @@ bus cycle starts.
 - Control store: 42-bit microinstructions in M9K block ROM:
   `op[4:0]`, `a[5:0]`, `b[5:0]`, `opt[6:0]`, `cond[5:0]`,
   `target[11:0]`.
-- `z280_ucode_lo/hi.hex` currently have **2790 valid microcode words**
+- `z280_ucode_lo/hi.hex` currently have **2556 valid microcode words**
   (padded to 4096); the 21-bit halves let Quartus infer the control store
   as M9K block ROMs rather than logic.  The decoder ROM has separate
   base, DD, FD, ED, DD+ED, FD+ED and CB tables for Z280's
@@ -366,8 +366,8 @@ Quartus Prime 22.1std.2 Lite, EP4CE10F17C8, no pin/time constraints
 
 | resource | used |
 |---|---:|
-| logic elements | 8,059 / 10,320 (78%) |
-| combinational functions | 7,519 / 10,320 (73%) |
+| logic elements | 8,096 / 10,320 (78%) |
+| combinational functions | 7,546 / 10,320 (73%) |
 | dedicated registers | 2,466 / 10,320 (24%) |
 | M9K blocks | 28 / 46 (61%) |
 | block memory bits | 205,568 / 423,936 (48%) |
@@ -380,11 +380,11 @@ conservative full-board baseline of 7,413 LEs / 8,935 register slots / 38
 M9Ks for a replacement CPU core.  The 7,413-LE figure is a conservative
 starting point from unoptimized board logic, not an EP4CE10 hard limit;
 the device hard limits are 10,320 LEs and 46 M9Ks.  The tiny core with
-DMA, cache, write buffer and burst prefetch is 8,059 LEs, 2,466 registers
+DMA, cache, write buffer and burst prefetch is 8,096 LEs, 2,466 registers
 and 28 M9Ks: it uses 770 fewer registers than the old pair, and leaves 10
 of the 38 practical core M9Ks unused, so the combined board plus core is
 36/46 M9Ks (board ROM/RAM uses 8).  The parallel-lookup cache, nonblocking
-write buffer and burst prefetch add about 570 LEs and 407 registers over
+write buffer and burst prefetch add about 607 LEs and 407 registers over
 the earlier scan-based cache while using four fewer M9Ks net.
 The cache and DMA are the two largest additions over the initial core;
 the 4096-word 42-bit control store, expanded decoder, DMA register file
@@ -436,6 +436,12 @@ integration.
   and 64 LEs; it allows cacheable writes to retire before the external
   write-through cycle completes while still blocking a second write or
   any external bus access until the in-flight write drains.
+- Microcode uses the existing per-word condition/target field horizontally:
+  memory accesses carry their own fault branch and prefix checks ride on
+  `MAR_SET`, while `MEM_RD`/`MEM_WR` `opt[2]` auto-increments `MAR` at
+  bus launch so word accesses do not spend a separate `MAR_INC` word.
+  This cut the control store from 2,790 to 2,556 words at essentially no
+  area cost.
 - Burst fill uses a small background state machine (`P_IDLE`/`P_REQ`/
   `P_GAP`/`P_WR`), an 8-bit remaining-offset mask, and a shadow valid mask
   for the prefetch line.  The shadow mask prevents a late prefetch byte
