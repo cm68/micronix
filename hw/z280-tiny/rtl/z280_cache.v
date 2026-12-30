@@ -4,7 +4,10 @@
 // All 16 tags are held in flip-flops and compared in parallel in one
 // cycle.  Data bytes live in one 256 x 8 M9K and per-line byte-valid
 // masks in one 16 x 16 M9K.  Cache read hits complete in two core clocks
-// (lookup + data read) without an external bus cycle.
+// (lookup + data read) without an external bus cycle.  Cacheable data
+// writes use a single-entry write buffer so write-through cycles drain in
+// the background while execution continues; another write, or an external
+// bus access, stalls until that write has drained.
 
 `default_nettype none
 
@@ -121,12 +124,22 @@ module z280_cache (
         C_CHECK = 3'd2,
         C_BUS   = 3'd3,
         C_FILL  = 3'd4,
-        C_DONE  = 3'd5;
+        C_DONE  = 3'd5,
+        C_WAIT  = 3'd6;
 
     reg [2:0] state;
     reg       req_fetch;
     reg       req_direct;
     reg [7:0] result_data;
+
+    // Single-entry write-through buffer and background drain engine.
+    localparam [1:0] D_IDLE = 2'd0, D_REQ = 2'd1, D_GAP = 2'd2;
+    reg [1:0]  dstate;
+    reg        wb_valid;
+    reg [23:0] wb_pa;
+    reg [7:0]  wb_data;
+    wire       wb_busy = (dstate != D_IDLE);
+    wire       bus_ready = !wb_valid && !wb_busy;
 
     wire [23:0] cur_pa = req_fetch ? fetch_pa : x_pa;
     wire [19:0] cur_tag = cur_pa[23:4];
@@ -179,6 +192,7 @@ module z280_cache (
     wire fixed = ccr[7];
     wire fetch_en = !ccr[6] && fetch_cacheable && !fetch_nocache;
     wire data_rd_en = !ccr[5] && data_cacheable && !data_nocache;
+    wire write_cache_en = !ccr[5] && data_cacheable && !data_nocache;
     wire read_en = req_fetch ? fetch_en : data_rd_en;
     wire wr_lru_en = !ccr[5] && data_cacheable;
 
@@ -192,7 +206,14 @@ module z280_cache (
     wire fixed_wr_hit = ccheck && fixed && is_write && line_ok;
     wire serve_hit = ccheck && is_read && line_ok &&
                      (fixed || (read_en && valid_byte));
-    wire check_done = ccheck && !dma_busy && (serve_hit || fixed_wr_hit);
+    // Cacheable memory writes complete as soon as the buffer is free;
+    // if a previous write is still in flight they stall in C_CHECK.
+    wire buf_wr_acc = ccheck && !dma_busy && is_write && !fixed &&
+                      write_cache_en && !wb_valid;
+    wire buf_wr_hit = buf_wr_acc && line_ok;
+    wire read_served = ccheck && !dma_busy && serve_hit;
+    wire check_done = ccheck && !dma_busy &&
+                      (serve_hit || fixed_wr_hit || buf_wr_acc);
 
     wire fill_read = req_fetch || !x_we;
     wire fill_write = !req_fetch && x_we;
@@ -205,13 +226,14 @@ module z280_cache (
     // Data RAM (8 bits) and valid-mask RAM (16 bits per line).  The
     // valid-mask RAM read address is the matched line during lookup and
     // the written line during fill.
-    wire dram_we = fixed_wr_hit && !dma_busy || fill_alloc || fill_update;
+    wire dram_we = fixed_wr_hit && !dma_busy || buf_wr_hit ||
+                   fill_alloc || fill_update;
     wire [3:0] dram_line = fill_alloc ? alloc_line : hit_line;
     wire [3:0] dram_off = cur_off;
     wire [7:0] dram_wdata = fill_read ? result_data : x_wdata;
     wire [7:0] dram_addr = {dram_line, dram_off};
 
-    wire vram_we = fill_alloc || fill_update;
+    wire vram_we = buf_wr_hit || fill_alloc || fill_update;
     wire [3:0] vram_line = fill_alloc ? alloc_line : hit_line;
     wire [3:0] vram_addr = (state == C_FILL) ? vram_line : hit_line;
     wire [15:0] byte_onehot = 16'h0001 << cur_off;
@@ -228,18 +250,22 @@ module z280_cache (
     );
 
     // LRU and line state updates
-    wire lru_upd = (check_done && !fixed && read_en) || fill_alloc ||
-                   (fill_hit_read && read_en) ||
+    wire lru_upd = (read_served && !fixed && read_en) ||
+                   (buf_wr_hit && wr_lru_en) ||
+                   fill_alloc || (fill_hit_read && read_en) ||
                    (fill_hit_write && wr_lru_en);
     assign lru_upd_line = fill_alloc ? alloc_line : hit_line;
 
-    assign cb_req = (state == C_BUS);
-    assign cb_we = req_fetch ? 1'b0 : x_we;
-    assign cb_io = req_direct ? x_io : 1'b0;
-    assign cb_pa = cur_pa;
-    assign cb_wdata = x_wdata;
-    assign cb_m1n = req_fetch ? 1'b0 :
-                    ((req_direct && x_inta) ? 1'b0 : 1'b1);
+    wire cpu_bus = (state == C_BUS);
+    wire wb_bus = (dstate == D_REQ);
+    assign cb_req = cpu_bus || wb_bus;
+    assign cb_we = cpu_bus ? (req_fetch ? 1'b0 : x_we) : 1'b1;
+    assign cb_io = cpu_bus ? (req_direct ? x_io : 1'b0) : 1'b0;
+    assign cb_pa = cpu_bus ? cur_pa : wb_pa;
+    assign cb_wdata = cpu_bus ? x_wdata : wb_data;
+    assign cb_m1n = cpu_bus ?
+                    (req_fetch ? 1'b0 :
+                     ((req_direct && x_inta) ? 1'b0 : 1'b1)) : 1'b1;
 
     wire done_allow = check_done || ((state == C_DONE) && !dma_busy);
     wire [7:0] done_data = (state == C_CHECK) ? dram_q : result_data;
@@ -266,7 +292,7 @@ module z280_cache (
                         req_fetch <= 1'b0;
                         if (x_io || x_inta) begin
                             req_direct <= 1'b1;
-                            state <= C_BUS;
+                            state <= bus_ready ? C_BUS : C_WAIT;
                         end else begin
                             req_direct <= 1'b0;
                             state <= C_LOOK;
@@ -285,13 +311,23 @@ module z280_cache (
 
             C_CHECK: begin
                 if (!dma_busy) begin
-                    if (serve_hit || fixed_wr_hit) begin
+                    if (serve_hit || fixed_wr_hit || buf_wr_acc) begin
                         result_data <= dram_q;
                         state <= C_IDLE;
-                    end else begin
+                    end else if (is_write && !fixed && write_cache_en) begin
+                        // A previous write is still in flight; block.
+                        state <= C_CHECK;
+                    end else if (bus_ready) begin
                         state <= C_BUS;
+                    end else begin
+                        state <= C_WAIT;
                     end
                 end
+            end
+
+            C_WAIT: begin
+                if (!dma_busy && bus_ready)
+                    state <= C_BUS;
             end
 
             C_BUS: begin
@@ -330,6 +366,37 @@ module z280_cache (
             end
             if (purge && !fixed)
                 line_en <= 16'h0000;
+        end
+    end
+
+    // Background write-through drain: hold the external bus until done,
+    // then leave one gap cycle so the CDC bridge can drop cb_req.
+    always @(posedge clk) begin
+        if (!reset_n) begin
+            dstate <= D_IDLE;
+            wb_valid <= 1'b0;
+            wb_pa <= 24'd0;
+            wb_data <= 8'h00;
+        end else begin
+            if (buf_wr_acc) begin
+                wb_valid <= 1'b1;
+                wb_pa <= cur_pa;
+                wb_data <= x_wdata;
+            end
+            case (dstate)
+            D_IDLE: begin
+                if (wb_valid && !dma_busy && (state != C_BUS))
+                    dstate <= D_REQ;
+            end
+            D_REQ: begin
+                if (cb_done) begin
+                    wb_valid <= 1'b0;
+                    dstate <= D_GAP;
+                end
+            end
+            D_GAP: dstate <= D_IDLE;
+            default: dstate <= D_IDLE;
+            endcase
         end
     end
 

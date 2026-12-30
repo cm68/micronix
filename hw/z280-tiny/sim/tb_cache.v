@@ -48,6 +48,20 @@ module tb;
         end
     end
 
+    integer wb_retire, write_stall, wr_accept_count, wr_accept_after_bus;
+    always @(posedge clk) begin
+        if (dut.u_cache.wb_valid && dut.retire_pulse)
+            wb_retire <= wb_retire + 1;
+        if (dut.u_cache.state == 3'd2 && dut.u_cache.is_write &&
+            dut.u_cache.write_cache_en && dut.u_cache.wb_valid)
+            write_stall <= write_stall + 1;
+        if (dut.u_cache.buf_wr_acc) begin
+            wr_accept_count <= wr_accept_count + 1;
+            if (data_writes > 0)
+                wr_accept_after_bus <= wr_accept_after_bus + 1;
+        end
+    end
+
     task check(input [639:0] what, input ok);
         begin
             if (!ok) begin
@@ -89,6 +103,9 @@ module tb;
                 $display("TIMEOUT pc=%04x state=%0d cstate=%0d",
                          dut.u_front.pc, dut.u_cache.state, dut.cstate);
                 fail = fail + 1;
+            end else begin
+                while (dut.u_cache.wb_valid || dut.u_cache.dstate != 2'd0)
+                    @(posedge clk);
             end
         end
     endtask
@@ -110,6 +127,8 @@ module tb;
 
     initial begin
         fail = 0;
+        wb_retire = 0; write_stall = 0;
+        wr_accept_count = 0; wr_accept_after_bus = 0;
 
         // ------------------------------------------------------
         // 1. Reset default: instruction cache only, data uncached
@@ -374,6 +393,37 @@ module tb;
               reads_at[16'h2001] == 1);
         check("invalid byte then hit value",
               dut.u_exec.rf[7] == 8'h22 && mem[16'h2001] == 8'h22);
+
+        // ------------------------------------------------------
+        // 14. Write buffer: nonblocking write, next write stalls
+        // ------------------------------------------------------
+        clear_mem();
+        wb_retire = 0; write_stall = 0;
+        wr_accept_count = 0; wr_accept_after_bus = 0;
+        at = 16'h0100;
+        set_ccr(8'h00);               // instruction + data cache
+        ld_hl(16'h2000);
+        p8(8'h7e);                    // allocate line
+        p8(8'h31); p16(16'h2002);     // LD SP,2002
+        p8(8'h01); p16(16'h1234);     // LD BC,1234
+        p8(8'hc5);                    // PUSH BC: two back-to-back writes
+        p8(8'h00); p8(8'h00);         // NOPs execute while write drains
+        ld_hl(16'h2000);
+        p8(8'h7e);                    // hit cached low byte (34)
+        p8(8'h2c);                    // INC L
+        p8(8'h7e);                    // hit cached high byte (12)
+        p8(8'h76);
+        do_reset();
+        run_halt(16000);
+        check("write buffer overlaps execution",
+              wb_retire > 0);
+        check("write buffer blocks while write in flight",
+              write_stall > 0 && wr_accept_count == 2 &&
+              wr_accept_after_bus == 1);
+        check("buffered writes drain in order",
+              data_reads == 1 && data_writes == 2 &&
+              mem[16'h2000] == 8'h34 && mem[16'h2001] == 8'h12 &&
+              dut.u_exec.rf[7] == 8'h12);
 
         $display("fail=%0d cycles=%0d", fail, cycles);
         $finish;
