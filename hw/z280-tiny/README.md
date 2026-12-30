@@ -20,7 +20,7 @@ without designing random-logic FSMs.
 | `rtl/z280_dma.v` | four-channel on-chip DMA controller and register file |
 | `rtl/z280_cache.v` | 256-byte fully-associative on-chip cache and fixed-address memory |
 | `gen/gen_core.py` | microcode assembler + decoder-table generator |
-| `rtl/z280_ucode.hex` | generated 4096 x 42-bit control-store image (inspection) |
+| `rtl/z280_ucode.hex` | generated 4096 x 48-bit control-store image (inspection) |
 | `rtl/z280_ucode_lo.hex`, `rtl/z280_ucode_hi.hex` | two 21-bit block-ROM halves used by the fitter |
 | `rtl/z280_decode.hex` | generated 2048 x 16-bit prefix/opcode decoder table |
 | `rtl/z280_defs.vh` | generated trap microcode entry addresses |
@@ -130,11 +130,12 @@ bus cycle starts.
 
 ### Microcode engine (`z280_exec`)
 
-- Control store: 42-bit microinstructions in M9K block ROM:
+- Control store: 48-bit microinstructions in M9K block ROM:
   `op[4:0]`, `a[5:0]`, `b[5:0]`, `opt[6:0]`, `cond[5:0]`,
-  `target[11:0]`.
-- `z280_ucode_lo/hi.hex` currently have **2556 valid microcode words**
-  (padded to 4096); the 21-bit halves let Quartus infer the control store
+  `target[11:0]`, `useq[1:0]` (none/call/uret/retire) and `hctl[3:0]`
+  (main-result-to-MAR and main-result-to-PC horizontal bypasses).
+- `z280_ucode_lo/hi.hex` currently have **1872 valid microcode words**
+  (padded to 4096); the 24-bit halves let Quartus infer the control store
   as M9K block ROMs rather than logic.  The decoder ROM has separate
   base, DD, FD, ED, DD+ED, FD+ED and CB tables for Z280's
   super-extended prefixed addressing forms.
@@ -366,11 +367,11 @@ Quartus Prime 22.1std.2 Lite, EP4CE10F17C8, no pin/time constraints
 
 | resource | used |
 |---|---:|
-| logic elements | 8,096 / 10,320 (78%) |
-| combinational functions | 7,546 / 10,320 (73%) |
+| logic elements | 8,312 / 10,320 (81%) |
+| combinational functions | 7,718 / 10,320 (75%) |
 | dedicated registers | 2,466 / 10,320 (24%) |
-| M9K blocks | 28 / 46 (61%) |
-| block memory bits | 205,568 / 423,936 (48%) |
+| M9K blocks | 30 / 46 (65%) |
+| block memory bits | 221,952 / 423,936 (52%) |
 | user I/O pins | 76 / 180 (42%, unconstrained) |
 
 For comparison, the current T80 + `mpz80_seq` pair in `v11_top` uses
@@ -380,15 +381,16 @@ conservative full-board baseline of 7,413 LEs / 8,935 register slots / 38
 M9Ks for a replacement CPU core.  The 7,413-LE figure is a conservative
 starting point from unoptimized board logic, not an EP4CE10 hard limit;
 the device hard limits are 10,320 LEs and 46 M9Ks.  The tiny core with
-DMA, cache, write buffer and burst prefetch is 8,096 LEs, 2,466 registers
-and 28 M9Ks: it uses 770 fewer registers than the old pair, and leaves 10
-of the 38 practical core M9Ks unused, so the combined board plus core is
-36/46 M9Ks (board ROM/RAM uses 8).  The parallel-lookup cache, nonblocking
-write buffer and burst prefetch add about 607 LEs and 407 registers over
-the earlier scan-based cache while using four fewer M9Ks net.
+DMA, cache, write buffer, burst prefetch and horizontal microcode is
+8,312 LEs, 2,466 registers and 30 M9Ks: it uses 770 fewer registers than
+the old pair, and leaves 8 of the 38 practical core M9Ks unused, so the
+combined board plus core is 38/46 M9Ks (board ROM/RAM uses 8).  The
+parallel-lookup cache, nonblocking write buffer, burst prefetch and
+horizontal microcode fields add about 823 LEs and 407 registers over the
+earlier scan-based cache while using two fewer M9Ks net.
 The cache and DMA are the two largest additions over the initial core;
-the 4096-word 42-bit control store, expanded decoder, DMA register file
-and cache storage account for 28 of the 46 M9Ks (48% of block memory
+the 4096-word 48-bit control store, expanded decoder, DMA register file
+and cache storage account for 30 of the 46 M9Ks (52% of block memory
 bits).
 A 100-iteration 16-bit arithmetic loop dropped from
 18,405 to 14,599 core clocks under the byte-serialized front-end fetch
@@ -399,7 +401,7 @@ integration.
 
 ## Design notes for area
 
-- The control store (two 21-bit halves) and decoder table live in M9K
+- The control store (two 24-bit halves) and decoder table live in M9K
   block memory.  The split halves let Quartus infer the 4096-word
   control store as block ROM instead of logic cells.
 - Why microcode + a decoupled decoder: the Z280 has many irregular
@@ -436,12 +438,15 @@ integration.
   and 64 LEs; it allows cacheable writes to retire before the external
   write-through cycle completes while still blocking a second write or
   any external bus access until the in-flight write drains.
-- Microcode uses the existing per-word condition/target field horizontally:
-  memory accesses carry their own fault branch and prefix checks ride on
-  `MAR_SET`, while `MEM_RD`/`MEM_WR` `opt[2]` auto-increments `MAR` at
-  bus launch so word accesses do not spend a separate `MAR_INC` word.
-  This cut the control store from 2,790 to 2,556 words at essentially no
-  area cost.
+- Microcode uses horizontal fields aggressively: conditions/branches ride
+  on the operation word, ALU/CB flag results and `EVAL_CC` results forward
+  into the same-word branch condition, the main result can load `MAR` or
+  `PC` in the same cycle (`hctl`), and `useq` folds call/return/retire
+  sequencing onto an operation word.  Memory words also carry their fault
+  branch and `MAR+1` auto-increment at bus launch.  This cut the control
+  store from 2,790 to 1,872 words and removed the separate retire word from
+  most instructions, at the cost of 216 LEs and two M9Ks for the wider
+  control word.
 - Burst fill uses a small background state machine (`P_IDLE`/`P_REQ`/
   `P_GAP`/`P_WR`), an 8-bit remaining-offset mask, and a shadow valid mask
   for the prefetch line.  The shadow mask prevents a late prefetch byte

@@ -982,8 +982,8 @@ module z280_exec (
 
     // microcode ROM: two 20-bit halves so each fits an altsyncram
     // block-ROM inference cleanly (depth 1024)
-    reg [20:0] urom_lo [0:4095];
-    reg [20:0] urom_hi [0:4095];
+    reg [23:0] urom_lo [0:4095];
+    reg [23:0] urom_hi [0:4095];
     initial begin
         $readmemh("rtl/z280_ucode_lo.hex", urom_lo);
         $readmemh("rtl/z280_ucode_hi.hex", urom_hi);
@@ -1030,8 +1030,8 @@ module z280_exec (
     reg [1:0]  state;
     reg [11:0] upc;
     reg [11:0] rom_addr;
-    reg [20:0] uir_lo, uir_hi;
-    wire [41:0] uir = {uir_hi, uir_lo};
+    reg [23:0] uir_lo, uir_hi;
+    wire [47:0] uir = {uir_hi, uir_lo};
     reg [11:0] ret_stk [0:3];
     reg [2:0]  ret_sp;
     reg        fault;
@@ -1053,6 +1053,8 @@ module z280_exec (
     wire [6:0] uopt  = uir[23:17];
     wire [5:0] ucond = uir[29:24];
     wire [11:0] utgt = uir[41:30];
+    wire [1:0] useq  = uir[43:42];
+    wire [3:0] hctl  = uir[47:44];
 
     // --------------------------------------------------------------
     // flattened PDR view for the combinational translation blocks
@@ -1440,6 +1442,16 @@ module z280_exec (
 
     // condition evaluation
     reg cond_true;
+    // Horizontal forwarding: a branch condition in the same control word
+    // as an ALU/CB/flag-move operation sees the newly computed flags, and
+    // one in the same word as EVAL_CC sees the newly evaluated condition.
+    wire cb_updates_flags = !((b_ir[7:6] == 2'b10) || (b_ir[7:6] == 2'b11));
+    wire alu_updates_flags = (((uop == OP_ALU) || (uop == OP_ALU_IR)) && !alu_nf) ||
+                             ((uop == OP_ALU_CB) && cb_updates_flags);
+    wire [7:0] f_cond = alu_updates_flags ?
+                        ((uop == OP_ALU_CB) ? cb_fout : alu_fout) :
+                        ((uop == OP_MOV && !uopt[6] && ua == 6'd6) ? src_b : rf_f);
+    wire cc_cond = (uop == OP_EVAL_CC) ? cc_now : cc_true;
     // Fault is tested in the same control word as the memory operation.
     // Use the current translation result rather than a stale fault bit.
     wire mem_fault_cond = (uop == OP_MEM_RD || uop == OP_MEM_WR) &&
@@ -1447,14 +1459,14 @@ module z280_exec (
     always @* begin
         case (ucond)
         5'd1: cond_true = 1'b1;
-        5'd2: cond_true = rf_f[6];
-        5'd3: cond_true = ~rf_f[6];
-        5'd4: cond_true = rf_f[0];
-        5'd5: cond_true = ~rf_f[0];
+        5'd2: cond_true = f_cond[6];
+        5'd3: cond_true = ~f_cond[6];
+        5'd4: cond_true = f_cond[0];
+        5'd5: cond_true = ~f_cond[0];
         5'd6: cond_true = (im == 2'd0);
         5'd7: cond_true = (im == 2'd1);
-        5'd8: cond_true = ~rf_f[7];
-        5'd9: cond_true = rf_f[7];
+        5'd8: cond_true = ~f_cond[7];
+        5'd9: cond_true = f_cond[7];
         5'd10: cond_true = tag_user;
         5'd11: cond_true = ~tag_user;
         5'd12: cond_true = (uop == OP_MEM_RD || uop == OP_MEM_WR) ?
@@ -1462,8 +1474,8 @@ module z280_exec (
         5'd13: cond_true = tag_user && tcr[2];
         5'd14: cond_true = (im == 2'd2);
         5'd15: cond_true = (b_pfx == 2'd0);
-        5'd16: cond_true = cc_true;
-        5'd17: cond_true = ~cc_true;
+        5'd16: cond_true = cc_cond;
+        5'd17: cond_true = ~cc_cond;
         5'd18: cond_true = trap_has_reason;
         5'd19: cond_true = ~trap_has_reason;
         5'd20: cond_true = (b_ir[7:6] == 2'b01);
@@ -1513,17 +1525,55 @@ module z280_exec (
     assign dma_reg_wdata = {io_wr_hi_w, io_wr_lo_w};
 
     // --------------------------------------------------------------
+    // horizontal result bypass and sequencing helpers
+    // --------------------------------------------------------------
+    reg [15:0] op_res16;
+    always @* begin
+        case (uop)
+        OP_ALU, OP_ALU_IR:
+            op_res16 = uopt[6] ? alu_res : {8'h00, alu_res[7:0]};
+        OP_ALU_CB:
+            op_res16 = {8'h00, cb_res};
+        OP_MOV:
+            op_res16 = uopt[6] ? src_pair_b : {8'h00, src_b};
+        OP_RD_DYN:
+            op_res16 = uopt[6] ? rd_dyn_pair : {8'h00, rd_dyn_val};
+        OP_CTL_RD:
+            op_res16 = uopt[6] ? ctl_rd_val :
+                       (uopt[3] ? {8'h00, ctl_rd_val[15:8]} :
+                                  {8'h00, ctl_rd_val[7:0]});
+        default:
+            op_res16 = 16'h0000;
+        endcase
+    end
+    reg [15:0] pc_set_val;
+    always @* begin
+        if (uopt[6])
+            pc_set_val = src_pair_a;
+        else case (uopt[1:0])
+        2'd0: pc_set_val = {src_b, src_a};
+        2'd1: pc_set_val = tag_nextpc + {{8{src_a[7]}}, src_a};
+        2'd2: pc_set_val = mar[15:0];
+        default: pc_set_val = {8'h00, b_ir & 8'h38};
+        endcase
+    end
+    wire branch_taken = (ucond != 6'd0) && cond_true;
+    wire seq_call = (uop == OP_UCALL) || (useq == 2'd1 && !branch_taken);
+    wire seq_uret = (uop == OP_URET) || (useq == 2'd2 && !branch_taken);
+    wire seq_retire = (uop == OP_RETIRE) || (useq == 2'd3 && !branch_taken);
+
+    // --------------------------------------------------------------
     // next microcode address
     // --------------------------------------------------------------
     reg [11:0] next_upc;
     always @* begin
-        if (ucond != 5'd0 && cond_true)
+        if (ucond != 6'd0 && cond_true)
             next_upc = utgt;
         else
             next_upc = upc + 12'd1;
-        if (uop == OP_UCALL)
+        if (uop == OP_UCALL || (useq == 2'd1 && !branch_taken))
             next_upc = utgt;
-        else if (uop == OP_URET)
+        else if (uop == OP_URET || (useq == 2'd2 && !branch_taken))
             next_upc = (ret_sp != 3'd0) ? ret_stk[ret_sp - 3'd1] : 12'd0;
     end
 
@@ -2096,26 +2146,9 @@ module z280_exec (
                     end
                     OP_PC_SET: begin
                         pc_we <= 1'b1;
-                        if (uopt[6])
-                            pc_new <= src_pair_a;
-                        else case (uopt[1:0])
-                        2'd0: pc_new <= {src_b, src_a};
-                        2'd1: pc_new <= tag_nextpc + {{8{src_a[7]}}, src_a};
-                        2'd2: pc_new <= mar[15:0];
-                        default: pc_new <= {8'h00, b_ir & 8'h38};
-                        endcase
+                        pc_new <= pc_set_val;
                     end
                     OP_SWAP_SP: ;
-                    OP_UCALL: begin
-                        if (ret_sp < 3'd4) begin
-                            ret_stk[ret_sp[1:0]] <= upc + 12'd1;
-                            ret_sp <= ret_sp + 3'd1;
-                        end
-                    end
-                    OP_URET: begin
-                        if (ret_sp != 3'd0)
-                            ret_sp <= ret_sp - 3'd1;
-                    end
                     OP_HALT: begin
                         halted <= 1'b1;
                     end
@@ -2140,18 +2173,6 @@ module z280_exec (
                         if (!uopt[0])
                             f_reg <= f_arch;
                     end
-                    OP_RETIRE: begin
-                        state <= CPU_RET;
-                        retire_pulse <= 1'b1;
-                        retire_pc <= pc_new;
-                        bus_started <= 1'b0;
-                        force_sys <= 1'b0;
-                        force_user <= 1'b0;
-                        force_prog <= 1'b0;
-                        for (i = 0; i < 16; i = i + 1)
-                            rp_arch[i] <= rp[i];
-                        f_arch <= f_reg;
-                    end
                     default: ;
                     endcase
                 end
@@ -2170,8 +2191,52 @@ module z280_exec (
                         rp[rf_wpair_c][15:8] <= rf_wdata_c[15:8];
                 end
 
+                // horizontal result bypasses (MAR or PC loaded from the
+                // main operation's result in the same cycle)
+                if (advance) begin
+                    if (hctl[0])
+                        mar <= {8'h00, op_res16};
+                    if (hctl[1]) begin
+                        pc_we <= 1'b1;
+                        pc_new <= op_res16;
+                    end
+                end
+
+                // microcode call/return stack and deferred retire
+                if (advance && seq_call) begin
+                    if (ret_sp < 3'd4) begin
+                        ret_stk[ret_sp[1:0]] <= upc + 12'd1;
+                        ret_sp <= ret_sp + 3'd1;
+                    end
+                end
+                if (advance && seq_uret) begin
+                    if (ret_sp != 3'd0)
+                        ret_sp <= ret_sp - 3'd1;
+                end
+                if (advance && seq_retire) begin
+                    state <= CPU_RET;
+                    retire_pulse <= 1'b1;
+                    retire_pc <= (uop == OP_PC_SET) ? pc_set_val :
+                                 (hctl[1] ? op_res16 : pc_new);
+                    bus_started <= 1'b0;
+                    force_sys <= 1'b0;
+                    force_user <= 1'b0;
+                    force_prog <= 1'b0;
+                    for (i = 0; i < 16; i = i + 1) begin
+                        if (rf_we_c && rf_wpair_c == i[3:0]) begin
+                            rp_arch[i][7:0] <= rf_wbytes_c[0] ?
+                                               rf_wdata_c[7:0] : rp[i][7:0];
+                            rp_arch[i][15:8] <= rf_wbytes_c[1] ?
+                                                rf_wdata_c[15:8] : rp[i][15:8];
+                        end else begin
+                            rp_arch[i] <= rp[i];
+                        end
+                    end
+                    f_arch <= f_we_c ? f_wd_c : f_reg;
+                end
+
                 // advance microsequencer unless waiting for bus/fault
-                if (advance && !(uop == OP_RETIRE)) begin
+                if (advance && !seq_retire) begin
                     upc <= next_upc;
                     rom_addr <= next_upc;
                     state <= CPU_FETCH;

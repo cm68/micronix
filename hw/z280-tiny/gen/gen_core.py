@@ -6,8 +6,8 @@ The CPU is a two-part machine:
     (prefix, opcode, up to three operand bytes, pc start/next);
   * a microcoded engine executes the bundle from a control-store ROM.
 
-This script writes rtl/z280_ucode.hex (40-bit microinstructions),
-rtl/z280_decode.hex (1024 x 16-bit decoder table) and rtl/z280_defs.vh.
+This script writes rtl/z280_ucode.hex (48-bit microinstructions),
+rtl/z280_decode.hex (2048 x 16-bit decoder table) and rtl/z280_defs.vh.
 """
 
 import os
@@ -16,13 +16,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RTL = os.path.join(HERE, "..", "rtl")
 
 # ----------------------------------------------------------------------
-# microinstruction format (40 bits)
+# microinstruction format (48 bits)
 #   bits  0.. 4  op
 #   bits  5..10  a
 #   bits 11..16  b
 #   bits 17..23  opt
-#   bits 24..28  cond
-#   bits 29..39  target (11 bits, 2048 words)
+#   bits 24..29  cond (6 bits, up to 64 conditions)
+#   bits 30..41  target / branch or call target (12 bits, 4096 words)
+#   bits 42..43  useq: 0 none, 1 call, 2 uret, 3 retire
+#   bits 44..47  hctl: bit0 result->MAR, bit1 result->PC
 # ----------------------------------------------------------------------
 OPS = [
     "NOP", "MOV", "MAR_SET", "MAR_INC", "MAR_DEC", "MAR_ADD8",
@@ -96,39 +98,92 @@ R8M = [B, C, D, E, H, L, -1, A]
 # standard cc: 0 NZ, 1 Z, 2 NC, 3 C, 4 PO, 5 PE, 6 P, 7 M
 # JR layouts: 0 NZ, 1 Z, 2 NC, 3 C
 
+SEQ_NONE, SEQ_CALL, SEQ_URET, SEQ_RETIRE = 0, 1, 2, 3
+H_MAR, H_PC = 1, 2
+
 class Asm:
     def __init__(self):
         self.code = []
         self.labels = {}
         self.fix = []  # (index, label)
+        self.label_at = set()
+        self.last_res_pair = None
 
     def label(self, name):
         if name in self.labels:
             raise RuntimeError("duplicate label " + name)
         self.labels[name] = len(self.code)
+        self.label_at.add(len(self.code))
+        self.last_res_pair = None
 
-    def emit(self, op, a=0, b=0, opt=0, cond=SEQ, tgt=0):
+    def _attach_ok(self):
+        return (bool(self.code) and len(self.code) not in self.label_at and
+                self.code[-1][6] == SEQ_NONE and
+                self.code[-1][0] not in (OP["UCALL"], OP["URET"],
+                                         OP["RETIRE"]))
+
+    def _set_target(self, idx, tgt):
+        if isinstance(tgt, str):
+            self.fix.append((idx, tgt))
+            self.code[idx][5] = 0
+        else:
+            self.code[idx][5] = tgt & 4095
+
+    def emit(self, op, a=0, b=0, opt=0, cond=SEQ, tgt=0,
+             useq=SEQ_NONE, hctl=0):
         if isinstance(op, str):
             op = OP[op]
         if isinstance(cond, str):
             cond = COND[cond]
+        if op == OP["RETIRE"] and useq == SEQ_NONE:
+            if (self._attach_ok() and self.code[-1][4] in
+                    (SEQ, COND["FAULT"])):
+                # Retire rides on the final operation.  If the same word
+                # also branches (e.g. a memory fault), the branch wins and
+                # the instruction retires only on the fall-through path.
+                self.code[-1][6] = SEQ_RETIRE
+                self.last_res_pair = None
+                return len(self.code) - 1
         idx = len(self.code)
         if isinstance(tgt, str):
             self.fix.append((idx, tgt))
             tgt = 0
-        self.code.append([op, a & 63, b & 63, opt & 127, cond & 63, tgt & 4095])
+        self.code.append([op, a & 63, b & 63, opt & 127, cond & 63,
+                          tgt & 4095, useq & 3, hctl & 15])
+        self.last_res_pair = None
         return idx
 
     def jmp(self, label):
+        if self._attach_ok() and self.code[-1][4] == SEQ:
+            self._set_target(len(self.code) - 1, label)
+            self.code[-1][4] = ALW
+            self.last_res_pair = None
+            return len(self.code) - 1
         return self.emit("NOP", cond=ALW, tgt=label)
 
     def jif(self, cond, label):
+        if isinstance(cond, str):
+            cond = COND[cond]
+        if self._attach_ok() and self.code[-1][4] == SEQ:
+            self._set_target(len(self.code) - 1, label)
+            self.code[-1][4] = cond
+            self.last_res_pair = None
+            return len(self.code) - 1
         return self.emit("NOP", cond=cond, tgt=label)
 
     def call(self, label):
+        if self._attach_ok() and self.code[-1][4] == SEQ and self.code[-1][5] == 0:
+            self.code[-1][6] = SEQ_CALL
+            self._set_target(len(self.code) - 1, label)
+            self.last_res_pair = None
+            return len(self.code) - 1
         return self.emit("UCALL", tgt=label)
 
     def uret(self):
+        if self._attach_ok():
+            self.code[-1][6] = SEQ_URET
+            self.last_res_pair = None
+            return len(self.code) - 1
         return self.emit("URET")
 
     def resolve(self):
@@ -160,12 +215,19 @@ W16 = 0x40
 
 def mov16(dst, src):
     P.emit("MOV", a=dst, b=src, opt=W16)
+    P.last_res_pair = dst
 
 def alu16(dst, src, func, noflags=False):
     opt = (func & 31) | W16 | (32 if noflags else 0)
     P.emit("ALU", a=dst, b=src, opt=opt)
+    P.last_res_pair = dst
 
 def mar_set16(src):
+    if (P._attach_ok() and P.last_res_pair == src and
+            P.code[-1][4] == SEQ and (P.code[-1][7] & H_MAR) == 0):
+        P.code[-1][7] |= H_MAR
+        P.last_res_pair = None
+        return
     P.emit("MAR_SET", a=src, opt=W16)
 
 def mar_add16(src):
@@ -173,11 +235,18 @@ def mar_add16(src):
 
 def rd_dyn16(dst):
     P.emit("RD_DYN", a=dst, opt=W16 | 1)
+    P.last_res_pair = dst
 
 def ctl_rd16(dst, sel=0):
     P.emit("CTL_RD", a=dst, opt=W16 | (sel & 7))
+    P.last_res_pair = dst
 
 def pc_set16(src):
+    if (P._attach_ok() and P.last_res_pair == src and
+            P.code[-1][4] == SEQ and (P.code[-1][7] & H_PC) == 0):
+        P.code[-1][7] |= H_PC
+        P.last_res_pair = None
+        return
     P.emit("PC_SET", a=src, opt=W16)
 
 def inc16_pair(pair):
@@ -2523,23 +2592,23 @@ code = P.resolve()
 # ----------------------------------------------------------------------
 # emit microcode hex
 # ----------------------------------------------------------------------
-def pack(op, a, b, opt, cond, tgt):
+def pack(op, a, b, opt, cond, tgt, useq=0, hctl=0):
     return (op | (a << 5) | (b << 11) | (opt << 17) |
-            (cond << 24) | (tgt << 30))
+            (cond << 24) | (tgt << 30) | (useq << 42) | (hctl << 44))
 
-# full 40-bit image for inspection, plus 20-bit halves used by the
+# full 48-bit image for inspection, plus 24-bit halves used by the
 # two M9K-friendly ROM arrays in z280_tiny.v
 nop = pack(OP["NOP"], 0, 0, 0, 0, 0)
 words = [pack(*row) for row in code] + [nop] * (4096 - len(code))
 with open(os.path.join(RTL, "z280_ucode.hex"), "w") as f:
     for v in words:
-        f.write("%011x\n" % v)
+        f.write("%012x\n" % v)
 with open(os.path.join(RTL, "z280_ucode_lo.hex"), "w") as f:
     for v in words:
-        f.write("%06x\n" % (v & 0x1fffff))
+        f.write("%06x\n" % (v & 0xffffff))
 with open(os.path.join(RTL, "z280_ucode_hi.hex"), "w") as f:
     for v in words:
-        f.write("%06x\n" % ((v >> 21) & 0x1fffff))
+        f.write("%06x\n" % ((v >> 24) & 0xffffff))
 
 # ----------------------------------------------------------------------
 # emit decoder hex 1024 x 16-bit: {2'b0, extra[2:0], entry[10:0]}
