@@ -17,7 +17,7 @@ without designing random-logic FSMs.
 |---|---|
 | `rtl/z280_tiny.v` | front end (`z280_front`), bus interface, microsequencer/datapath (`z280_exec`), and combinational MMU translator (`z280_mmu_xlate`) |
 | `rtl/z280_alu.v` | shared 8/16-bit ALU with Z80 S/Z/H/PV/N/C flag generation |
-| `rtl/z280_dma.v` | four-channel on-chip DMA controller and register file |
+| `rtl/z280_uart.v` | Z280 on-chip UART (page FEh) and C/T1 clock source |
 | `rtl/z280_cache.v` | 256-byte fully-associative on-chip cache and fixed-address memory |
 | `gen/gen_core.py` | microcode assembler + decoder-table generator |
 | `rtl/z280_ucode.hex` | generated 4096 x 48-bit control-store image (inspection) |
@@ -39,8 +39,8 @@ without designing random-logic FSMs.
 | `sim/tb_superext.v` | DD/FD super-extended SR/X/BX/RA/DA byte and word operand fields |
 | `sim/tb_superext2.v` | prefixed stack/exchange, JP/CALL and relative forms |
 | `sim/tb_superext3.v` | prefixed ED word, EX, LDUD/LDUP, IN/OUT, MUL/DIV/ADDW/CPW forms |
-| `sim/tb_dma.v` | DMA registers, flowthrough/flyby transfers, RDY/burst/continuous, priority, linking, EOP and interrupts |
 | `sim/tb_cache.v` | cache hit/miss, write-through, write buffer, nonblocking burst fill, PCACHE, instruction/data enables, fixed mode, LRU, TSET and MMU cacheable inhibit |
+| `sim/tb_uart.v` | Z280 UART registers, C/T1 timer clock, loopback, external Rx/Tx pins and interrupts |
 
 Build and run the simulations from this directory:
 
@@ -96,18 +96,18 @@ asynchronous `clk_bus` to exercise the CDC path.
     local_rdata[7:0]   read data
     local_ready        board: access complete / read data valid
 
-Cache fills, uncached data reads/writes, write-buffer drains and
-non-flyby DMA memory requests assert `local_req` and complete on
-`local_ready` when `local_sel` is set.  They never enter the
-asynchronous S-100 bus bridge or drive the external bus pins.  The
-board computes `local_sel` combinationally from `local_addr`; it can
-tie `local_ready` high for a zero-wait-compatible local memory or hold
-it low for wait states.  The request address/control/data remain stable
-until `local_ready`; for writes the board should perform the write when
-`local_req && local_we && local_ready`.  I/O, interrupt acknowledges and
-DMA flyby cycles always use the normal bus path.  The local port can
-therefore serve local ROM/selector or on-board SRAM at core speed while
-everything else remains an S-100 cycle.
+Cache fills, uncached data reads/writes and write-buffer drains assert
+`local_req` and complete on `local_ready` when `local_sel` is set.
+They never enter the asynchronous S-100 bus bridge or drive the external
+bus pins.  The board computes `local_sel` combinationally from
+`local_addr`; it can tie `local_ready` high for a zero-wait-compatible
+local memory or hold it low for wait states.  The request
+address/control/data remain stable until `local_ready`; for writes the
+board should perform the write when `local_req && local_we &&
+local_ready`.  I/O and interrupt acknowledges always use the normal bus
+path.  The local port can therefore serve local ROM/selector or
+on-board SRAM at core speed while everything else remains an S-100
+cycle.
 
 Local access timing is controlled by the Z280-visible Bus Timing
 registers: **BTI.LM** (`BTI[3:2]`, 0-3 automatic wait states for
@@ -229,7 +229,7 @@ bus cycle starts.
   helpers shared across instructions.
 - External bus cycles are multi-cycle and stalled by `wait_n`.  The
   shared bus controller arbitrates execution data/I/O cycles over
-  front-end fetch cycles, and DMA master cycles over both.
+  front-end fetch cycles.
 
 ### On-chip cache (`z280_cache`)
 
@@ -296,8 +296,8 @@ and fixed-address memory.  Organization is 16 fully-associative lines of
 - **Exceptions/invalidations:** `PCACHE` clears all cache valid state;
   Test-and-Set memory reads always use the external bus; ED-prefixed
   opcode fetches bypass cache lookup so `RETI` always fetches externally.
-  DMA coherence is software-managed by flush/invalidate brackets; the
-  cache does not snoop DMA writes.
+  Coherence with a board DMA master is software-managed by
+  flush/invalidate brackets; the cache does not snoop DMA writes.
 
 ### Z280 state and MMU
 
@@ -335,54 +335,32 @@ and bus bridge turn that into three byte-wide INTA cycles for an
 return the second (the 4/8-byte-aligned low vector byte) to the CPU as
 the Z280 mode-3 reason/vector, and discard the third high byte.  HALT traps to `TV_BREAK` when
 MSR BH is set, traps to `TV_PRIV` in user mode, and otherwise halts
-until an enabled interrupt or NMI wakes it, or an enabled on-chip DMA
-interrupt wakes it.  Privileged checks cover HALT, RETN/RETI, IM,
-LD I/R, DI/EI, LDCTL, LDUD/LDUP and (when TCR I is set in user mode)
-all I/O instructions and block I/O.  On-chip UART and counter/timer
-emulation remains future work.
+until an enabled interrupt, NMI or on-chip UART interrupt wakes it.
+Privileged checks cover HALT, RETN/RETI, IM, LD I/R, DI/EI, LDCTL,
+LDUD/LDUP and (when TCR I is set in user mode) all I/O instructions and
+block I/O.  The on-chip UART and its C/T1 clock source are implemented;
+C/T0 and C/T2 are not.
 
-### On-chip DMA (`z280_dma`)
+### On-chip UART and C/T1 (`z280_uart`)
 
-The four DMA channels implement the Z280 DMA programming model in I/O
-page `FFh` (word I/O, low port `00`..`1F`): each channel has 24-bit
-destination and source addresses, a 16-bit count and a 16-bit
-transaction descriptor, plus the shared 16-bit DMA Master Control
-register at `FFxx1F`.  The register file sits in one true-dual-port
-M9K block with a small active-channel working copy in flip-flops.
-Address register words return the Z280 fixed-`1111` nibble format
-(`{4'hF,A11-A0}`, `{A23-A12,4'hF}`).  Reset state matches the Z280:
-DMA0 descriptor/count `0100h`, destination clear, master control clear
-(the CPU reset is held for four core clocks after reset release while
-the DMA0 reset values are installed).
-
-Current features:
-
-- Flowthrough byte transfers between memory and/or I/O for all four
-  channels, including address auto-increment/decrement/fixed per SAD and
-  DAD and the ST increment scaling.
-- Flyby read (memory-to-peripheral, `TYPE=11`) and flyby write
-  (peripheral-to-memory, `TYPE=10`) on DMA0/DMA1, with the on-chip
-  automatic wait state, `DMASTB` asserted for the memory cycle and the
-  data bus released during flyby writes so the peripheral can drive it.
-- Single, burst and continuous bus-request modes; external active-low
-  `rdy_n[3:0]` inputs sampled through synchronizers, plus software-ready
-  bits SR0/SR1 for DMA0/DMA1.  Burst releases the bus when RDY drops;
-  continuous retains it until terminal count/EOP.
-- DMA0 > DMA1 > DMA2 > DMA3 priority, terminal-count/TC and EOP/EPS
-  status, automatic EN clearing, and IE interrupt requests to the
-  existing internal interrupt-mode-3 trap path using vector table
-  offsets `24h`/`28h`/`2Ch`/`30h` (reason code = offset, no INTA cycle).
-- DMA2->DMA0 and DMA3->DMA1 linking: the linked channel bursts twelve
-  byte reads from memory into the master channel's six 16-bit
-  registers, LSB first, and the master resumes when its new descriptor
-  is loaded.
-- Shared Interrupt A / EOP input (`int_n` when master EOP is enabled),
-  with external interrupt-A recognition suppressed while the EOP input
-  is claimed by an active DMA channel.
-
-Not implemented: UART/timer peripheral emulation and UART-linked DMA
-(`D0R`/`D1T` bits are stored but have no effect); external `BUSREQ`
-arbitration remains separate.
+The Z280 on-chip UART is implemented in I/O page `FEh` using byte I/O:
+configuration `FExx10`, transmitter control/status `FExx12`, receiver
+control/status `FExx14`, receive data `FExx16` and transmit data
+`FExx18`.  The configuration register follows the Z280 bit order
+(`BC[7:6]`, parity `P[5]`, even/odd `EO[4]`, clock select `CS[3]`,
+clock rate `CR[2:1]`, loopback `LB[0]`), with 5-8 data bits, optional
+parity, one or two stop bits, break/FRC/VAL control and the busy/empty
+`BE` and character-available `CA`/error status bits.  `CS=1` clocks the
+UART from C/T1's output pulse; C/T1 is provided at `E8h`/`E9h` (byte
+configuration and command/status) and `EAh`/`EBh` (word time constant
+and count-time), which is what the monitor's `z280con` bring-up uses.
+The serial pins are the `uart_rx` and `uart_tx` ports on `z280_tiny`,
+intended for the board's CP2102N USB serial bridge.  Loopback (`LB=1`)
+ties the transmitter internally to the receiver.  Receiver and
+transmitter interrupts use the Z280 mode-3 peripheral vector offsets
+`34h` (MSR group bit 3) and `38h` (bit 5), without an INTA cycle.
+The four-channel on-chip DMA controller has been removed from this
+feature set.
 
 ## Implemented instructions (initial cut)
 
@@ -425,75 +403,44 @@ SR/X/BX/RA/DA/SX/RX addressing and the prefixed-ED word, LDUD/LDUP,
 IN/OUT and multiply/divide/ADDW/CPW forms are implemented in the
 dedicated DD/FD and DD+ED/FD+ED decoder tables.
 
-Not yet implemented: on-chip UART/timer emulation; the on-chip DMA
-controller and 256-byte cache (including nonblocking burst fill) are
-implemented in `z280_dma` and `z280_cache`.
+Not yet implemented: C/T0, C/T2 and the on-chip DMA controller have
+been pruned from this core.  The 256-byte cache (with nonblocking burst
+fill) is implemented in `z280_cache`; the UART and its C/T1 clock are in
+`z280_uart`.
 
-## Measured area (initial fit)
+## Measured area (pruned fit)
 
-Quartus Prime 22.1std.2 Lite, EP4CE10F17C8, no pin/time constraints
-(fit probe only, 2026-12-30):
+Quartus Prime 22.1std.2 Lite, EP4CE10F17C8, standalone core with the
+fast-local-memory port exposed and no pin/time constraints (2026-12-30):
 
 | resource | used |
 |---|---:|
-| logic elements | 8,844 / 10,320 (86%) |
-| combinational functions | 8,106 / 10,320 (79%) |
-| dedicated registers | 2,499 / 10,320 (24%) |
-| M9K blocks | 30 / 46 (65%) |
-| block memory bits | 221,952 / 423,936 (52%) |
-| user I/O pins | 120 / 180 (67%, unconstrained) |
+| logic elements | 8,492 / 10,320 (82%) |
+| combinational functions | 7,814 / 10,320 (76%) |
+| dedicated registers | 2,427 / 10,320 (24%) |
+| M9K blocks | 29 / 46 (63%) |
+| block memory bits | 221,440 / 423,936 (52%) |
+| user I/O pins | 122 / 180 (68%, unconstrained) |
 
-The unconstrained slow-corner `clk_core` Fmax estimate is 33.02 MHz at
-85 C and 34.89 MHz at 0 C (the previous horizontal core was 35.05 /
-37.45 MHz); the critical path is still control-store decode through the
-cache/LRU logic, not the address adder or operand-readiness stalls, and
-the intended 25 MHz board core clock remains closed with margin.
-`clk_bus` is about 290 MHz internally.  The pin count includes the 44
-fast-local-memory port pins exposed by the probe top; they are internal
-board connections when the core is integrated with local SRAM/ROM.
+The unconstrained slow-corner `clk_core` Fmax estimate is 33.62 MHz at
+85 C and 35.77 MHz at 0 C; `clk_bus` is about 274 MHz internally.
+Removing the on-chip DMA and adding the UART/C/T1 block leaves the core
+at 8,492 LEs and 29 M9Ks (the UART/C/T1 block itself is about 361 LEs
+and 142 registers).
 
-For comparison, the current T80 + `mpz80_seq` pair in `v11_top` uses
-6,150 LEs, 3,236 registers and no M9Ks; the brute-force rest of the
-current board uses 2,907 LEs, 1,385 registers and 8 M9Ks.  That gives a
-conservative full-board baseline of 7,413 LEs / 8,935 register slots / 38
-M9Ks for a replacement CPU core.  The 7,413-LE figure is a conservative
-starting point from unoptimized board logic, not an EP4CE10 hard limit;
-the device hard limits are 10,320 LEs and 46 M9Ks.  The tiny core with
-DMA, cache, write buffer, burst prefetch, horizontal microcode, the
-embedded effective-address path, operand-read pipelining, split word
-INTA and the fast local-memory path is 8,844 LEs, 2,499 registers and
-30 M9Ks: it uses 737 fewer registers than the old pair, and leaves 8 of
-the 38 practical core M9Ks unused, so the combined board plus core is
-38/46 M9Ks (board ROM/RAM uses 8).  The parallel-lookup cache,
-nonblocking write buffer, burst prefetch and horizontal microcode fields
-add about 1,355 LEs and 440 registers over the earlier scan-based cache
-while using two fewer M9Ks net; the embedded address adder, `ea_hold`
-register, operand-readiness pipeline, split-INTA state, fast-local
-arbiter and BTI/BTC wait-state control account for about 532 LEs and 33
-registers of that increase, with no additional M9Ks.
-The cache and DMA are the two largest additions over the initial core;
-the 4096-word 48-bit control store, expanded decoder, DMA register file
-and cache storage account for 30 of the 46 M9Ks (52% of block memory
-bits).
-A 100-iteration 16-bit arithmetic loop dropped from
-18,405 to 14,599 core clocks under the byte-serialized front-end fetch
-measured before the super-extended expansion.  In a cacheless mixed
-memory/register loop the embedded address path plus limited
-operand-read pipelining cut retire-to-retire cost from 296 to 242 core
-clocks per iteration (-18.2%), with individual hot instructions dropping
-from 20 to 14 cycles for `LD A,(HL)`/`LD (HL),A`, 27 to 21 for
-`INC (HL)`, and 30 to 20 for `LD A,(IX+d)`/`LD (IX+d),A`; the
-effective-address work removed 3-4 micro-words from each common
-effective-address operation, and the operand pipeline also overlaps
-operand fetch with `CALL` stack-address setup and `PUSH imm16` `SP-2`
-setup.  Word `(SP+n)` and `(IX+d)` forms reuse the same embedded address
-setup and `MAR+1` high-byte increment.  With the fast local-memory port
-the 50 MHz-core/4 MHz-bus cache-hot benchmarks drop from 4,286/4,474/
-6,599 to 3,027/3,304/4,726 core clocks (about 2.33-2.44 to 3.15-3.45
-MIPS), and uncached local memory runs about 5.5-6.2x faster than the
-S-100 path with zero external bus cycles.  The fit is purely a resource
-probe; pin assignments and timing constraints belong to board
-integration.
+The pruned full-board integration probe (z280_tiny with cache, burst
+and the fast-local port, HD-DMA/SD on the microSD, S-100 bus glue and
+the USB serial driven by the Z280 UART; no on-board 8253, 8259 pair,
+2651, RTC or on-chip DMA) fits the EP4CE10 at **9,548 / 10,320 LEs
+(93%)**, 8,860 combinational functions (86%), 3,026 registers (29%),
+**34 / 46 M9Ks (74%)**, 144 / 180 pins (80%) and 632 / 645 LABs (98%).
+The on-board 3-byte INTA sequence is routed directly to the S-100 bus
+for the real System Support 1's 8259 vector; the USB-C CP2102N bridge
+is connected to the Z280 UART rather than an emulated 2651.  The fit
+closes placement/routing with the 4 MHz bus clock; the core clock in
+that probe was the 50 MHz oscillator and still needs a board PLL output
+in the 25-30 MHz range to close slow-corner setup timing, as in the
+standalone core budget above.
 
 ## Design notes for area
 
@@ -519,11 +466,6 @@ integration.
   `POP AF`) are handled either by the dedicated flags register or a
   one-cycle pending write, so the register file only needs one write
   port.
-- The four-channel DMA register file is a true-dual-port M9K block RAM
-  (port A for CPU word I/O and reset initialization, port B for the
-  engine) plus a small active-channel working copy in flip-flops.  That
-  keeps the DMA addition to about 710 LEs; a flop-based register file
-  fit at about 1,550 LEs.
 - The cache keeps all 16 tags in flip-flops so every tag compares in
   parallel, with data in one 256 x 8 M9K and per-line byte-valid masks in
   one 16 x 16 M9K.  This gives two-clock read hits and single-cycle
