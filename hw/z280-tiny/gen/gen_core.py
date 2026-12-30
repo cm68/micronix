@@ -2111,8 +2111,11 @@ P.call("SUB_PUSH16")
 P.emit("RETIRE")
 
 P.label("PB_FD_F5")
-mov16(P_T67, OP0)
-P.call("SUB_PUSH16")
+# Set up SP-2 before reading the immediate so the address setup can run
+# while the front end is still streaming the operand bytes.
+alu16(SPL, V_TWO, F_SUB, noflags=True)
+mem_wr(OP0, ea=EA_BASE, base=SPL, inc=True)
+mem_wr(OP1)
 P.emit("RETIRE")
 
 P.label("PB_EX_IDX_HL")

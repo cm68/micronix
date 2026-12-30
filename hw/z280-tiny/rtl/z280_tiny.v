@@ -71,6 +71,7 @@ module z280_tiny (
     wire [11:0] b_entry;
     wire [1:0]  b_pfx;
     wire [7:0]  b_ir, b_op0, b_op1, b_op2, b_op3;
+    wire [3:0]  b_op_rdy;
     wire [15:0] b_pc, b_nextpc;
     wire        b_user;
     wire [2:0]  b_seq, b_epoch;
@@ -130,6 +131,7 @@ module z280_tiny (
         .retire_pc(retire_pc),
         .valid(b_valid), .entry(b_entry), .pfx(b_pfx), .ir(b_ir),
         .op0(b_op0), .op1(b_op1), .op2(b_op2), .op3(b_op3),
+        .op_rdy(b_op_rdy),
         .bundle_pc(b_pc), .next_pc(b_nextpc),
         .bundle_user(b_user), .bundle_seq(b_seq), .bundle_epoch(b_epoch),
         .wake(wake)
@@ -139,6 +141,7 @@ module z280_tiny (
         .clk(clk_core), .reset_n(reset_cpu_n),
         .b_valid(b_valid), .b_entry(b_entry), .b_pfx(b_pfx), .b_ir(b_ir),
         .b_op0(b_op0), .b_op1(b_op1), .b_op2(b_op2), .b_op3(b_op3),
+        .b_op_rdy(b_op_rdy),
         .b_pc(b_pc), .b_nextpc(b_nextpc),
         .b_user(b_user), .b_seq(b_seq), .b_epoch(b_epoch),
         .f_vaddr(f_addr), .f_user(f_user),
@@ -428,6 +431,7 @@ module z280_front (
     output reg  [7:0]  op1,
     output reg  [7:0]  op2,
     output reg  [7:0]  op3,
+    output reg  [3:0]  op_rdy,
     output reg  [15:0] bundle_pc,
     output reg  [15:0] next_pc,
     output reg         bundle_user,
@@ -476,6 +480,17 @@ module z280_front (
     assign f_tag = {instr_epoch, instr_seq, instr_user};
     assign f_nocache = ed_mode;
 
+    // Limited operand-read pipelining: once the decoder has supplied the
+    // exact operand count, publish the opcode/entry immediately and stream
+    // operand bytes while the engine starts operand-independent setup.
+    // Early start is restricted to operands in the same 4K page as the
+    // already-fetched opcode/prefix byte, so an operand fetch cannot fault
+    // after execution has begun.
+    wire [2:0]  dec_extra = dec_q[14:12];
+    wire [16:0] op_last_addr = {1'b0, pc} + {14'b0, dec_extra} - 17'd1;
+    wire        op_early_ok = (pc[11:0] != 12'd0) && !op_last_addr[16] &&
+                              (op_last_addr[15:12] == pc[15:12]);
+
     always @(posedge clk) begin
         if (!reset_n) begin
             state <= S_BOUNDARY;
@@ -494,6 +509,7 @@ module z280_front (
             pfx <= 2'd0;
             ir <= 8'h00;
             op0 <= 8'h00; op1 <= 8'h00; op2 <= 8'h00; op3 <= 8'h00;
+            op_rdy <= 4'b1111;
             op_tmp[0] <= 8'h00; op_tmp[1] <= 8'h00;
             op_tmp[2] <= 8'h00; op_tmp[3] <= 8'h00;
             bundle_pc <= 16'h0000;
@@ -525,6 +541,7 @@ module z280_front (
                 idx_pfx <= 2'd0;
                 ed_mode <= 1'b0;
                 pfx <= 2'd0;
+                op_rdy <= 4'b1111;
                 if (valid)
                     pc <= bundle_pc;
                 else if (!first_byte)
@@ -541,6 +558,7 @@ module z280_front (
                     pfx <= 2'd0;
                     ir <= 8'h00;
                     op0 <= 8'h00; op1 <= 8'h00; op2 <= 8'h00; op3 <= 8'h00;
+                    op_rdy <= 4'b1111;
                     bundle_pc <= pc;
                     next_pc <= pc;
                     bundle_user <= msr_user;
@@ -554,6 +572,7 @@ module z280_front (
                     pfx <= 2'd0;
                     ir <= 8'h00;
                     op0 <= 8'h00; op1 <= 8'h00; op2 <= 8'h00; op3 <= 8'h00;
+                    op_rdy <= 4'b1111;
                     bundle_pc <= pc;
                     next_pc <= pc;
                     bundle_user <= msr_user;
@@ -566,6 +585,7 @@ module z280_front (
                     pfx <= 2'd0;
                     ir <= 8'h00;
                     op0 <= 8'h00; op1 <= 8'h00; op2 <= 8'h00; op3 <= 8'h00;
+                    op_rdy <= 4'b1111;
                     bundle_pc <= pc;
                     next_pc <= pc;
                     bundle_user <= msr_user;
@@ -579,6 +599,7 @@ module z280_front (
                     ir <= 8'h00;
                     op0 <= dma_irq_vec;
                     op1 <= 8'h00; op2 <= 8'h00; op3 <= 8'h00;
+                    op_rdy <= 4'b1111;
                     bundle_pc <= pc;
                     next_pc <= pc;
                     bundle_user <= msr_user;
@@ -603,6 +624,7 @@ module z280_front (
                     pfx <= 2'd0;
                     ir <= 8'h00;
                     op0 <= 8'h00; op1 <= 8'h00; op2 <= 8'h00; op3 <= 8'h00;
+                    op_rdy <= 4'b1111;
                     bundle_pc <= first_byte ? pc : instr_pc;
                     next_pc <= first_byte ? pc : instr_pc;
                     state <= S_WAIT_RETIRE;
@@ -670,6 +692,7 @@ module z280_front (
                     pfx <= 2'd0;
                     ir <= 8'h00;
                     op0 <= 8'h00; op1 <= 8'h00; op2 <= 8'h00; op3 <= 8'h00;
+                    op_rdy <= 4'b1111;
                     bundle_pc <= instr_pc;
                     next_pc <= pc;
                     state <= S_WAIT_RETIRE;
@@ -695,6 +718,7 @@ module z280_front (
                     pfx <= 2'd0;
                     ir <= 8'h00;
                     op0 <= 8'h00; op1 <= 8'h00; op2 <= 8'h00; op3 <= 8'h00;
+                    op_rdy <= 4'b1111;
                     bundle_pc <= instr_pc;
                     next_pc <= pc;
                     state <= S_WAIT_RETIRE;
@@ -721,6 +745,7 @@ module z280_front (
                     pfx <= 2'd0;
                     ir <= 8'h00;
                     op0 <= 8'h00; op1 <= 8'h00; op2 <= 8'h00; op3 <= 8'h00;
+                    op_rdy <= 4'b1111;
                     bundle_pc <= instr_pc;
                     next_pc <= pc;
                     state <= S_WAIT_RETIRE;
@@ -748,6 +773,7 @@ module z280_front (
                     ir <= ir_q;
                     op0 <= op_tmp[0]; op1 <= op_tmp[1];
                     op2 <= op_tmp[2]; op3 <= op_tmp[3];
+                    op_rdy <= 4'b1111;
                     bundle_pc <= instr_pc;
                     next_pc <= pc;
                     valid <= 1'b1;
@@ -756,6 +782,21 @@ module z280_front (
                     bundle_seq <= instr_seq;
                     bundle_epoch <= instr_epoch;
                 end else begin
+                    // Publish the decoded entry/tag/length now; stream the
+                    // operand bytes as they arrive.  The engine stalls only
+                    // on operand-dependent micro-ops.  Do not start early
+                    // when the operands cross a 4K page (fetch fault could
+                    // then arrive after execution began).
+                    ir <= ir_q;
+                    op0 <= op_tmp[0]; op1 <= op_tmp[1];
+                    op2 <= op_tmp[2]; op3 <= op_tmp[3];
+                    op_rdy <= 4'b1111 << dec_extra;
+                    bundle_pc <= instr_pc;
+                    next_pc <= pc + {13'b0, dec_extra};
+                    valid <= op_early_ok;
+                    bundle_user <= instr_user;
+                    bundle_seq <= instr_seq;
+                    bundle_epoch <= instr_epoch;
                     state <= S_REQ_OPERAND;
                 end
             end
@@ -770,6 +811,7 @@ module z280_front (
                     pfx <= 2'd0;
                     ir <= 8'h00;
                     op0 <= 8'h00; op1 <= 8'h00; op2 <= 8'h00; op3 <= 8'h00;
+                    op_rdy <= 4'b1111;
                     bundle_pc <= instr_pc;
                     next_pc <= pc;
                     state <= S_WAIT_RETIRE;
@@ -779,20 +821,22 @@ module z280_front (
                 end else if (f_done) begin
                     f_req <= 1'b0;
                     op_tmp[oper_idx] <= f_rdata;
+                    case (oper_idx)
+                    2'd0: op0 <= f_rdata;
+                    2'd1: op1 <= f_rdata;
+                    2'd2: op2 <= f_rdata;
+                    2'd3: op3 <= f_rdata;
+                    endcase
+                    op_rdy[oper_idx] <= 1'b1;
                     pc <= pc + 16'd1;
                     if ({1'b0, oper_idx} + 3'd1 >= extra) begin
-                        ir <= ir_q;
-                        op0 <= (oper_idx == 2'd0) ? f_rdata : op_tmp[0];
-                        op1 <= (oper_idx == 2'd1) ? f_rdata : op_tmp[1];
-                        op2 <= (oper_idx == 2'd2) ? f_rdata : op_tmp[2];
-                        op3 <= (oper_idx == 2'd3) ? f_rdata : op_tmp[3];
-                        bundle_pc <= instr_pc;
-                        next_pc <= pc + 16'd1;
                         valid <= 1'b1;
                         state <= S_WAIT_RETIRE;
-                    bundle_user <= instr_user;
-                    bundle_seq <= instr_seq;
-                    bundle_epoch <= instr_epoch;
+                        bundle_pc <= instr_pc;
+                        next_pc <= pc + 16'd1;
+                        bundle_user <= instr_user;
+                        bundle_seq <= instr_seq;
+                        bundle_epoch <= instr_epoch;
                     end else begin
                         oper_idx <= oper_idx + 2'd1;
                     end
@@ -895,6 +939,7 @@ module z280_exec (
     input  wire [1:0]  b_pfx,
     input  wire [7:0]  b_ir,
     input  wire [7:0]  b_op0, b_op1, b_op2, b_op3,
+    input  wire [3:0]  b_op_rdy,
     input  wire [15:0] b_pc, b_nextpc,
     input  wire        b_user,
     input  wire [2:0]  b_seq, b_epoch,
@@ -1604,12 +1649,46 @@ module z280_exec (
             next_upc = (ret_sp != 3'd0) ? ret_stk[ret_sp - 3'd1] : 12'd0;
     end
 
+    // Limited operand-read pipelining stall: operand-dependent ops wait
+    // for the front end to stream the required operand bytes; retirement
+    // waits for the complete operand bundle so the fetch/retire handshake
+    // never races with operand fetch.  Side-effecting micro-ops that do
+    // not depend on operands (e.g. pushing a CALL return address) can run
+    // while the operand bytes are fetched, because early start is only
+    // allowed when those bytes are in the same already-valid 4K page.
+    wire [3:0] ua_op_mask = (ua == V_OP0) ? 4'b0011 :
+                            (ua == V_OP1) ? 4'b0010 :
+                            (ua == V_OP2) ? 4'b1100 : 4'b0000;
+    wire [3:0] ub_op_mask = (ub == V_OP0) ? 4'b0011 :
+                            (ub == V_OP1) ? 4'b0010 :
+                            (ub == V_OP2) ? 4'b1100 : 4'b0000;
+    reg [3:0] ea_op_mask;
+    always @* begin
+        ea_op_mask = 4'b0000;
+        if (uop == OP_MEM_RD || uop == OP_MEM_WR) begin
+            case (mem_ea_mode)
+            EA_D8:    ea_op_mask = 4'b0001;
+            EA_D16:   ea_op_mask = 4'b0011;
+            EA_IMM16: ea_op_mask = 4'b0011;
+            EA_IDX:   ea_op_mask = (b_pfx == 2'd0) ? 4'b0000 : 4'b0001;
+            default:  ea_op_mask = 4'b0000;
+            endcase
+        end
+    end
+    wire [3:0] cur_op_mask = ua_op_mask | ub_op_mask | ea_op_mask;
+    wire cur_ops_ready = ((b_op_rdy & cur_op_mask) == cur_op_mask);
+    wire all_ops_ready = &b_op_rdy;
+    wire retire_now = (uop == OP_RETIRE) || (useq == 2'd3);
+    wire op_stall = !cur_ops_ready || (retire_now && !all_ops_ready);
+
     // determine whether this micro-op advances this cycle
     reg advance;
     always @* begin
         advance = 1'b0;
         if (state == CPU_RUN) begin
-            if (uop == OP_INTA) begin
+            if (op_stall) begin
+                advance = 1'b0;
+            end else if (uop == OP_INTA) begin
                 if (!bus_started) advance = 1'b0;
                 else if (x_done) advance = 1'b1;
             end else if (uop == OP_MEM_RD || uop == OP_MEM_WR) begin
@@ -1778,7 +1857,7 @@ module z280_exec (
         r_we_c = 1'b0;
         i_wd_c = 8'h00;
         r_wd_c = 8'h00;
-        if (state == CPU_RUN) begin
+        if (state == CPU_RUN && !op_stall) begin
             if (uop == OP_MOV) begin
                 if (uopt[6])
                     `RF_WRITE16(ua, src_pair_b)
@@ -1987,7 +2066,7 @@ module z280_exec (
                 // bus-request handling for MEM/IO micro-ops
                 // ----------------------------------------------
                 if (uop == OP_INTA) begin
-                    if (!bus_started) begin
+                    if (!bus_started && !op_stall) begin
                         x_req <= 1'b1;
                         x_we <= 1'b0;
                         x_io <= 1'b1;
@@ -1996,14 +2075,14 @@ module z280_exec (
                         x_wdata <= 8'h00;
                         bus_started <= 1'b1;
                         fault <= 1'b0;
-                    end else if (x_done) begin
+                    end else if (bus_started && x_done) begin
                         x_req <= 1'b0;
                         x_inta <= 1'b0;
                         bus_started <= 1'b0;
                         fault <= 1'b0;
                     end
                 end else if (uop == OP_MEM_RD || uop == OP_MEM_WR) begin
-                    if (!bus_started) begin
+                    if (!bus_started && !op_stall) begin
                         if (data_xfault) begin
                             fault <= 1'b1;
                             mmu_pfi <= data_xpi;
@@ -2028,13 +2107,13 @@ module z280_exec (
                             if (uop == OP_MEM_WR && !mem_phys)
                                 pdr_mod[data_xpi] <= 1'b1;
                         end
-                    end else if (x_done) begin
+                    end else if (bus_started && x_done) begin
                         x_req <= 1'b0;
                         bus_started <= 1'b0;
                         fault <= 1'b0;
                     end
                 end else if (uop == OP_IO_RD || uop == OP_IO_WR) begin
-                    if (!bus_started) begin
+                    if (!bus_started && !op_stall) begin
                         if (io_internal_rd) begin
                             fault <= 1'b0;
                             if (io_word) begin
@@ -2094,12 +2173,12 @@ module z280_exec (
                             bus_started <= 1'b1;
                             fault <= 1'b0;
                         end
-                    end else if (x_done) begin
+                    end else if (bus_started && x_done) begin
                         x_req <= 1'b0;
                         bus_started <= 1'b0;
                         fault <= 1'b0;
                     end
-                end else begin
+                end else if (!op_stall) begin
                     // ------------------------------------------
                     // ordinary (non-bus) micro-ops
                     // ------------------------------------------
