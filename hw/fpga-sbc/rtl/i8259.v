@@ -1,8 +1,11 @@
 // i8259.v - a compact, synthesizable 8259A interrupt controller.
 //
 // The register set and the priority resolver follow src/hwsim/d1/pic.c:
-// ICW1/2/3/4, OCW1/2/3, IRR/ISR/IMR, rotating priority, poll and the
-// 8080-mode three-byte CALL vector (0xCD, low, high).
+// ICW1/2/3/4, OCW1/2/3, IRR/ISR/IMR, rotating priority and poll.
+// INTA follows ICW4 bit 0: 8080-mode three-byte CALL vector
+// (0xCD, low, high), or 8086-mode two-pulse vectoring proper
+// (first pulse acknowledges/sets ISR, second returns the vector byte
+// {ICW2[7:3], level[2:0]}).
 //
 // The request inputs are treated as edge-sensitive: a rising edge sets
 // the IRR bit, a falling edge clears it, and an acknowledge clears it.
@@ -42,7 +45,7 @@ module i8259 (
     output wire [7:0]  vec_low_o, vec_high_o
 );
 
-    reg [7:0] icw1, icw2;
+    reg [7:0] icw1, icw2, icw4;
     reg [7:0] ocw3;
     reg [7:0] imr, irr, isr;
     reg [2:0] prio;
@@ -50,6 +53,8 @@ module i8259 (
     reg [2:0] state;                // 0 undef, 1 icw2, 2 icw3, 3 icw4, 4 ready
     reg [1:0] inta_state;
     reg [7:0] vec_low_l, vec_high_l;
+    reg [7:0] vec86_l;
+    wire      mode86 = icw4[0];
     reg [7:0] ir_d;
     reg       inta_d;
 
@@ -123,13 +128,13 @@ module i8259 (
     // ---------------------------------------------------------------
     always @(posedge clk or negedge reset_n) begin
         if (!reset_n) begin
-            icw1 <= 8'h00; icw2 <= 8'h00;
+            icw1 <= 8'h00; icw2 <= 8'h00; icw4 <= 8'h00;
             ocw3 <= 8'h00;
             imr <= 8'h00; irr <= 8'h00; isr <= 8'h00;
             prio <= 3'd0;
             poll_r <= 1'b0;
             state <= 3'd0; inta_state <= 2'd0;
-            vec_low_l <= 8'h00; vec_high_l <= 8'h00;
+            vec_low_l <= 8'h00; vec_high_l <= 8'h00; vec86_l <= 8'hFF;
             inta_byte <= 8'hFF;
             ir_d <= 8'h00; inta_d <= 1'b0;
             icw2_o <= 8'h00;
@@ -147,6 +152,7 @@ module i8259 (
                         icw1 <= din;
                         icw2_o <= icw2;
                         state <= 3'd1;
+                        inta_state <= 2'd0;
                         irr <= 8'h00;
                         isr <= 8'h00;
                         prio <= 3'd0;
@@ -197,6 +203,7 @@ module i8259 (
                             state <= icw1[0] ? 3'd3 : 3'd4;
                         end
                         3'd3: begin                    // ICW4
+                            icw4 <= din;
                             state <= 3'd4;
                         end
                         default:                       // IMR
@@ -212,8 +219,41 @@ module i8259 (
                 poll_r <= 1'b0;
             end
 
-            // INTA: three bytes, 0xCD low high
-            if (inta_p) begin
+            // INTA
+            if (mode86) begin
+                // 8086/8088 mode: two INTA pulses.  The first acknowledges
+                // (sets ISR, clears IRR) and latches the vector for the
+                // highest priority request; the second places
+                // {ICW2[7:3], level[2:0]} on the bus.  In a cascade both
+                // master (IR7) and slave set their ISR bits on the first
+                // pulse; the board mux selects the slave's byte on the
+                // second pulse.
+                if (inta_p) begin
+                    if (inta_state == 2'd0) begin
+                        if (service_level != 4'hF) begin
+                            isr[service_level] <= 1'b1;
+                            irr[service_level] <= 1'b0;
+                            vec86_l <= {icw2[7:3], service_level[2:0]};
+                        end else begin
+                            vec86_l <= 8'hFF;
+                        end
+                        inta_byte <= 8'hFF;
+                        inta_state <= 2'd1;
+                    end else if (inta_state == 2'd1) begin
+                        inta_byte <= vec86_l;
+                        // Keep a non-zero state through the remainder of
+                        // the INTA cycle so the cascade source latch in the
+                        // board mux does not switch back to the master
+                        // before the CPU samples the slave's vector.
+                        inta_state <= 2'd2;
+                    end else begin
+                        inta_state <= 2'd0;
+                    end
+                end else if (inta_state == 2'd2 && !inta) begin
+                    inta_state <= 2'd0;
+                end
+            end else if (inta_p) begin
+                // 8080/8085 mode: 0xCD, low, high over three pulses.
                 if (inta_state == 2'd0) begin
                     if (service_level != 4'hF) begin
                         if (!skip)
