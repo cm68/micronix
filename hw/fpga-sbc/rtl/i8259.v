@@ -35,7 +35,7 @@ module i8259 (
     // interrupt output and acknowledge
     output wire        int_req,
     input  wire        inta,        // one pulse per INTA byte
-    input  wire        skip,        // cascade delegate: clear irr, no isr
+    input  wire        skip,        // legacy cascade input (ISR is set on both PICs)
     output reg  [7:0]  inta_byte,
 
     // cascade visibility
@@ -256,8 +256,7 @@ module i8259 (
                 // 8080/8085 mode: 0xCD, low, high over three pulses.
                 if (inta_state == 2'd0) begin
                     if (service_level != 4'hF) begin
-                        if (!skip)
-                            isr[service_level] <= 1'b1;
+                        isr[service_level] <= 1'b1;
                         irr[service_level] <= 1'b0;
                         vec_low_l  <= vec_low;
                         vec_high_l <= icw2;
