@@ -391,6 +391,15 @@ set_trap(0x08, has_reason=1)
 P.emit("SET_TRAP_PC", a=T6)
 P.jmp("TRAP_COMMON")
 
+P.label("TRAP_INT_DMA")
+# On-chip DMA interrupt: always interrupt mode 3, no INTA cycle.  The
+# front end supplies the vector table offset in bundle op0.
+mov(T0, OP0)
+mov(T1, V_ZERO)
+mov16(P_T23, CUR_PC_L)
+P.emit("SET_TRAP", a=T0, opt=0, b=5)   # dynamic vector, has_reason
+P.jmp("TRAP_COMMON")
+
 P.label("TRAP_COMMON")
 # stack saves during trap entry are system-mode data and use the system
 # stack even if the old MSR still says user mode
@@ -2761,6 +2770,8 @@ with open(os.path.join(RTL, "z280_defs.vh"), "w") as f:
             P.labels["TRAP_SINGLE"])
     f.write("localparam [11:0] UADDR_TRAP_INT = %d;\n" %
             P.labels["TRAP_INT"])
+    f.write("localparam [11:0] UADDR_TRAP_INT_DMA = %d;\n" %
+            P.labels["TRAP_INT_DMA"])
     f.write("localparam [11:0] UADDR_TRAP_NMI = %d;\n" %
             P.labels["TRAP_NMI"])
     f.write("localparam [11:0] UADDR_UNIMPL = %d;\n" %

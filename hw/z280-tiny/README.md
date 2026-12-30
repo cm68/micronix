@@ -17,6 +17,7 @@ without designing random-logic FSMs.
 |---|---|
 | `rtl/z280_tiny.v` | front end (`z280_front`), bus interface, microsequencer/datapath (`z280_exec`), and combinational MMU translator (`z280_mmu_xlate`) |
 | `rtl/z280_alu.v` | shared 8/16-bit ALU with Z80 S/Z/H/PV/N/C flag generation |
+| `rtl/z280_dma.v` | four-channel on-chip DMA controller and register file |
 | `gen/gen_core.py` | microcode assembler + decoder-table generator |
 | `rtl/z280_ucode.hex` | generated 4096 x 42-bit control-store image (inspection) |
 | `rtl/z280_ucode_lo.hex`, `rtl/z280_ucode_hi.hex` | two 21-bit block-ROM halves used by the fitter |
@@ -35,6 +36,7 @@ without designing random-logic FSMs.
 | `sim/tb_superext.v` | DD/FD super-extended SR/X/BX/RA/DA byte and word operand fields |
 | `sim/tb_superext2.v` | prefixed stack/exchange, JP/CALL and relative forms |
 | `sim/tb_superext3.v` | prefixed ED word, EX, LDUD/LDUP, IN/OUT, MUL/DIV/ADDW/CPW forms |
+| `sim/tb_dma.v` | DMA registers, flowthrough/flyby transfers, RDY/burst/continuous, priority, linking, EOP and interrupts |
 
 Build and run the simulations from this directory:
 
@@ -129,7 +131,7 @@ bus cycle starts.
 - Control store: 42-bit microinstructions in M9K block ROM:
   `op[4:0]`, `a[5:0]`, `b[5:0]`, `opt[6:0]`, `cond[5:0]`,
   `target[11:0]`.
-- `z280_ucode_lo/hi.hex` currently have **2773 valid microcode words**
+- `z280_ucode_lo/hi.hex` currently have **2778 valid microcode words**
   (padded to 4096); the 21-bit halves let Quartus infer the control store
   as M9K block ROMs rather than logic.  The decoder ROM has separate
   base, DD, FD, ED, DD+ED, FD+ED and CB tables for Z280's
@@ -160,7 +162,7 @@ bus cycle starts.
   helpers shared across instructions.
 - External bus cycles are multi-cycle and stalled by `wait_n`.  The
   shared bus controller arbitrates execution data/I/O cycles over
-  front-end fetch cycles.
+  front-end fetch cycles, and DMA master cycles over both.
 
 ### Z280 state and MMU
 
@@ -193,10 +195,54 @@ instruction boundaries or wakes from HALT, runs the INTA bus cycle with
 `M1`/`IORQ`/`RD` asserted for the 8-bit vector byte, and uses the same
 trap microcode as synchronous traps.  HALT traps to `TV_BREAK` when
 MSR BH is set, traps to `TV_PRIV` in user mode, and otherwise halts
-until an enabled interrupt or NMI wakes it.  Privileged checks cover
-HALT, RETN/RETI, IM, LD I/R, DI/EI, LDCTL, LDUD/LDUP and (when TCR I is
-set in user mode) all I/O instructions and block I/O.  On-chip
-peripheral emulation (UART/timers/DMA) remains future work.
+until an enabled interrupt or NMI wakes it, or an enabled on-chip DMA
+interrupt wakes it.  Privileged checks cover HALT, RETN/RETI, IM,
+LD I/R, DI/EI, LDCTL, LDUD/LDUP and (when TCR I is set in user mode)
+all I/O instructions and block I/O.  On-chip UART and counter/timer
+emulation remains future work.
+
+### On-chip DMA (`z280_dma`)
+
+The four DMA channels implement the Z280 DMA programming model in I/O
+page `FFh` (word I/O, low port `00`..`1F`): each channel has 24-bit
+destination and source addresses, a 16-bit count and a 16-bit
+transaction descriptor, plus the shared 16-bit DMA Master Control
+register at `FFxx1F`.  The register file sits in one true-dual-port
+M9K block with a small active-channel working copy in flip-flops.
+Address register words return the Z280 fixed-`1111` nibble format
+(`{4'hF,A11-A0}`, `{A23-A12,4'hF}`).  Reset state matches the Z280:
+DMA0 descriptor/count `0100h`, destination clear, master control clear
+(the CPU reset is held for four core clocks after reset release while
+the DMA0 reset values are installed).
+
+Current features:
+
+- Flowthrough byte transfers between memory and/or I/O for all four
+  channels, including address auto-increment/decrement/fixed per SAD and
+  DAD and the ST increment scaling.
+- Flyby read (memory-to-peripheral, `TYPE=11`) and flyby write
+  (peripheral-to-memory, `TYPE=10`) on DMA0/DMA1, with the on-chip
+  automatic wait state, `DMASTB` asserted for the memory cycle and the
+  data bus released during flyby writes so the peripheral can drive it.
+- Single, burst and continuous bus-request modes; external active-low
+  `rdy_n[3:0]` inputs sampled through synchronizers, plus software-ready
+  bits SR0/SR1 for DMA0/DMA1.  Burst releases the bus when RDY drops;
+  continuous retains it until terminal count/EOP.
+- DMA0 > DMA1 > DMA2 > DMA3 priority, terminal-count/TC and EOP/EPS
+  status, automatic EN clearing, and IE interrupt requests to the
+  existing internal interrupt-mode-3 trap path using vector table
+  offsets `24h`/`28h`/`2Ch`/`30h` (reason code = offset, no INTA cycle).
+- DMA2->DMA0 and DMA3->DMA1 linking: the linked channel bursts twelve
+  byte reads from memory into the master channel's six 16-bit
+  registers, LSB first, and the master resumes when its new descriptor
+  is loaded.
+- Shared Interrupt A / EOP input (`int_n` when master EOP is enabled),
+  with external interrupt-A recognition suppressed while the EOP input
+  is claimed by an active DMA channel.
+
+Not implemented: UART/timer peripheral emulation and UART-linked DMA
+(`D0R`/`D1T` bits are stored but have no effect); external `BUSREQ`
+arbitration remains separate.
 
 ## Implemented instructions (initial cut)
 
@@ -235,7 +281,8 @@ SR/X/BX/RA/DA/SX/RX addressing and the prefixed-ED word, LDUD/LDUP,
 IN/OUT and multiply/divide/ADDW/CPW forms are implemented in the
 dedicated DD/FD and DD+ED/FD+ED decoder tables.
 
-Not yet implemented: on-chip peripheral emulation (UART/timers/DMA).
+Not yet implemented: on-chip UART/timer emulation; the on-chip DMA
+controller is implemented separately in `z280_dma`.
 
 ## Measured area (initial fit)
 
@@ -244,22 +291,23 @@ Quartus Prime 22.1std.2 Lite, EP4CE10F17C8, no pin/time constraints
 
 | resource | used |
 |---|---:|
-| logic elements | 6,501 / 10,320 (63%) |
-| combinational functions | 5,929 / 10,320 (57%) |
-| dedicated registers | 1,770 / 10,320 (17%) |
-| M9K blocks | 25 / 46 (54%) |
-| block memory bits | 202,752 / 423,936 (48%) |
-| user I/O pins | 71 / 180 (39%, unconstrained) |
+| logic elements | 7,211 / 10,320 (70%) |
+| combinational functions | 6,635 / 10,320 (64%) |
+| dedicated registers | 1,985 / 10,320 (19%) |
+| M9K blocks | 26 / 46 (57%) |
+| block memory bits | 203,264 / 423,936 (48%) |
+| user I/O pins | 76 / 180 (42%, unconstrained) |
 
 For comparison, the current T80 + `mpz80_seq` pair in `v11_top` uses
 6,150 LEs and 3,236 registers.  The replacement ceiling after removing
-that pair is 7,413 LEs and 8,935 register slots, so the tiny core
-leaves about 912 LEs of the CPU budget unused (and about 1,466 fewer
-registers) before any further shrinking.  The 16-bit RF/ALU refactor,
-feature backfill and full super-extended decoder/control-store expansion
-bring the core to 6,501 LEs and 1,770 registers; the 4096-word 42-bit
-control store and expanded decoder use 25 of the 46 M9Ks (48% of block
-memory bits).  A 100-iteration 16-bit arithmetic loop dropped from
+that pair is 7,413 LEs and 8,935 register slots, so the tiny core with
+on-chip DMA leaves about 202 LEs of the CPU budget unused and uses
+1,251 fewer registers than the old pair.  The 16-bit RF/ALU refactor,
+feature backfill, full super-extended decoder/control-store expansion
+and four-channel DMA add bring the core to 7,211 LEs and 1,985
+registers; the 4096-word 42-bit control store, expanded decoder and DMA
+register-file block use 26 of the 46 M9Ks (48% of block memory bits).
+A 100-iteration 16-bit arithmetic loop dropped from
 18,405 to 14,599 core clocks under the byte-serialized front-end fetch
 measured before the super-extended expansion; performance work is the
 next phase after architectural completion.  The fit is purely a resource
@@ -290,3 +338,8 @@ integration.
   `POP AF`) are handled either by the dedicated flags register or a
   one-cycle pending write, so the register file only needs one write
   port.
+- The four-channel DMA register file is a true-dual-port M9K block RAM
+  (port A for CPU word I/O and reset initialization, port B for the
+  engine) plus a small active-channel working copy in flip-flops.  That
+  keeps the DMA addition to about 710 LEs; a flop-based register file
+  fit at about 1,550 LEs.

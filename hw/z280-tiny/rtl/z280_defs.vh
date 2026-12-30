@@ -3,5 +3,6 @@ localparam [11:0] UADDR_TRAP_PRIV = 30;
 localparam [11:0] UADDR_TRAP_ACCESS = 34;
 localparam [11:0] UADDR_TRAP_SINGLE = 38;
 localparam [11:0] UADDR_TRAP_INT = 52;
+localparam [11:0] UADDR_TRAP_INT_DMA = 112;
 localparam [11:0] UADDR_TRAP_NMI = 49;
 localparam [11:0] UADDR_UNIMPL = 0;

@@ -17,7 +17,7 @@ module tb;
 
     z280_tiny dut (
         .reset_n(reset_n), .clk_bus(clk), .clk_core(clk), .wait_n(wait_n),
-        .int_n(1'b1), .nmi_n(1'b1), .busrq_n(1'b1),
+        .int_n(1'b1), .nmi_n(1'b1), .busrq_n(1'b1), .rdy_n(4'b1111),
         .m1_n(m1_n), .mreq_n(mreq_n), .iorq_n(iorq_n),
         .rd_n(rd_n), .wr_n(wr_n), .rfsh_n(rfsh_n),
         .halt_n(halt_n), .busak_n(busak_n),
