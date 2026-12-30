@@ -20,8 +20,11 @@ module tb;
         .m1_n(m1_n), .mreq_n(mreq_n), .iorq_n(iorq_n),
         .rd_n(rd_n), .wr_n(wr_n), .rfsh_n(rfsh_n),
         .halt_n(halt_n), .busak_n(busak_n),
-        .a(a), .pa(pa), .di(di), .do_o(do_)
-    );
+        .a(a), .pa(pa), .di(di), .do_o(do_),
+        .local_addr(), .local_sel(1'b0),
+        .local_req(), .local_we(), .local_wdata(),
+        .local_rdata(8'h00), .local_ready(1'b0)
+);
 
     always #5 clk = ~clk;
     // external I/O read/write model

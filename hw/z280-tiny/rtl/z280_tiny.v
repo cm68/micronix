@@ -33,7 +33,18 @@ module z280_tiny (
     output wire [15:0] a,
     output wire [23:0] pa,
     input  wire [7:0]  di,
-    output wire [7:0]  do_o
+    output wire [7:0]  do_o,
+
+    // Fast local memory port (clk_core domain).  The board decodes
+    // local_sel from local_addr; local requests complete on local_ready
+    // and bypass the asynchronous S-100 bridge entirely (no bus pins).
+    output wire [23:0] local_addr,
+    input  wire        local_sel,
+    output wire        local_req,
+    output wire        local_we,
+    output wire [7:0]  local_wdata,
+    input  wire [7:0]  local_rdata,
+    input  wire        local_ready
 );
 
     // Reset release is synchronized independently into each clock domain.
@@ -102,8 +113,12 @@ module z280_tiny (
     wire        dm_req, dm_we, dm_io, dm_flyby, dm_lock;
     wire [23:0] dm_pa;
     wire [7:0]  dm_wdata;
-    reg         dm_done;
-    reg  [7:0]  dm_rdata;
+    wire        dm_done;
+    wire [7:0]  dm_rdata;
+    reg         dm_done_bus;
+    reg  [7:0]  dm_rdata_bus;
+    wire        local_dm_sel, local_cb_sel;
+    wire        local_dm_done, local_cb_done;
 
     // --------------------------------------------------------------
     // execution bus request
@@ -180,8 +195,10 @@ module z280_tiny (
     wire        cb_req, cb_we, cb_io, cb_m1n;
     wire [23:0] cb_pa;
     wire [7:0]  cb_wdata;
-    reg         cb_done;
-    reg  [7:0]  cb_rdata;
+    wire        cb_done;
+    wire [7:0]  cb_rdata;
+    reg         cb_done_bus;
+    reg  [7:0]  cb_rdata_bus;
     wire        f_ok = f_req && !fetch_fault;
     wire        dma_busy = dm_lock || dm_req;
 
@@ -199,6 +216,28 @@ module z280_tiny (
         .cb_pa(cb_pa), .cb_wdata(cb_wdata),
         .cb_done(cb_done), .cb_rdata(cb_rdata)
     );
+
+    // --------------------------------------------------------------
+    // Fast local memory path.
+    //   Candidate memory requests are the cache/DMA byte cycles with no
+    //   I/O or flyby flag.  local_addr is selection-independent so the
+    //   board can decode local_sel combinationally from local_addr with
+    //   no loop back through the local request mux.
+    // --------------------------------------------------------------
+    wire local_req_is_dm = dm_req && !dm_io && !dm_flyby;
+    wire local_req_is_cb = !dm_req && !dm_lock && cb_req && !cb_io;
+    assign local_addr = local_req_is_dm ? dm_pa : cb_pa;
+    assign local_req = local_sel && (local_req_is_dm || local_req_is_cb);
+    assign local_we = local_req_is_dm ? dm_we : cb_we;
+    assign local_wdata = local_req_is_dm ? dm_wdata : cb_wdata;
+    assign local_dm_sel = local_req_is_dm && local_sel;
+    assign local_cb_sel = local_req_is_cb && local_sel;
+    assign local_dm_done = local_dm_sel && local_ready;
+    assign local_cb_done = local_cb_sel && local_ready;
+    assign dm_done = dm_done_bus || local_dm_done;
+    assign dm_rdata = local_dm_done ? local_rdata : dm_rdata_bus;
+    assign cb_done = cb_done_bus || local_cb_done;
+    assign cb_rdata = local_cb_done ? local_rdata : cb_rdata_bus;
 
     // --------------------------------------------------------------
     // asynchronous core <-> bus bridge
@@ -237,18 +276,18 @@ module z280_tiny (
             ack_s1 <= 1'b0;
             ack_s2 <= 1'b0;
             ack_seen <= 1'b0;
-            cb_done <= 1'b0;
-            cb_rdata <= 8'h00;
-            dm_done <= 1'b0;
-            dm_rdata <= 8'h00;
+            cb_done_bus <= 1'b0;
+            cb_rdata_bus <= 8'h00;
+            dm_done_bus <= 1'b0;
+            dm_rdata_bus <= 8'h00;
         end else begin
             ack_s1 <= cdc_ack_tog;
             ack_s2 <= ack_s1;
-            cb_done <= 1'b0;
-            dm_done <= 1'b0;
+            cb_done_bus <= 1'b0;
+            dm_done_bus <= 1'b0;
             case (cstate)
             C_IDLE: begin
-                if (dm_req) begin
+                if (dm_req && !local_dm_sel) begin
                     c_owner <= 1'b1;
                     cdc_pa <= dm_pa;
                     cdc_wdata <= dm_wdata;
@@ -258,7 +297,8 @@ module z280_tiny (
                     cdc_flyby <= dm_flyby;
                     cdc_tag <= 8'h80;
                     cstate <= C_ISSUE;
-                end else if (!dm_lock && cb_req) begin
+                end else if (!dm_req && !dm_lock && cb_req &&
+                             !local_cb_sel) begin
                     c_owner <= 1'b0;
                     cdc_pa <= cb_pa;
                     cdc_wdata <= cb_wdata;
@@ -281,11 +321,11 @@ module z280_tiny (
                     // outstanding request; stale/reordered responses drop.
                     if (cdc_ack_tag == cdc_tag) begin
                         if (c_owner) begin
-                            dm_done <= 1'b1;
-                            dm_rdata <= cdc_rdata_bus;
+                            dm_done_bus <= 1'b1;
+                            dm_rdata_bus <= cdc_rdata_bus;
                         end else begin
-                            cb_done <= 1'b1;
-                            cb_rdata <= cdc_rdata_bus;
+                            cb_done_bus <= 1'b1;
+                            cb_rdata_bus <= cdc_rdata_bus;
                         end
                         cstate <= C_DROP;
                     end

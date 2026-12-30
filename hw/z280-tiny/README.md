@@ -27,6 +27,7 @@ without designing random-logic FSMs.
 | `sim/tb_basic.v` | base load/store/ALU/CALL/RET/PUSH/POP smoke test |
 | `sim/tb_isa.v` | indexed IX/IY, CB bit/rotate, DJNZ, conditional CALL test |
 | `sim/tb_z280.v` | control registers, user/system stacks, privileged trap, SC, RETIL, flat/split MMU, access violation/PFI |
+| `sim/tb_local.v` | fast local memory port: local fetch/data/stack/cache/write-buffer traffic with no S-100 bus cycles, non-local fallback |
 | `sim/tb_int.v` | mode-3 interrupts, vectored line A, single-step trap |
 | `sim/tb_more.v` | 16-bit arithmetic, EX (SP), block memory/I/O, LDUD/LDUP, byte/word multiply/divide and divide trap |
 | `sim/tb_async.v` | asynchronous core/bus clock CDC test |
@@ -81,6 +82,32 @@ while only actual bus cycles wait for `clk_bus` (and external `wait_n`).
 The simulation testbenches drive both clocks from the same source for
 speed; `sim/tb_async.v` runs `clk_core` at 50 MHz against an
 asynchronous `clk_bus` to exercise the CDC path.
+
+### Fast local memory path
+
+`z280_tiny` exposes a synchronous fast-local-memory port in the
+`clk_core` domain:
+
+    local_addr[23:0]   request physical address
+    local_sel          board decode: this address is local
+    local_req          local access request
+    local_we           write enable
+    local_wdata[7:0]   write data
+    local_rdata[7:0]   read data
+    local_ready        board: access complete / read data valid
+
+Cache fills, uncached data reads/writes, write-buffer drains and
+non-flyby DMA memory requests assert `local_req` and complete on
+`local_ready` when `local_sel` is set.  They never enter the
+asynchronous S-100 bus bridge or drive the external bus pins.  The
+board computes `local_sel` combinationally from `local_addr`; it can
+tie `local_ready` high for a zero-wait-compatible local memory or hold
+it low for wait states.  The request address/control/data remain stable
+until `local_ready`; for writes the board should perform the write when
+`local_req && local_we && local_ready`.  I/O, interrupt acknowledges and
+DMA flyby cycles always use the normal bus path.  The local port can
+therefore serve local ROM/selector or on-board SRAM at core speed while
+everything else remains an S-100 cycle.
 
 ### Decoupled front end (`z280_front`)
 
@@ -252,9 +279,9 @@ and fixed-address memory.  Organization is 16 fully-associative lines of
   to CPU bus cycles and write-buffer drains, never overwrites bytes the CPU
   has already updated, and cancels if the victim line is evicted or
   `PCACHE` runs.  CPU cache hits continue executing while the burst fill
-  drains.  In this single-bus-port core the fill is issued as sequential
-  byte reads through the existing bus bridge; a later fast-local-memory
-  port can make those transfers run at SRAM speed.
+  drains.  The fill is issued as sequential byte reads; for local
+  addresses those reads use the fast-local-memory port above (no S-100
+  cycle), while S-100 fills still use the asynchronous bus bridge.
 - **Exceptions/invalidations:** `PCACHE` clears all cache valid state;
   Test-and-Set memory reads always use the external bus; ED-prefixed
   opcode fetches bypass cache lookup so `RETI` always fetches externally.
@@ -398,19 +425,21 @@ Quartus Prime 22.1std.2 Lite, EP4CE10F17C8, no pin/time constraints
 
 | resource | used |
 |---|---:|
-| logic elements | 8,725 / 10,320 (85%) |
-| combinational functions | 7,992 / 10,320 (77%) |
+| logic elements | 8,814 / 10,320 (85%) |
+| combinational functions | 8,086 / 10,320 (78%) |
 | dedicated registers | 2,490 / 10,320 (24%) |
 | M9K blocks | 30 / 46 (65%) |
 | block memory bits | 221,952 / 423,936 (52%) |
-| user I/O pins | 76 / 180 (42%, unconstrained) |
+| user I/O pins | 120 / 180 (67%, unconstrained) |
 
-The unconstrained slow-corner `clk_core` Fmax estimate is 33.12 MHz at
-85 C and 35.13 MHz at 0 C (the previous horizontal core was 35.05 /
+The unconstrained slow-corner `clk_core` Fmax estimate is 32.87 MHz at
+85 C and 34.91 MHz at 0 C (the previous horizontal core was 35.05 /
 37.45 MHz); the critical path is still control-store decode through the
 cache/LRU logic, not the address adder or operand-readiness stalls, and
 the intended 25 MHz board core clock remains closed with margin.
-`clk_bus` is about 256 MHz internally.
+`clk_bus` is about 316 MHz internally.  The pin count includes the 44
+fast-local-memory port pins exposed by the probe top; they are internal
+board connections when the core is integrated with local SRAM/ROM.
 
 For comparison, the current T80 + `mpz80_seq` pair in `v11_top` uses
 6,150 LEs, 3,236 registers and no M9Ks; the brute-force rest of the
@@ -420,16 +449,17 @@ M9Ks for a replacement CPU core.  The 7,413-LE figure is a conservative
 starting point from unoptimized board logic, not an EP4CE10 hard limit;
 the device hard limits are 10,320 LEs and 46 M9Ks.  The tiny core with
 DMA, cache, write buffer, burst prefetch, horizontal microcode, the
-embedded effective-address path, operand-read pipelining and split word
-INTA is 8,725 LEs, 2,490 registers and 30 M9Ks: it uses 746 fewer
-registers than the old pair, and leaves 8 of the 38 practical core M9Ks
-unused, so the combined board plus core is 38/46 M9Ks (board ROM/RAM
-uses 8).  The parallel-lookup cache, nonblocking write buffer, burst
-prefetch and horizontal microcode fields add about 1,236 LEs and 431
-registers over the earlier scan-based cache while using two fewer M9Ks
-net; the embedded address adder, `ea_hold` register, operand-readiness
-pipeline and split-INTA state account for about 413 LEs and 24 registers
-of that increase, with no additional M9Ks.
+embedded effective-address path, operand-read pipelining, split word
+INTA and the fast local-memory path is 8,814 LEs, 2,490 registers and
+30 M9Ks: it uses 746 fewer registers than the old pair, and leaves 8 of
+the 38 practical core M9Ks unused, so the combined board plus core is
+38/46 M9Ks (board ROM/RAM uses 8).  The parallel-lookup cache,
+nonblocking write buffer, burst prefetch and horizontal microcode fields
+add about 1,325 LEs and 431 registers over the earlier scan-based cache
+while using two fewer M9Ks net; the embedded address adder, `ea_hold`
+register, operand-readiness pipeline, split-INTA state and fast-local
+arbiter account for about 502 LEs and 24 registers of that increase,
+with no additional M9Ks.
 The cache and DMA are the two largest additions over the initial core;
 the 4096-word 48-bit control store, expanded decoder, DMA register file
 and cache storage account for 30 of the 46 M9Ks (52% of block memory
@@ -446,7 +476,11 @@ effective-address work removed 3-4 micro-words from each common
 effective-address operation, and the operand pipeline also overlaps
 operand fetch with `CALL` stack-address setup and `PUSH imm16` `SP-2`
 setup.  Word `(SP+n)` and `(IX+d)` forms reuse the same embedded address
-setup and `MAR+1` high-byte increment.  The fit is purely a resource
+setup and `MAR+1` high-byte increment.  With the fast local-memory port
+the 50 MHz-core/4 MHz-bus cache-hot benchmarks drop from 4,286/4,474/
+6,599 to 3,027/3,304/4,726 core clocks (about 2.33-2.44 to 3.15-3.45
+MIPS), and uncached local memory runs about 5.5-6.2x faster than the
+S-100 path with zero external bus cycles.  The fit is purely a resource
 probe; pin assignments and timing constraints belong to board
 integration.
 
