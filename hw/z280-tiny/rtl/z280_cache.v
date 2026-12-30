@@ -131,8 +131,8 @@ module z280_cache (
     reg [2:0] state;
     reg       req_fetch;
     reg       req_direct;
-    reg       req_inta_word;  // INTA word request: split into two byte INTA cycles
-    reg       inta_phase;     // 1 after first INTA byte, before gap/second byte
+    reg       req_inta_word;  // INTA word request: 3-byte 8080-mode INTA
+    reg [1:0] inta_phase;     // 0=0xCD, 1=vector low, 2=high discarded
     reg [7:0] result_data;
 
     // Single-entry write-through buffer and background drain engine.
@@ -335,16 +335,16 @@ module z280_cache (
     wire cpu_direct_now = (state == C_IDLE) && x_req && (x_io || x_inta);
     wire cpu_bus_need = (state == C_WAIT) || (state == C_BUS) ||
                         cpu_miss_now || cpu_direct_now ||
-                        (req_direct && req_inta_word && inta_phase);
+                        (req_direct && req_inta_word && inta_phase != 2'd0);
 
-    // A word INTA is split into two byte-wide INTA cycles: the first byte
-    // (the 8259 first phase) is discarded, and the second byte is returned
-    // to the CPU as the vector/reason.  The gap state C_DONE drops cb_req
-    // between the two external cycles so the bus bridge sees two separate
-    // M1+IORQ+RD transactions.
+    // An INTA word request is split into three byte-wide INTA cycles for
+    // an 8080-mode 8259 (0xCD, low/vector, high): discard the first 0xCD,
+    // capture the second as the aligned vector byte, and discard the
+    // third.  The gap state C_DONE drops cb_req between external cycles
+    // so the bus bridge sees three separate M1+IORQ+RD transactions.
     wire done_allow = check_done ||
                       ((state == C_DONE) && !dma_busy &&
-                       !(req_direct && req_inta_word && inta_phase));
+                       !(req_direct && req_inta_word && inta_phase != 2'd0));
     wire [7:0] done_data = (state == C_CHECK) ? dram_q : result_data;
     assign f_done = done_allow && req_fetch;
     assign x_done = done_allow && !req_fetch;
@@ -358,7 +358,7 @@ module z280_cache (
             req_fetch <= 1'b0;
             req_direct <= 1'b0;
             req_inta_word <= 1'b0;
-            inta_phase <= 1'b0;
+            inta_phase <= 2'd0;
             result_data <= 8'h00;
             line_en <= 16'h0000;
             for (m = 0; m < 16; m = m + 1)
@@ -372,7 +372,7 @@ module z280_cache (
                         if (x_io || x_inta) begin
                             req_direct <= 1'b1;
                             req_inta_word <= x_inta && x_word;
-                            inta_phase <= 1'b0;
+                            inta_phase <= 2'd0;
                             state <= bus_ready ? C_BUS : C_WAIT;
                         end else begin
                             req_direct <= 1'b0;
@@ -414,15 +414,24 @@ module z280_cache (
 
             C_BUS: begin
                 if (cb_done) begin
-                    if (req_direct && req_inta_word && !inta_phase) begin
-                        // First byte-wide INTA: discard data, gap, then
-                        // issue the second byte-wide INTA.
-                        inta_phase <= 1'b1;
-                        state <= C_DONE;
+                    if (req_direct && req_inta_word) begin
+                        if (inta_phase == 2'd0) begin
+                            // 0xCD lead-in: discard, gap, issue vector byte.
+                            inta_phase <= 2'd1;
+                            state <= C_DONE;
+                        end else if (inta_phase == 2'd1) begin
+                            // Aligned vector byte: capture for the CPU,
+                            // gap, then consume the third high byte.
+                            result_data <= cb_rdata;
+                            inta_phase <= 2'd2;
+                            state <= C_DONE;
+                        end else begin
+                            // Third byte: discard, complete the request.
+                            inta_phase <= 2'd0;
+                            state <= C_DONE;
+                        end
                     end else begin
                         result_data <= cb_rdata;
-                        if (req_direct && req_inta_word)
-                            inta_phase <= 1'b0;
                         if (req_direct)
                             state <= C_DONE;
                         else
@@ -437,7 +446,7 @@ module z280_cache (
 
             C_DONE: begin
                 if (!dma_busy) begin
-                    if (req_direct && req_inta_word && inta_phase)
+                    if (req_direct && req_inta_word && inta_phase != 2'd0)
                         state <= bus_ready ? C_BUS : C_WAIT;
                     else
                         state <= C_IDLE;

@@ -13,7 +13,7 @@ module tb;
 
     reg [7:0] mem [0:32767];
     reg [7:0] ack_data;
-    reg       inta_phase;
+    reg [1:0] inta_phase;
     integer i, at, fail, cycles, endpc, steppc, ldir_pc;
 
     z280_tiny dut (
@@ -30,12 +30,17 @@ module tb;
         di = 8'hff;
         if (!mreq_n && !rd_n && pa[23:15] == 9'd0)
             di = mem[pa[14:0]];
-        if (!iorq_n && !rd_n && !m1_n)
-            di = inta_phase ? ack_data : 8'hcd;
+        if (!iorq_n && !rd_n && !m1_n) begin
+            case (inta_phase)
+            2'd0: di = 8'hcd;      // 8080-mode 8259 CALL opcode
+            2'd1: di = ack_data;   // aligned mode-3 vector byte
+            default: di = 8'ha5;   // third CALL high byte, discarded
+            endcase
+        end
     end
     always @(posedge clk) begin
         if (!m1_n && !iorq_n && !rd_n)
-            inta_phase <= ~inta_phase;
+            inta_phase <= (inta_phase == 2'd2) ? 2'd0 : inta_phase + 2'd1;
         if (!mreq_n && !wr_n && pa[23:15] == 9'd0)
             mem[pa[14:0]] <= do_;
     end
@@ -61,7 +66,7 @@ module tb;
     task do_reset;
         begin
             reset_n = 0; int_n = 1; nmi_n = 1; ack_data = 8'h00;
-            inta_phase = 1'b0;
+            inta_phase = 2'd0;
             repeat (4) @(posedge clk);
             reset_n = 1;
         end
