@@ -290,7 +290,11 @@ mode 1 uses `0x0038`, and mode 2 reads the vector from `(I<<8)|reason`.
 The front end accepts interrupts/NMI and single-step traps only at
 instruction boundaries or wakes from HALT, runs the INTA bus cycle with
 `M1`/`IORQ`/`RD` asserted for the 8-bit vector byte, and uses the same
-trap microcode as synchronous traps.  HALT traps to `TV_BREAK` when
+trap microcode as synchronous traps.  The core marks its INTA request as
+a word request (matching the Z280's INTA word-request quirk); the cache
+and bus bridge turn that into two byte-wide INTA cycles on the 8-bit
+bus, discarding the first byte and returning the second byte (the 8259
+8086-mode vector/reason) to the CPU.  HALT traps to `TV_BREAK` when
 MSR BH is set, traps to `TV_PRIV` in user mode, and otherwise halts
 until an enabled interrupt or NMI wakes it, or an enabled on-chip DMA
 interrupt wakes it.  Privileged checks cover HALT, RETN/RETI, IM,
@@ -393,19 +397,19 @@ Quartus Prime 22.1std.2 Lite, EP4CE10F17C8, no pin/time constraints
 
 | resource | used |
 |---|---:|
-| logic elements | 8,724 / 10,320 (85%) |
-| combinational functions | 7,982 / 10,320 (77%) |
-| dedicated registers | 2,486 / 10,320 (24%) |
+| logic elements | 8,753 / 10,320 (85%) |
+| combinational functions | 7,997 / 10,320 (77%) |
+| dedicated registers | 2,488 / 10,320 (24%) |
 | M9K blocks | 30 / 46 (65%) |
 | block memory bits | 221,952 / 423,936 (52%) |
 | user I/O pins | 76 / 180 (42%, unconstrained) |
 
-The unconstrained slow-corner `clk_core` Fmax estimate is 33.67 MHz at
-85 C and 35.84 MHz at 0 C (the previous horizontal core was 35.05 /
+The unconstrained slow-corner `clk_core` Fmax estimate is 31.85 MHz at
+85 C and 34.01 MHz at 0 C (the previous horizontal core was 35.05 /
 37.45 MHz); the critical path is still control-store decode through the
 cache/LRU logic, not the address adder or operand-readiness stalls, and
 the intended 25 MHz board core clock remains closed with margin.
-`clk_bus` is about 246 MHz internally.
+`clk_bus` is about 306 MHz internally.
 
 For comparison, the current T80 + `mpz80_seq` pair in `v11_top` uses
 6,150 LEs, 3,236 registers and no M9Ks; the brute-force rest of the
@@ -415,17 +419,18 @@ M9Ks for a replacement CPU core.  The 7,413-LE figure is a conservative
 starting point from unoptimized board logic, not an EP4CE10 hard limit;
 the device hard limits are 10,320 LEs and 46 M9Ks.  The tiny core with
 DMA, cache, write buffer, burst prefetch, horizontal microcode, the
-embedded effective-address path and operand-read pipelining is 8,724
-LEs, 2,486 registers and 30 M9Ks: it uses 750 fewer registers than the
-old pair, and leaves 8 of the 38 practical core M9Ks unused, so the
-combined board plus core is 38/46 M9Ks (board ROM/RAM uses 8).  The
-parallel-lookup cache, nonblocking write buffer, burst prefetch and
-horizontal microcode fields add about 1,235 LEs and 427 registers over
-the earlier scan-based cache while using two fewer M9Ks net; the
-embedded address adder, `ea_hold` register and mode decode account for
-about 315 LEs and 16 registers, and the operand-readiness pipeline plus
-push/call scheduling another ~97 LEs and 4 registers, with no additional
-M9Ks.
+embedded effective-address path, operand-read pipelining and split word
+INTA is 8,753 LEs, 2,488 registers and 30 M9Ks: it uses 748 fewer
+registers than the old pair, and leaves 8 of the 38 practical core M9Ks
+unused, so the combined board plus core is 38/46 M9Ks (board ROM/RAM
+uses 8).  The parallel-lookup cache, nonblocking write buffer, burst
+prefetch and horizontal microcode fields add about 1,264 LEs and 429
+registers over the earlier scan-based cache while using two fewer M9Ks
+net; the embedded address adder, `ea_hold` register and mode decode
+account for about 315 LEs and 16 registers, the operand-readiness
+pipeline plus push/call scheduling another ~97 LEs and 4 registers, and
+the split-INTA word request state another ~29 LEs and 2 registers, with
+no additional M9Ks.
 The cache and DMA are the two largest additions over the initial core;
 the 4096-word 48-bit control store, expanded decoder, DMA register file
 and cache storage account for 30 of the 46 M9Ks (52% of block memory

@@ -13,6 +13,7 @@ module tb;
 
     reg [7:0] mem [0:32767];
     reg [7:0] ack_data;
+    reg       inta_phase;
     integer i, at, fail, cycles, endpc, haltpc, badpc;
 
     z280_tiny dut (
@@ -30,9 +31,11 @@ module tb;
         if (!mreq_n && !rd_n && pa[23:15] == 9'd0)
             di = mem[pa[14:0]];
         if (!iorq_n && !rd_n && !m1_n)
-            di = ack_data;
+            di = inta_phase ? ack_data : 8'hcd;
     end
     always @(posedge clk) begin
+        if (!m1_n && !iorq_n && !rd_n)
+            inta_phase <= ~inta_phase;
         if (!mreq_n && !wr_n && pa[23:15] == 9'd0)
             mem[pa[14:0]] <= do_;
     end
@@ -57,6 +60,7 @@ module tb;
     task do_reset;
         begin
             reset_n = 0; int_n = 1; nmi_n = 1; ack_data = 8'h00;
+            inta_phase = 1'b0;
             repeat (4) @(posedge clk);
             reset_n = 1;
         end

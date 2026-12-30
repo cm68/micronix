@@ -112,6 +112,7 @@ module z280_tiny (
     wire        x_we;
     wire        x_io;
     wire        x_inta;
+    wire        x_word;
     wire [23:0] x_pa;
     wire [7:0]  x_wdata;
     wire        x_done;
@@ -151,7 +152,7 @@ module z280_tiny (
         .irq_en(irq_en), .msr_ss(msr_ss), .msr_ssp(msr_ssp),
         .msr_user(msr_user), .mmu_epoch(mmu_epoch), .front_flush(front_flush),
         .x_req(x_req), .x_we(x_we), .x_io(x_io), .x_inta(x_inta),
-        .x_pa(x_pa), .x_wdata(x_wdata), .x_tag(x_tag),
+        .x_word(x_word), .x_pa(x_pa), .x_wdata(x_wdata), .x_tag(x_tag),
         .x_done(x_done), .x_rdata(x_rdata),
         .msr_irq_en(msr_irq_en),
         .dma_reg_we(dma_reg_we), .dma_reg_addr(dma_reg_addr),
@@ -191,7 +192,7 @@ module z280_tiny (
         .fetch_cacheable(fetch_cacheable), .fetch_nocache(f_nocache),
         .f_done(f_done), .f_rdata(f_rdata),
         .x_req(x_req), .x_we(x_we), .x_io(x_io), .x_inta(x_inta),
-        .x_pa(x_pa), .x_wdata(x_wdata),
+        .x_word(x_word), .x_pa(x_pa), .x_wdata(x_wdata),
         .data_cacheable(data_cacheable), .data_nocache(data_nocache),
         .x_done(x_done), .x_rdata(x_rdata),
         .cb_req(cb_req), .cb_we(cb_we), .cb_io(cb_io), .cb_m1n(cb_m1n),
@@ -962,6 +963,7 @@ module z280_exec (
     output reg         x_we,
     output reg         x_io,
     output reg         x_inta,
+    output reg         x_word,
     output reg  [23:0] x_pa,
     output reg  [7:0]  x_wdata,
     output reg  [6:0]  x_tag,
@@ -2011,6 +2013,7 @@ module z280_exec (
             x_we <= 1'b0;
             x_io <= 1'b0;
             x_inta <= 1'b0;
+            x_word <= 1'b0;
             x_pa <= 24'd0;
             x_wdata <= 8'h00;
             x_tag <= 7'd0;
@@ -2054,6 +2057,7 @@ module z280_exec (
                         trap_clear_ssp <= 1'b0;
                         x_req <= 1'b0;
                         x_inta <= 1'b0;
+                        x_word <= 1'b0;
                     end
                 end
             end else if (state == CPU_FETCH) begin
@@ -2071,6 +2075,7 @@ module z280_exec (
                         x_we <= 1'b0;
                         x_io <= 1'b1;
                         x_inta <= 1'b1;
+                        x_word <= 1'b1;   // Z280 INTA with word request set
                         x_pa <= 24'd0;
                         x_wdata <= 8'h00;
                         bus_started <= 1'b1;
@@ -2078,6 +2083,7 @@ module z280_exec (
                     end else if (bus_started && x_done) begin
                         x_req <= 1'b0;
                         x_inta <= 1'b0;
+                        x_word <= 1'b0;
                         bus_started <= 1'b0;
                         fault <= 1'b0;
                     end
