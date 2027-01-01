@@ -319,6 +319,9 @@ netstash(sock, p, len)
         evport[sock] = (p[5] << 8) | p[6];
         pend[sock] = 1;
         delivered[sock] = 0;
+    } else if (p[0] == N_EV_RESET) {
+        pend[sock] = 0;
+        delivered[sock] = 0;
     }
     wakeup(&selectchan);        /* a selector may be asleep on this one */
 }
@@ -485,8 +488,7 @@ netread(dev)
     if (evcode[slot] == N_EV_CLOSED || evcode[slot] == N_EV_RESET) {
         evcode[slot] = 0;
         netready[slot] = 0;
-        u.count = 0;            /* end of file */
-        return;
+        return;                 /* u.count unchanged: read returns 0 */
     }
     if (u.count == 0)
         return;
@@ -500,8 +502,7 @@ netread(dev)
         netlockoff();
         evcode[slot] = 0;
         netready[slot] = 0;
-        u.count = 0;
-        return;
+        return;                 /* u.count unchanged: read returns 0 */
     }
     if (netcmd(NET_OP_RECV, slot, p, 2, &rt, &rs, netbuf, cap, &n) < 0) {
         netlockoff();
@@ -518,8 +519,7 @@ netread(dev)
             u.error = EAGAIN;
             netready[slot] = 0;
         } else if (st == N_CLOSED_E) {
-            netready[slot] = 0;
-            u.count = 0;        /* end of file */
+            netready[slot] = 0; /* u.count unchanged: read returns 0 */
         } else {
             u.error = EIO;
         }
@@ -586,15 +586,30 @@ INT16
 waitconnect(slot)
     INT16 slot;
 {
+    /*
+     * A connected event is remembered in pend[] as well as evcode[]:
+     * a server that speaks first pushes READY right behind it and
+     * replaces evcode before this looks.  A reset is checked first so
+     * a failed connect is not hidden by the pending flag.
+     */
+    if (evcode[slot] == N_EV_RESET) {
+        evcode[slot] = 0;
+        netready[slot] = 0;
+        pend[slot] = 0;
+        return (-1);
+    }
+    if (pend[slot]) {
+        pend[slot] = 0;
+        if (evcode[slot] == N_EV_CONNECTED) {
+            evcode[slot] = 0;
+            netready[slot] = 0;
+        }
+        return (1);
+    }
     if (evcode[slot] == N_EV_CONNECTED) {
         evcode[slot] = 0;
         netready[slot] = 0;
         return (1);
-    }
-    if (evcode[slot] == N_EV_RESET) {
-        evcode[slot] = 0;
-        netready[slot] = 0;
-        return (-1);
     }
     return (0);
 }
