@@ -9,9 +9,10 @@
 #
 # Two products: lex, and liblc.a which is linked into the scanner lex
 # generates.  ncform is copied into that scanner too, so it is
-# installed beside the library.  lex links -ly for yyerror; liby.a's
+# installed beside the library.  lex links liby.a for yyerror; its
 # yyparse and main members are not pulled because lex already defines
-# both symbols.
+# both symbols.  /lib/liby.a is named outright because ccc searches
+# the per-architecture /lib/z80 directory for -l.
 #
 # vim: tabstop=4 shiftwidth=4 noexpandtab:
 
@@ -30,7 +31,7 @@ HDRS	= ldefs.c once.c
 all: $(PROG) liblc.a
 
 $(PROG): $(OBJS)
-	$(CC) $(CFLAGS) -o $@ $(OBJS) -ly
+	$(CC) $(CFLAGS) -o $@ $(OBJS) /lib/liby.a
 
 liblc.a: $(LIBOBJS)
 	rm -f $@

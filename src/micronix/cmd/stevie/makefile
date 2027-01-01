@@ -25,7 +25,7 @@ MAN	= stevie.1
 MANDIR	= /usr/man/man1
 PROG	= stevie
 HDRS	= stevie.h
-LIBS	= -lutil
+LIBS	= /lib/libutil.a
 OBJS	= cmdline.o edit.o linefunc.o main.o misccmds.o normal.o \
 	window.o
 
