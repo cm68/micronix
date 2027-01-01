@@ -14,7 +14,9 @@
 #
 # vim: tabstop=4 shiftwidth=4 noexpandtab:
 
-DIRS = libunix libc libfloat libutil libccc fslib
+# libcpm builds the pass-only CP/M runtime that hostrt and cpmdist copy;
+# it was dropped from this list in df4c8ba5 and hostrt brought it back.
+DIRS = libunix libc libfloat libutil libccc fslib libcpm
 
 RECURSE = @for d in $(DIRS) ; do \
 		( cd $$d && $(MAKE) $@ ) || exit 1 ; \
