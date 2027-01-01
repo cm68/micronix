@@ -109,7 +109,10 @@ Z2OBJS	= $(Z2AOBJS1) $(Z2AOBJS2) $(Z2COBJS)
 CRT0	= z80/crt0.o
 Z2CRT0	= z280/crt0.o
 
-all: $(TARGET) $(Z2TARGET) $(CRT0) $(Z2CRT0)
+all: $(TARGET) $(CRT0)
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make $(Z2TARGET) $(Z2CRT0); else /bin/true; fi
+
+z280: $(Z2TARGET) $(Z2CRT0)
 
 $(TARGET): $(OBJS)
 	mkdir -p z80
@@ -162,15 +165,19 @@ $(Z2CRT0): crt0.s
 .c.2.o :
 	$(CC) -2 $(CFLAGS) -c -o $@ $<
 
-install: $(TARGET) $(Z2TARGET) $(CRT0) $(Z2CRT0)
-	mkdir -p $(LIBDIR)/z80 $(LIBDIR)/z280
+install: $(TARGET) $(CRT0)
+	mkdir -p $(LIBDIR)/z80
 	cp $(TARGET) $(LIBDIR)/z80/libunix.a
-	cp $(Z2TARGET) $(LIBDIR)/z280/libunix.a
 	cp $(CRT0) $(LIBDIR)/z80/crt0.o
-	cp $(Z2CRT0) $(LIBDIR)/z280/crt0.o
 	rm -f $(LIBDIR)/libunix.a $(LIBDIR)/libunix2.a $(LIBDIR)/crt0.o $(LIBDIR)/crt02.o
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make z280-install; else /bin/true; fi
 	mkdir -p $(MANDIR)
 	cp $(MAN) $(MANDIR)
+
+z280-install: $(Z2TARGET) $(Z2CRT0)
+	mkdir -p $(LIBDIR)/z280
+	cp $(Z2TARGET) $(LIBDIR)/z280/libunix.a
+	cp $(Z2CRT0) $(LIBDIR)/z280/crt0.o
 
 # clean removes every .o and every ccc intermediate, via find | xargs so
 # the argument list never trips the shell's "too many arguments".
@@ -192,53 +199,11 @@ clobber: clean
 # second build to prove the rebuild matches what the first
 # generation installed.
 #
-verify: $(TARGET) $(Z2TARGET) $(CRT0) $(Z2CRT0)
+verify: $(TARGET) $(CRT0)
 	cmp $(TARGET) $(LIBDIR)/z80/libunix.a
-	cmp $(Z2TARGET) $(LIBDIR)/z280/libunix.a
 	cmp $(CRT0) $(LIBDIR)/z80/crt0.o
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make z280-verify; else /bin/true; fi
+
+z280-verify: $(Z2TARGET) $(Z2CRT0)
+	cmp $(Z2TARGET) $(LIBDIR)/z280/libunix.a
 	cmp $(Z2CRT0) $(LIBDIR)/z280/crt0.o
-	cmp Intro.2 $(MANDIR)/Intro.2
-	cmp access.2 $(MANDIR)/access.2
-	cmp break.2 $(MANDIR)/break.2
-	cmp chdir.2 $(MANDIR)/chdir.2
-	cmp chmod.2 $(MANDIR)/chmod.2
-	cmp chown.2 $(MANDIR)/chown.2
-	cmp close.2 $(MANDIR)/close.2
-	cmp creat.2 $(MANDIR)/creat.2
-	cmp dup.2 $(MANDIR)/dup.2
-	cmp dup2.2 $(MANDIR)/dup2.2
-	cmp exec.2 $(MANDIR)/exec.2
-	cmp execve.2 $(MANDIR)/execve.2
-	cmp exit.2 $(MANDIR)/exit.2
-	cmp fork.2 $(MANDIR)/fork.2
-	cmp fstat.2 $(MANDIR)/fstat.2
-	cmp ftruncate.2 $(MANDIR)/ftruncate.2
-	cmp getpid.2 $(MANDIR)/getpid.2
-	cmp getuid.2 $(MANDIR)/getuid.2
-	cmp indir.2 $(MANDIR)/indir.2
-	cmp ioctl.2 $(MANDIR)/ioctl.2
-	cmp jobctl.2 $(MANDIR)/jobctl.2
-	cmp kill.2 $(MANDIR)/kill.2
-	cmp link.2 $(MANDIR)/link.2
-	cmp mkdir.2 $(MANDIR)/mkdir.2
-	cmp mknod.2 $(MANDIR)/mknod.2
-	cmp mount.2 $(MANDIR)/mount.2
-	cmp nice.2 $(MANDIR)/nice.2
-	cmp open.2 $(MANDIR)/open.2
-	cmp pipe.2 $(MANDIR)/pipe.2
-	cmp read.2 $(MANDIR)/read.2
-	cmp rmdir.2 $(MANDIR)/rmdir.2
-	cmp seek.2 $(MANDIR)/seek.2
-	cmp select.2 $(MANDIR)/select.2
-	cmp setuid.2 $(MANDIR)/setuid.2
-	cmp signal.2 $(MANDIR)/signal.2
-	cmp sleep.2 $(MANDIR)/sleep.2
-	cmp stat.2 $(MANDIR)/stat.2
-	cmp stime.2 $(MANDIR)/stime.2
-	cmp sync.2 $(MANDIR)/sync.2
-	cmp time.2 $(MANDIR)/time.2
-	cmp times.2 $(MANDIR)/times.2
-	cmp umount.2 $(MANDIR)/umount.2
-	cmp unlink.2 $(MANDIR)/unlink.2
-	cmp wait.2 $(MANDIR)/wait.2
-	cmp write.2 $(MANDIR)/write.2

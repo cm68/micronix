@@ -33,7 +33,8 @@ PROG	= peep2
 HDRS	= peep.h
 OBJS	= peep.o pool.o regs.o value.o rules.o
 
-all: $(PROG)
+all:
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make $(PROG); else /bin/true; fi
 
 $(PROG): $(OBJS)
 	$(CC) $(CFLAGS) -o $@ $(OBJS)
@@ -45,7 +46,10 @@ $(PROG): $(OBJS)
 $(OBJS): $*.c $(HDRS)
 	$(CC) $(CFLAGS) -c $*.c
 
-install: $(PROG)
+install:
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make $(PROG)-install; else /bin/true; fi
+
+$(PROG)-install: $(PROG)
 	mkdir -p $(LIBEXEC)
 	cp $(PROG) $(LIBEXEC)/$(PROG)
 
@@ -61,5 +65,8 @@ clobber: clean
 # second build to prove the rebuild matches what the first
 # generation installed.
 #
-verify: $(PROG)
+verify:
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make $(PROG)-verify; else /bin/true; fi
+
+$(PROG)-verify: $(PROG)
 	cmp $(PROG) $(LIBEXEC)/$(PROG)

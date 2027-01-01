@@ -36,7 +36,8 @@ OBJS	= decl.o declparse.o declare.o error.o eutil.o expr.o fold.o init.o \
 	pass1.o pblock.o pfx.o post.o pstmt2.o regalloc.o skip.o swcnt.o \
 	tparse.o type.o util.o
 
-all: $(PROG)
+all:
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make $(PROG); else /bin/true; fi
 
 $(PROG): $(OBJS)
 	$(CC) $(CFLAGS) -o $@ $(OBJS) $(LIBS)
@@ -48,7 +49,10 @@ $(PROG): $(OBJS)
 $(OBJS): $*.c
 	$(CC) $(CFLAGS) -c $*.c
 
-install: $(PROG)
+install:
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make $(PROG)-install; else /bin/true; fi
+
+$(PROG)-install: $(PROG)
 	mkdir -p $(LIBEXEC)
 	cp $(PROG) $(LIBEXEC)/c02
 
@@ -64,5 +68,8 @@ clobber: clean
 # second build to prove the rebuild matches what the first
 # generation installed.
 #
-verify: $(PROG)
+verify:
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make $(PROG)-verify; else /bin/true; fi
+
+$(PROG)-verify: $(PROG)
 	cmp $(PROG) $(LIBEXEC)/c02

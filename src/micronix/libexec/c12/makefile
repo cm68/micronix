@@ -34,7 +34,8 @@ LIBEXEC	= /libexec
 PROG	= c12
 OBJS	= astio.o expr.o label.o lower.o match.o parseast.o pass2.o rewrite.o rules.o ruleidx.o
 
-all: $(PROG)
+all:
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make $(PROG); else /bin/true; fi
 
 $(PROG): $(OBJS)
 	$(CC) $(CFLAGS) -o $@ $(OBJS) $(LIBS)
@@ -79,7 +80,10 @@ ruleidx.c: mkruleidx rules.c
 $(OBJS): $*.c
 	$(CC) $(CFLAGS) -c $*.c
 
-install: $(PROG)
+install:
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make $(PROG)-install; else /bin/true; fi
+
+$(PROG)-install: $(PROG)
 	mkdir -p $(LIBEXEC)
 	cp $(PROG) $(LIBEXEC)/c12
 
@@ -96,5 +100,8 @@ clobber: clean
 # second build to prove the rebuild matches what the first
 # generation installed.
 #
-verify: $(PROG)
+verify:
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make $(PROG)-verify; else /bin/true; fi
+
+$(PROG)-verify: $(PROG)
 	cmp $(PROG) $(LIBEXEC)/c12

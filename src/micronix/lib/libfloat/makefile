@@ -26,7 +26,10 @@ Z2FLOATIO = printf.2.o fprintf.2.o sprintf.2.o scanf.2.o fscanf.2.o sscanf.2.o \
 	  doprnt.2.o doscan.2.o
 Z2OBJS	= $(Z2LOCAL) fwrap.2.o $(Z2FLOATIO) float.2.o flmul2.2.o
 
-all: $(TARGET) $(Z2TARGET)
+all: $(TARGET)
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make $(Z2TARGET); else /bin/true; fi
+
+z280: $(Z2TARGET)
 
 $(TARGET): $(OBJS)
 	mkdir -p z80
@@ -116,11 +119,15 @@ doscan.2.o: ../libc/doscan.c
 float.2.o: ../libc/float.s
 	$(CC) -2 $(CFLAGS) -c -o $@ ../libc/float.s
 
-install: $(TARGET) $(Z2TARGET)
-	mkdir -p $(LIBDIR)/z80 $(LIBDIR)/z280
+install: $(TARGET)
+	mkdir -p $(LIBDIR)/z80
 	cp $(TARGET) $(LIBDIR)/z80/libfloat.a
-	cp $(Z2TARGET) $(LIBDIR)/z280/libfloat.a
 	rm -f $(LIBDIR)/libfloat.a $(LIBDIR)/libfloat2.a
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make z280-install; else /bin/true; fi
+
+z280-install: $(Z2TARGET)
+	mkdir -p $(LIBDIR)/z280
+	cp $(Z2TARGET) $(LIBDIR)/z280/libfloat.a
 
 clean:
 	rm -f $(OBJS) $(Z2OBJS)
@@ -132,6 +139,9 @@ clobber: clean
 # verify - the inverse of install: every installed artifact against
 # the one this build just produced.
 #
-verify: $(TARGET) $(Z2TARGET)
+verify: $(TARGET)
 	cmp $(TARGET) $(LIBDIR)/z80/libfloat.a
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make z280-verify; else /bin/true; fi
+
+z280-verify: $(Z2TARGET)
 	cmp $(Z2TARGET) $(LIBDIR)/z280/libfloat.a

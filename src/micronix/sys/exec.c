@@ -283,6 +283,26 @@ rdhdr()
             return 0;
         return execsvc(1);
     }
+    /*
+     * The object header names the instruction set it was built for.
+     * A Z80 cannot run Z280 code; a Z280 can run both.  Refusing the
+     * wrong arch here is what makes the /bin/<arch> predicates mean
+     * "this processor can execute this architecture".
+     */
+    if (hdr.ident == OBJECT) {
+        UINT8 arch = hdr.conf & CONF_ARCH;
+#ifdef Z280
+        if (arch != CONF_ARCH_Z80 && arch != CONF_ARCH_Z280) {
+            u.error = ENOEXEC;
+            return 0;
+        }
+#else
+        if (arch != CONF_ARCH_Z80) {
+            u.error = ENOEXEC;
+            return 0;
+        }
+#endif
+    }
     if (hdr.ident != OBJECT) {  /* old cpm format */
         u.offset = 0;           /* rewind file */
         copy(&cpmhdr, &hdr, sizeof(hdr));

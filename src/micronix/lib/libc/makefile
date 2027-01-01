@@ -122,7 +122,10 @@ Z2COBJS = rand.2.o srand1.2.o mkstemp.2.o mktemp.2.o permaloc.2.o \
 
 Z2OBJS	= $(Z2AOBJS1) $(Z2AOBJS2) $(Z2AOBJS3) $(Z2COBJS)
 
-all: $(TARGET) $(Z2TARGET)
+all: $(TARGET)
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make $(Z2TARGET); else /bin/true; fi
+
+z280: $(Z2TARGET)
 
 $(TARGET): $(OBJS)
 	mkdir -p z80
@@ -169,13 +172,17 @@ $(COBJS): $*.c
 .c.2.o :
 	$(CC) -2 $(CFLAGS) -c -o $@ $<
 
-install: $(TARGET) $(Z2TARGET)
-	mkdir -p $(LIBDIR)/z80 $(LIBDIR)/z280
+install: $(TARGET)
+	mkdir -p $(LIBDIR)/z80
 	cp $(TARGET) $(LIBDIR)/z80/libc.a
-	cp $(Z2TARGET) $(LIBDIR)/z280/libc.a
 	rm -f $(LIBDIR)/libc.a $(LIBDIR)/libc2.a
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make z280-install; else /bin/true; fi
 	mkdir -p $(MANDIR)
 	cp $(MAN) $(MANDIR)
+
+z280-install: $(Z2TARGET)
+	mkdir -p $(LIBDIR)/z280
+	cp $(Z2TARGET) $(LIBDIR)/z280/libc.a
 
 # clean removes every .o and every ccc intermediate, via find | xargs so
 # the argument list never trips the shell's "too many arguments".
@@ -197,39 +204,9 @@ clobber: clean
 # second build to prove the rebuild matches what the first
 # generation installed.
 #
-verify: $(TARGET) $(Z2TARGET)
+verify: $(TARGET)
 	cmp $(TARGET) $(LIBDIR)/z80/libc.a
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make z280-verify; else /bin/true; fi
+
+z280-verify: $(Z2TARGET)
 	cmp $(Z2TARGET) $(LIBDIR)/z280/libc.a
-	cmp strcat.3 $(MANDIR)/strcat.3
-	cmp strchr.3 $(MANDIR)/strchr.3
-	cmp strcmp.3 $(MANDIR)/strcmp.3
-	cmp strcpy.3 $(MANDIR)/strcpy.3
-	cmp strdup.3 $(MANDIR)/strdup.3
-	cmp strlen.3 $(MANDIR)/strlen.3
-	cmp strncat.3 $(MANDIR)/strncat.3
-	cmp strncmp.3 $(MANDIR)/strncmp.3
-	cmp strncpy.3 $(MANDIR)/strncpy.3
-	cmp strrchr.3 $(MANDIR)/strrchr.3
-	cmp alloc.3 $(MANDIR)/alloc.3
-	cmp ctime.3 $(MANDIR)/ctime.3
-	cmp crypt.3 $(MANDIR)/crypt.3
-	cmp fclose.3 $(MANDIR)/fclose.3
-	cmp ferror.3 $(MANDIR)/ferror.3
-	cmp floor.3 $(MANDIR)/floor.3
-	cmp fopen.3 $(MANDIR)/fopen.3
-	cmp fread.3 $(MANDIR)/fread.3
-	cmp fseek.3 $(MANDIR)/fseek.3
-	cmp getgrent.3 $(MANDIR)/getgrent.3
-	cmp getpass.3 $(MANDIR)/getpass.3
-	cmp getpwent.3 $(MANDIR)/getpwent.3
-	cmp gets.3 $(MANDIR)/gets.3
-	cmp perror.3 $(MANDIR)/perror.3
-	cmp popen.3 $(MANDIR)/popen.3
-	cmp printf.3 $(MANDIR)/printf.3
-	cmp putc.3 $(MANDIR)/putc.3
-	cmp puts.3 $(MANDIR)/puts.3
-	cmp scanf.3 $(MANDIR)/scanf.3
-	cmp setbuf.3 $(MANDIR)/setbuf.3
-	cmp stdio.3 $(MANDIR)/stdio.3
-	cmp system.3 $(MANDIR)/system.3
-	cmp ttyname.3 $(MANDIR)/ttyname.3

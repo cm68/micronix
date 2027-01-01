@@ -47,6 +47,7 @@ toolchain:
 all:
 	cd make ; make all
 	cd ar ; make all
+	cd arch ; make all
 	cd asz ; make all
 	cd awk ; make all
 	cd bsh ; make all
@@ -198,6 +199,7 @@ all:
 install:
 	cd make ; make install
 	cd ar ; make install
+	cd arch ; make install
 	cd asz ; make install
 	cd awk ; make install
 	cd bsh ; make install
@@ -348,6 +350,7 @@ install:
 clean:
 	cd make ; make clean
 	cd ar ; make clean
+	cd arch ; make clean
 	cd asz ; make clean
 	cd awk ; make clean
 	cd bsh ; make clean
@@ -499,6 +502,7 @@ clean:
 clobber:
 	cd make ; make clobber
 	cd ar ; make clobber
+	cd arch ; make clobber
 	cd asz ; make clobber
 	cd awk ; make clobber
 	cd bsh ; make clobber
@@ -653,6 +657,7 @@ clobber:
 verify:
 	cd make ; make verify
 	cd ar ; make verify
+	cd arch ; make verify
 	cd asz ; make verify
 	cd awk ; make verify
 	cd bsh ; make verify

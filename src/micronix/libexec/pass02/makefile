@@ -44,7 +44,8 @@ COBJS	= arena.o cfold.o cpp.o emit.o filtutil.o flt.o io.o knr.o kw.o \
 AOBJS	= asmkw.o
 OBJS	= $(COBJS) $(AOBJS)
 
-all: $(PROG)
+all:
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make $(PROG); else /bin/true; fi
 
 $(PROG): $(OBJS)
 	$(CC) $(CFLAGS) -o $@ $(OBJS) $(LIBS)
@@ -61,7 +62,10 @@ $(COBJS): $*.c
 $(AOBJS): $*.s
 	$(CC) $(CFLAGS) -c $*.s
 
-install: $(PROG)
+install:
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make $(PROG)-install; else /bin/true; fi
+
+$(PROG)-install: $(PROG)
 	mkdir -p $(LIBEXEC)
 	cp $(PROG) $(LIBEXEC)/$(PROG)
 
@@ -77,5 +81,8 @@ clobber: clean
 # second build to prove the rebuild matches what the first
 # generation installed.
 #
-verify: $(PROG)
+verify:
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make $(PROG)-verify; else /bin/true; fi
+
+$(PROG)-verify: $(PROG)
 	cmp $(PROG) $(LIBEXEC)/$(PROG)

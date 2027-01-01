@@ -26,7 +26,10 @@ Z2TARGET = z280/libccc.a
 OBJS	= libutil.o fmtlong.o
 Z2OBJS	= libutil.2.o fmtlong.2.o
 
-all: $(TARGET) $(Z2TARGET)
+all: $(TARGET)
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make $(Z2TARGET); else /bin/true; fi
+
+z280: $(Z2TARGET)
 
 $(TARGET): $(OBJS)
 	mkdir -p z80
@@ -47,11 +50,15 @@ libutil.2.o: libutil.c
 fmtlong.2.o: fmtlong.c
 	$(CC) -2 $(CFLAGS) -c -o $@ fmtlong.c
 
-install: $(TARGET) $(Z2TARGET)
-	mkdir -p $(LIBDIR)/z80 $(LIBDIR)/z280
+install: $(TARGET)
+	mkdir -p $(LIBDIR)/z80
 	cp $(TARGET) $(LIBDIR)/z80/libccc.a
-	cp $(Z2TARGET) $(LIBDIR)/z280/libccc.a
 	rm -f $(LIBDIR)/libccc.a $(LIBDIR)/libccc2.a
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make z280-install; else /bin/true; fi
+
+z280-install: $(Z2TARGET)
+	mkdir -p $(LIBDIR)/z280
+	cp $(Z2TARGET) $(LIBDIR)/z280/libccc.a
 
 clean:
 	rm -f $(OBJS) $(Z2OBJS) *.nam *.tok *.x
@@ -65,6 +72,9 @@ clobber: clean
 # second build to prove the rebuild matches what the first
 # generation installed.
 #
-verify: $(TARGET) $(Z2TARGET)
+verify: $(TARGET)
 	cmp $(TARGET) $(LIBDIR)/z80/libccc.a
+	@if /bin/sh -c /bin/z280 >/dev/null 2>&1; then make z280-verify; else /bin/true; fi
+
+z280-verify: $(Z2TARGET)
 	cmp $(Z2TARGET) $(LIBDIR)/z280/libccc.a
