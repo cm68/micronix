@@ -19,6 +19,7 @@
 	.extern	intrupt, m1int, m2int
 	.extern	m3int, clkint, _ovlntr
 	.globl	_ovlint0, _ovlint1, _ovlint5, _ovlint6, _ovlint7
+	.globl	_ovlint5w, _ovlint6w, _ovlint7w
 	.globl	_int0, _int1, _int2, _int3, _int4, _int5, _int6, _int7, _spurious
 
 ; int0:	call intrupt; &_mwint		/see below
@@ -94,6 +95,20 @@ _ovlint6:
 _ovlint7:
 	ld	hl,7
 	jp	_ovlntr
+
+; Vector-safe wrappers for the overlay lines above.  The vector table
+; jumps straight to a stub, so a vector naming _ovlintN directly would
+; enter _ovlntr without intrupt having saved the registers or re-enabled
+; interrupts.  These go through intrupt like int0..int7 do.
+_ovlint5w:
+	call	intrupt
+	.defw	_ovlint5
+_ovlint6w:
+	call	intrupt
+	.defw	_ovlint6
+_ovlint7w:
+	call	intrupt
+	.defw	_ovlint7
 
 ;
 ; IR2 (VI2), the slave's cascade line.  The slave's INT is wired here, so

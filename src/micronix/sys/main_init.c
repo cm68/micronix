@@ -231,8 +231,9 @@ main()
  * wants the frame for the moment the copy is on: the read that fills it
  * has already happened, and reading is what maps the frame back.
  *
- * map0 only: the registers are write-only, and the slot's identity page
- * is restored with a literal.
+ * map0 only: the registers are write-only.  u.drv and the map register
+ * are kept together across the copy so an interrupt cannot put a
+ * different page back under the next instruction of the loop.
  */
 static
 void
@@ -243,10 +244,19 @@ putblk(bp, seg, off)
 {
     UINT8 save;
 
-    save = OVLSEG;              /* the slot's identity page */
+    /*
+     * u.drv goes with the map register, before it.  The tick runs a
+     * driver through ovlcall() while this copy is on, and its restore
+     * puts back the page u.drv names; if that still named the page we
+     * came in with, the rest of the block would go there instead of
+     * into the module page.
+     */
+    save = u.drv;
+    u.drv = (UINT8) seg;
     map0[2 * OVLSEG] = (UINT8) seg;
     copy(bhold(bp), (UINT8 *) OVLBASE + off, 512);
     brel();
+    u.drv = save;
     map0[2 * OVLSEG] = save;
 }
 
@@ -268,11 +278,13 @@ putzero(seg, off)
     UINT8 *p;
     UINT16 n;
 
-    save = OVLSEG;
+    save = u.drv;
+    u.drv = (UINT8) seg;
     map0[2 * OVLSEG] = (UINT8) seg;
     p = (UINT8 *) OVLBASE + off;
     for (n = 0; n < 512; n++)
         *p++ = 0;
+    u.drv = save;
     map0[2 * OVLSEG] = save;
 }
 

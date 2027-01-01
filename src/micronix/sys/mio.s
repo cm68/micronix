@@ -158,6 +158,7 @@ TTSIZE3=114
 	.globl	miobase, _ace_start, _ace_stop
 	.globl	_ace_putc, _ace_set, _console, intrupt, m1int, m2int
 	.globl	m3int, clkint, _ss1_clkint, _ss1_txint, _ss1_rxint
+	.globl	_ss1_casint, _ss1_sp2int, _ss1_sp3int, _ss1_sp4int, _ss1_sp5int
 	.extern	_di, _ei, dicount, _mttys, _ttyin, _ttyout
 	.extern	_mumint, _ttyerror, _clock
 MBASE=0x48
@@ -401,6 +402,65 @@ ss1_rx:
 	call	pe,_ttyin		; arg8/ret16: ld makes it call nn
 	pop	af		; drop the tty argument
 	ld	a,0x67		; OCW2 specific EOI, level 7 (RxRDY)
+	out	(072h),a	; the slave 8259 command port
+	ld	a,0x67		; OCW2 specific EOI, level 7 (the cascade)
+	out	(070h),a	; the master 8259 command port
+	ret
+
+; ------- SS1 spurious lines -------
+; These go through intrupt like the SS1's real handlers, so the
+; interrupted registers are saved and restored and interrupts are
+; re-enabled on return.  The dismisses are the SS1's own: a slave line
+; gets a specific EOI on the slave and on the master's cascade; master
+; IR7, the cascade with no slave vector, gets only its own.
+_ss1_casint:
+	call	intrupt
+	.defw	ss1_cas
+
+ss1_cas:
+	ld	a,0x67		; OCW2 specific EOI, level 7 (the cascade)
+	out	(070h),a	; the master 8259 command port
+	ret
+
+_ss1_sp2int:
+	call	intrupt
+	.defw	ss1_sp2
+
+ss1_sp2:
+	ld	a,0x62		; OCW2 specific EOI, slave level 2
+	out	(072h),a	; the slave 8259 command port
+	ld	a,0x67		; OCW2 specific EOI, level 7 (the cascade)
+	out	(070h),a	; the master 8259 command port
+	ret
+
+_ss1_sp3int:
+	call	intrupt
+	.defw	ss1_sp3
+
+ss1_sp3:
+	ld	a,0x63		; OCW2 specific EOI, slave level 3
+	out	(072h),a	; the slave 8259 command port
+	ld	a,0x67		; OCW2 specific EOI, level 7 (the cascade)
+	out	(070h),a	; the master 8259 command port
+	ret
+
+_ss1_sp4int:
+	call	intrupt
+	.defw	ss1_sp4
+
+ss1_sp4:
+	ld	a,0x64		; OCW2 specific EOI, slave level 4
+	out	(072h),a	; the slave 8259 command port
+	ld	a,0x67		; OCW2 specific EOI, level 7 (the cascade)
+	out	(070h),a	; the master 8259 command port
+	ret
+
+_ss1_sp5int:
+	call	intrupt
+	.defw	ss1_sp5
+
+ss1_sp5:
+	ld	a,0x65		; OCW2 specific EOI, slave level 5
 	out	(072h),a	; the slave 8259 command port
 	ld	a,0x67		; OCW2 specific EOI, level 7 (the cascade)
 	out	(070h),a	; the master 8259 command port

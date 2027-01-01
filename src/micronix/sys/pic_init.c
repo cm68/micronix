@@ -33,8 +33,10 @@ extern INT16 di(), ei();
 extern INT16 int0(), int1(), int2(), int3(), int4(), int5(), int6(), int7();
 extern INT16 sint0(), sint1(), sint2();
 extern INT16 ovlint2(), ovlint3(), ovlint4();
-extern INT16 ovlint5(), ovlint6(), ovlint7();
-extern INT16 spurious(), ss1_clkint(), ss1_txint(), ss1_rxint();
+extern INT16 ovlint5w(), ovlint6w(), ovlint7w();
+extern INT16 ss1_clkint(), ss1_txint(), ss1_rxint();
+extern INT16 ss1_casint(), ss1_sp2int(), ss1_sp3int(), ss1_sp4int();
+extern INT16 ss1_sp5int();
 
 /* the slave 8259's vector table (slavevec.s) */
 extern UINT8 slave_vectors[];
@@ -92,9 +94,9 @@ ss1_mvec()
     vecset(0x208, sint0);
     vecset(0x20c, sint1);
     vecset(0x210, sint2);
-    vecset(0x214, ovlint5);
-    vecset(0x218, ovlint6);
-    vecset(0x21c, spurious);
+    vecset(0x214, ovlint5w);
+    vecset(0x218, ovlint6w);
+    vecset(0x21c, ss1_casint);
 }
 
 /*
@@ -105,12 +107,12 @@ static
 void
 ss1_svec()
 {
-    vecset(0x220, ovlint7);
+    vecset(0x220, ovlint7w);
     vecset(0x224, ss1_clkint);
-    vecset(0x228, spurious);
-    vecset(0x22c, spurious);
-    vecset(0x230, spurious);
-    vecset(0x234, spurious);
+    vecset(0x228, ss1_sp2int);
+    vecset(0x22c, ss1_sp3int);
+    vecset(0x230, ss1_sp4int);
+    vecset(0x234, ss1_sp5int);
     vecset(0x238, ss1_txint);
     vecset(0x23c, ss1_rxint);
 }
@@ -349,7 +351,7 @@ pic_init()
             linepic[i] = 0;
             lineir[i] = i;
         }
-        vecset(0x208, ovlint2);         /* not the cascade poll stub */
+        vecset(0x208, sint0);           /* line 2 via intrupt, not cascade */
         out(MSELECT, PENABLE);
         out(PIC1, 0x07);                /* mask IR0-2, open IR3-7 */
     }
