@@ -34,6 +34,7 @@
 
 #define KERNEL  "/micronix"
 #define MEMORY  "/dev/mem"
+#define KMEMORY "/dev/kmem"
 
 /*
  * number of mult I/O ports.  The kernel keeps this in sys/multio.c, not
@@ -42,6 +43,7 @@
 #define NMIO    4
 
 int memfd;
+int kmemfd;
 
 /*
  * kstat is not linked with libunix - it is a /micronix reader that the
@@ -125,16 +127,23 @@ next:
 }
 
 /*
- * read n bytes of kernel memory at addr into buf.
+ * read n bytes of kernel memory at addr into buf.  The bytes published
+ * in the low page (NMTAB, NBUFS, PROCSIZE) are in the CPU board's local
+ * RAM, which only /dev/kmem shows; everything from 0x1000 up is the
+ * identity-mapped kernel image on the outer bus and comes from /dev/mem.
  */
-void
+int
 kread(addr, buf, n)
 	unsigned short addr;
 	char *buf;
 	unsigned n;
 {
-	seek(memfd, addr, 0);
-	read(memfd, buf, n);
+	int fd;
+
+	fd = (addr < 0x1000) ? kmemfd : memfd;
+	if (seek(fd, addr, 0) < 0)
+		return 0;
+	return read(fd, buf, n) == n;
 }
 
 /*
@@ -215,6 +224,11 @@ main()
 	memfd = open(MEMORY, 0);
 	if (memfd < 0) {
 		printf("kstat: cannot open %s\n", MEMORY);
+		return 1;
+	}
+	kmemfd = open(KMEMORY, 0);
+	if (kmemfd < 0) {
+		printf("kstat: cannot open %s\n", KMEMORY);
 		return 1;
 	}
 

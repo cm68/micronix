@@ -139,7 +139,8 @@ struct
 #define SEPERATOR	"  "    /* between entries */
 #define NOTTY		"    "  /* for procs without a tty */
 
-#define MEMORY		"/dev/mem"      /* memory device */
+#define MEMORY		"/dev/mem"      /* outer memory device */
+#define KMEMORY		"/dev/kmem"     /* CPU board / kernel space */
 
 /*
  * Satisfy the definitions of u and plist (proc.h)
@@ -205,13 +206,23 @@ readtable(mem)
     static UINT uo;
     static UINT8 stride;
     static int i, n;
+    int kmem;
 
     if (seek(mem, 0x1003, 0) < 0 ||
         read(mem, &pt, sizeof pt) != sizeof pt)
         return (0);
-    if (seek(mem, PROCSIZE_ADDR, 0) < 0 ||
-        read(mem, &stride, 1) != 1 || stride == 0)
+    /*
+     * The published size is in the CPU board's low page, which only
+     * /dev/kmem (major 2 minor 1) shows; /dev/mem is the outer bus.
+     */
+    if ((kmem = open(KMEMORY, O_RDONLY)) < 0)
         return (0);
+    if (seek(kmem, PROCSIZE_ADDR, 0) < 0 ||
+        read(kmem, &stride, 1) != 1 || stride == 0) {
+        close(kmem);
+        return (0);
+    }
+    close(kmem);
     if (seek(mem, 0x1007, 0) < 0 ||
         read(mem, &uo, sizeof uo) != sizeof uo)
         return (0);

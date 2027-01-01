@@ -23,7 +23,7 @@ union word32 {
 
 extern int memfd;
 
-void kread(unsigned short, char *, unsigned);
+int kread(unsigned short, char *, unsigned);
 void printbits(unsigned, struct bitname *, int);
 
 void dump_proc(unsigned short);

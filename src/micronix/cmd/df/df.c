@@ -37,6 +37,7 @@
 #define MAXMOUNT 16		/* what this program can hold; the kernel's count is read */
 #define SUPERBLK 1		/* the superblock */
 #define MEMORY "/dev/mem"
+#define KMEMORY "/dev/kmem"
 #define MPTAB 0x1005		/* low memory: &mlist, beside &plist at 0x1003 */
 #define NMTAB 0x3ea		/* low memory: byte, the kernel's NMOUNT (uhdr.s) */
 #define INOPB 16		/* inodes per block, as iget.c's "isize << 4" */
@@ -112,7 +113,7 @@ readmounts()
 {
     unsigned mptr;
     unsigned char nm;
-    int mem;
+    int mem, kmem;
     int n;
 
     if ((mem = open(MEMORY, 0)) < 0)
@@ -121,10 +122,20 @@ readmounts()
         close(mem);
         return 0;
     }
-    if (seek(mem, NMTAB, 0) < 0 || read(mem, (char *)&nm, 1) != 1) {
+    /*
+     * NMTAB is in the CPU board's low page, which is visible through
+     * /dev/kmem, not /dev/mem (the outer bus).
+     */
+    if ((kmem = open(KMEMORY, 0)) < 0) {
         close(mem);
         return 0;
     }
+    if (seek(kmem, NMTAB, 0) < 0 || read(kmem, (char *)&nm, 1) != 1) {
+        close(kmem);
+        close(mem);
+        return 0;
+    }
+    close(kmem);
     if (nm > MAXMOUNT)
         nm = MAXMOUNT;
     if (seek(mem, mptr, 0) < 0) {

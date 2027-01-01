@@ -43,14 +43,30 @@ opencmd()
 openbeforecmd()
 {
     /*
-     * get to the beginning of the current line 
+     * get to the beginning of the current line.  Look at the byte
+     * before the cursor: on the first line there is no newline to stop
+     * on, and appchar below would split the line after its first byte.
      */
-    while (Curschar > Filemem && (*Curschar) != '\n')
+    while (Curschar > Filemem && *(Curschar - 1) != '\n')
         Curschar--;
-    /*
-     * Add the blank line 
-     */
-    appchar('\n');
+    if (Curschar == Filemem) {
+        /*
+         * First line (or an empty file): insert the newline at the very
+         * front.  inschar advances past it, so step back onto the new
+         * blank line the way O leaves the cursor.
+         */
+        if (canincrease(1)) {
+            inschar('\n');
+            Curschar--;
+        }
+    } else {
+        /*
+         * Sit on the previous line's newline; appchar inserts after it
+         * and leaves the cursor on the new blank line.
+         */
+        Curschar--;
+        appchar('\n');
+    }
 }
 
 unsigned char

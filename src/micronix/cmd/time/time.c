@@ -46,6 +46,12 @@ char *argv[];
 	int p;
 	int times_ok;
 
+	/*
+	 * exec(2) hands a program argv with a -1 terminator, and the
+	 * environment follows it.  execv needs a 0 terminator or it reads
+	 * the environment pointers as more arguments.
+	 */
+	argv[argc] = 0;
 	if (argc <= 1)
 		exit(0);
 	time(&before);

@@ -47,8 +47,7 @@ dump_proc(addr)
 	unsigned ba;
 	unsigned char stride;
 
-	if (seek(memfd, PROCSIZE_ADDR, 0) < 0 ||
-	    read(memfd, &stride, 1) != 1 || stride == 0) {
+	if (!kread(PROCSIZE_ADDR, (char *)&stride, 1) || stride == 0) {
 		printf("\n== process table (_plist @ 0x%x): no stride ==\n", addr);
 		return;
 	}

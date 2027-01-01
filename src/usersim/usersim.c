@@ -4592,7 +4592,7 @@ dsktostatb(struct dsknod *dp, struct statb *ip, int inum)
  * image into the tree.  Returns the descriptor, or -1 with errno set.
  */
 static int
-openmem(void)
+openmem(int minor)
 {
     int fd;
 
@@ -4606,7 +4606,7 @@ openmem(void)
     }
     files[fd].dt = 'c';
     files[fd].major = 2;
-    files[fd].minor = 0;
+    files[fd].minor = minor;
     files[fd].memdev = 1;
     return (fd);
 }
@@ -5206,9 +5206,9 @@ SystemCall()
         if (strcmp(fn, "/dev/console") == 0) {
             filename = "/dev/tty";
         }
-        if (strcmp(fn, "/dev/mem") == 0) {
-            /* ps reads the process table out of it; see openmem() */
-            if ((ret = openmem()) == 0xffff) {
+        if (strcmp(fn, "/dev/mem") == 0 || strcmp(fn, "/dev/kmem") == 0) {
+            /* ps reads the process table out of them; see openmem() */
+            if ((ret = openmem(strcmp(fn, "/dev/kmem") == 0 ? 1 : 0)) == 0xffff) {
                 if (verbose & V_ERROR)
                     message("%s: %s\n", strerror(errno), filename);
                 goto lose;
@@ -5571,12 +5571,12 @@ SystemCall()
         break;
 
     case 8:                    /* creat <name> <mode> */
-        if (strcmp(fn, "/dev/mem") == 0) {
+        if (strcmp(fn, "/dev/mem") == 0 || strcmp(fn, "/dev/kmem") == 0) {
             /*
              * dd opens its output with creat, so the memory device
              * has to be recognized here too; see openmem().
              */
-            i = openmem();
+            i = openmem(strcmp(fn, "/dev/kmem") == 0 ? 1 : 0);
             if (i < 0) {
                 if (verbose & V_ERROR)
                     message("%s: %s\n", strerror(errno), fname(fn));

@@ -54,20 +54,32 @@ static int pstride;		/* the kernel's sizeof(struct proc) */
 static int
 readtable()
 {
-	int mem, i, n;
+	int mem, kmem, i, n;
 	struct proc *ptab;
 	unsigned char stride;
 
 	mem = open("/dev/mem", O_RDONLY);
 	if (mem < 0)
 		return (0);
-	if (seek(mem, 0x1003, 0) < 0 ||
-	    read(mem, &ptab, sizeof ptab) != sizeof ptab ||
-	    seek(mem, PROCSIZE_ADDR, 0) < 0 ||
-	    read(mem, &stride, 1) != 1 || stride == 0) {
+	/*
+	 * PROCSIZE_ADDR is in the CPU board's low page, not outer memory,
+	 * so it comes through /dev/kmem; the table pointer is identity
+	 * mapped above 0x1000 and comes through /dev/mem.
+	 */
+	kmem = open("/dev/kmem", O_RDONLY);
+	if (kmem < 0) {
 		close(mem);
 		return (0);
 	}
+	if (seek(mem, 0x1003, 0) < 0 ||
+	    read(mem, &ptab, sizeof ptab) != sizeof ptab ||
+	    seek(kmem, PROCSIZE_ADDR, 0) < 0 ||
+	    read(kmem, &stride, 1) != 1 || stride == 0) {
+		close(kmem);
+		close(mem);
+		return (0);
+	}
+	close(kmem);
 	/*
 	 * Walk by the published stride; read only what this binary's
 	 * struct proc covers, so a longer table entry at the kernel's

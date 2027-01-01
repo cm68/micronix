@@ -905,6 +905,8 @@ char **argv;
     int on = 1;
     char c;
 
+    /* execvpe needs the 0 terminator, not the kernel's -1 */
+    argv[argc] = 0;
     pid = 0;
     out = stderr;
     for (i = 1; i < argc; i++) {

@@ -553,6 +553,8 @@ char **argv;
     int pp[2];
     char c;
 
+    /* exec(2) needs the 0 terminator, not the kernel's -1 */
+    argv[argc] = 0;
     pid = 0;
     for (i = 1; i < argc; i++) {
 	if (!strcmp(argv[i], "-p") && i + 1 < argc)
